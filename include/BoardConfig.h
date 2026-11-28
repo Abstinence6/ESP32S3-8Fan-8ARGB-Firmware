@@ -80,9 +80,16 @@ static constexpr uint16_t kArgbLedCounts[kChannelCount] = {30, 30, 30, 30, 30, 3
 static constexpr uint16_t kMaxArgbPixelsPerFrame = 170;
 static constexpr uint32_t kSerialBaud = 921600;
 
-// Supply PWM for 2/3-wire fans is not the 25 kHz control signal for 4-wire fans.
-// 250 Hz is a starting test setting, NOT yet verified for a particular motor.
-static constexpr uint32_t kFanPwmFrequencyHz = 250;
+// Supply PWM for 2/3-wire fans is NOT the 25 kHz control pin for 4-wire fans.
+// Keep 250 Hz in standard/unvalidated builds; the N16R8 DC experiment uses
+// 1000 Hz to test audible motor noise. Higher frequency increases MOSFET
+// switching losses, so the power stage MUST be checked for heating/spikes.
+#ifndef FAN_SUPPLY_PWM_HZ
+#define FAN_SUPPLY_PWM_HZ 250
+#endif
+static_assert(FAN_SUPPLY_PWM_HZ >= 250 && FAN_SUPPLY_PWM_HZ <= 2000,
+              "DC supply PWM frequency outside initial test range");
+static constexpr uint32_t kFanPwmFrequencyHz = FAN_SUPPLY_PWM_HZ;
 static constexpr uint32_t kMaxValidRpm = 25000;
 static constexpr uint8_t kFanPwmResolutionBits = 8;
 static constexpr uint8_t kTachPulsesPerRevolution = 2;

@@ -167,3 +167,16 @@ for dc in 0 1; do
     src/CoolingController.cpp test/native/test_n16r8_rerouted.cpp -o "$out"
   "$out"
 done
+
+# Verify original 250 Hz baseline and candidate 1 kHz DC power PWM.
+# All 8 remapped N16R8 channels must receive the requested LEDC frequency;
+# duty, startup 100%, native USB GPIO map and DC protections stay unchanged.
+for hz in 250 1000; do
+  g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_N16R8_SAFE=1 \
+    -DFANARGB_N16R8_FAN2_REROUTED=1 -DFAN_DC_PWM_VALIDATED=1 \
+    -DFAN_SUPPLY_PWM_HZ="$hz" -DEXPECT_PWM_HZ="$hz" \
+    -Itest/native/mock -Iinclude \
+    test/native/mock/Arduino.cpp src/FanController.cpp \
+    test/native/test_fan_pwm_frequency.cpp -o "$out"
+  "$out"
+done

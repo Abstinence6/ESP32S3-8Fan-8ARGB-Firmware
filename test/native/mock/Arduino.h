@@ -25,6 +25,8 @@ namespace mock {
 extern uint32_t currentMs;
 extern std::array<uint32_t, 8> duty;
 extern std::array<uint8_t, 8> pin;
+extern std::array<double, 8> pwmFrequencyHz;
+extern std::array<uint8_t, 8> pwmResolutionBits;
 extern std::array<int, 64> digitalLevels;
 extern std::array<void(*)(void*), 64> handlers;
 extern std::array<void*, 64> handlerArgs;

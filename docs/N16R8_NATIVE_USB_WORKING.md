@@ -27,10 +27,15 @@ The user previously reported checking the power stage, but this was not
 independently electrically validated. The user now reports the controller is
 damaged; the cause is unknown. The `esp32s3_n16r8_native_usb_dc_validated`
 environment is a compile-time candidate name, not evidence of validation. It
-inherits the N16R8 native-USB environment and adds **only**
-`FAN_DC_PWM_VALIDATED=1`. Existing environments and `BoardConfig.h` still
-default to DC validation off. This flag enables partial DC motor duty on every
-available 2/3-pin fan channel, not just FAN1; it does not qualify hardware.
+inherits the N16R8 native-USB environment and adds
+`FAN_DC_PWM_VALIDATED=1` **plus** experimental
+`FAN_SUPPLY_PWM_HZ=1000` (previously 250 Hz). The normal locked
+`esp32s3_n16r8_native_usb` build stays at 250 Hz. This changes the
+**12 V supply switching** frequency, not the 4-pin 25 kHz control signal.
+All 8 channels retain their duty and thermal/fault protections, but the
+MOSFET/driver switching loss, output spikes, TACH integrity and motor
+heating at 1 kHz still require physical verification. This is not a
+hardware-validated release.
 
 ```sh
 pio run -e esp32s3_n16r8_native_usb_dc_validated
@@ -44,7 +49,8 @@ The application is `$build/firmware.bin` at **0x10000**; the combined
 component offsets below. Merged flashing **still overwrites NVS**. Prefer an
 application-only update with the matching existing bootloader/partition layout
 when preserving settings. Building/merging does not flash or access hardware.
-`VERSION?` should include `DC_READY=1`, `N16R8=1` and `CHMASK=255` after a later
+`VERSION?` should include `DC_READY=1`, `PWM_HZ=1000`,
+`N16R8=1` and `CHMASK=255` after a later
 verified installation. Missing/stale temperature, overheat, startup/restart and latched
 fault protections still override manual requests, including 0% stop requests.
 

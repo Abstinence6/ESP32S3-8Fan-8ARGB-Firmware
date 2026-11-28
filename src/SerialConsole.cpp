@@ -469,6 +469,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
         serial_.print(F(" RTCURVE=1 FX=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
+        serial_.print(F(" PWM_HZ=")); serial_.print(board::kFanPwmFrequencyHz);
         serial_.print(F(" CHMASK=")); serial_.println(board::enabledChannelMask());
         return;
     }
