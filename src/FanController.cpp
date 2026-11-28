@@ -1,6 +1,19 @@
 #include "FanController.h"
 #include "PinMapSettings.h"
+#include <soc/ledc_reg.h>
 #include <stdint.h>
+
+namespace {
+// ESP32-S3 LEDC has eight fractional divider bits (ESP-IDF 4.4.7
+// LEDC_LL_FRACTIONAL_BITS). Its low-level C header is not C++ compatible.
+constexpr uint8_t kPwmDividerFractionBits = 8;
+constexpr uint32_t kPwmDividerMinimum = 1U << kPwmDividerFractionBits;
+uint64_t scaledPwmClock() {
+    // Arduino-ESP32 2.0.17 uses LEDC_USE_XTAL_CLK on this ESP32-S3 target.
+    return (static_cast<uint64_t>(getXtalFrequencyMhz()) * 1000000ULL)
+           << kPwmDividerFractionBits;
+}
+}
 
 volatile uint32_t FanController::tachPulses_[board::kChannelCount] = {};
 portMUX_TYPE FanController::tachMux_ = portMUX_INITIALIZER_UNLOCKED;
@@ -17,6 +30,7 @@ bool FanController::begin() {
     pwmInitialized_ = false;
     pwmHealthy_ = false;
     pwmFrequencyHz_ = board::kFanPwmFrequencyHz;
+    if (!pwmFrequencySupported(pwmFrequencyHz_)) return false;
     for (uint8_t i = 0; i < board::kChannelCount; ++i) {
         configured_[i] = static_cast<Type>(board::kDefaultFanType);
         tachObserved_[i] = false;
@@ -42,6 +56,33 @@ bool FanController::begin() {
     return true;
 }
 
+uint32_t FanController::minPwmFrequency() {
+    const uint64_t clock = scaledPwmClock();
+    if (!clock) return 0;
+    const uint64_t precision = 1ULL << board::kFanPwmResolutionBits;
+    // round(clock / (hz * precision)) <= the largest hardware divider.
+    return static_cast<uint32_t>((2ULL * clock) /
+        ((2ULL * LEDC_CLK_DIV_LSTIMER0_V + 1ULL) * precision) + 1ULL);
+}
+
+uint32_t FanController::maxPwmFrequency() {
+    const uint64_t precision = 1ULL << board::kFanPwmResolutionBits;
+    // A request may round to the minimum divider even just above the exact
+    // maximum output frequency. Advertise the accepted REQUEST range.
+    return static_cast<uint32_t>((2ULL * scaledPwmClock()) /
+        ((2ULL * kPwmDividerMinimum - 1ULL) * precision));
+}
+
+bool FanController::pwmFrequencySupported(uint32_t hz) {
+    const uint64_t clock = scaledPwmClock();
+    if (!hz || !clock) return false;
+    const uint64_t denominator = static_cast<uint64_t>(hz) << board::kFanPwmResolutionBits;
+    // Match ESP-IDF 4.4.7 ledc_calculate_divisor/LEDC_IS_DIV_INVALID, using
+    // 64-bit arithmetic so even UINT32_MAX cannot overflow hz * precision.
+    const uint64_t divider = (clock + denominator / 2ULL) / denominator;
+    return divider >= kPwmDividerMinimum && divider <= LEDC_CLK_DIV_LSTIMER0_V;
+}
+
 bool FanController::configurePwmFrequency(uint32_t hz) {
     bool ok = true;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
@@ -60,8 +101,7 @@ void FanController::latchPwmFault() {
 }
 
 bool FanController::setPwmFrequency(uint32_t hz) {
-    if (!pwmInitialized_ || hz < board::kFanPwmMinFrequencyHz ||
-        hz > board::kFanPwmMaxFrequencyHz) return false;
+    if (!pwmInitialized_ || !pwmFrequencySupported(hz)) return false;
     if (pwmHealthy_ && hz == pwmFrequencyHz_) return true;
     const bool previouslyHealthy = pwmHealthy_;
     uint8_t previous[board::kChannelCount];

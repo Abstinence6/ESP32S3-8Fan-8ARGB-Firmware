@@ -24,6 +24,7 @@ inline void portEXIT_CRITICAL_ISR(portMUX_TYPE*) {}
 
 namespace mock {
 extern uint32_t currentMs;
+extern uint32_t xtalFrequencyMhz;
 extern std::array<uint32_t, 8> duty;
 extern std::array<uint8_t, 8> pin;
 extern std::array<double, 8> pwmFrequencyHz;
@@ -38,8 +39,9 @@ void pulse(uint8_t inputPin, unsigned count);
 }
 
 uint32_t millis();
+uint32_t getXtalFrequencyMhz();
 void delay(uint32_t);
-double ledcSetup(uint8_t channel, double freq, uint8_t bits);
+uint32_t ledcSetup(uint8_t channel, uint32_t freq, uint8_t bits);
 void ledcAttachPin(uint8_t pin, uint8_t channel);
 void ledcWrite(uint8_t channel, uint32_t value);
 void pinMode(uint8_t, uint8_t);

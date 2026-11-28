@@ -88,11 +88,8 @@ static constexpr uint32_t kSerialBaud = 921600;
 #ifndef FAN_SUPPLY_PWM_HZ
 #define FAN_SUPPLY_PWM_HZ 250
 #endif
-static constexpr uint32_t kFanPwmMinFrequencyHz = 250;
-static constexpr uint32_t kFanPwmMaxFrequencyHz = 2000;
-static_assert(FAN_SUPPLY_PWM_HZ >= kFanPwmMinFrequencyHz &&
-              FAN_SUPPLY_PWM_HZ <= kFanPwmMaxFrequencyHz,
-              "DC supply PWM frequency outside initial test range");
+static_assert(FAN_SUPPLY_PWM_HZ > 0 && FAN_SUPPLY_PWM_HZ <= UINT32_MAX,
+              "DC supply PWM frequency must be a positive uint32 Hz value");
 static constexpr uint32_t kFanPwmFrequencyHz = FAN_SUPPLY_PWM_HZ;
 static constexpr uint32_t kMaxValidRpm = 25000;
 static constexpr uint8_t kFanPwmResolutionBits = 8;

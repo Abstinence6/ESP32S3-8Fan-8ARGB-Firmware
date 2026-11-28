@@ -170,8 +170,7 @@ bool CoolingController::begin() {
     pwmRecordValid_ = storage_.getBytesLength("pwm-hz") == sizeof(pwm) &&
         storage_.getBytes("pwm-hz", &pwm, sizeof(pwm)) == sizeof(pwm) &&
         pwm.magic == kPwmMagic && pwm.version == 1 &&
-        pwm.hz >= board::kFanPwmMinFrequencyHz &&
-        pwm.hz <= board::kFanPwmMaxFrequencyHz &&
+        FanController::pwmFrequencySupported(pwm.hz) &&
         pwm.checksum == checksum(&pwm, offsetof(StoredPwmFrequency, checksum));
     savedPwmFrequencyHz_ = pwmRecordValid_ ? pwm.hz : board::kFanPwmFrequencyHz;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
@@ -259,8 +258,8 @@ void CoolingController::enforceFrequencyChangeSafety() {
 }
 
 bool CoolingController::setPwmFrequency(uint32_t hz) {
-    if (!initialized_ || calibrationActive() || hz < board::kFanPwmMinFrequencyHz ||
-        hz > board::kFanPwmMaxFrequencyHz) return false;
+    if (!initialized_ || calibrationActive() || !FanController::pwmFrequencySupported(hz))
+        return false;
     if (pwmRecordValid_ && savedPwmFrequencyHz_ == hz && fans_.pwmFrequency() == hz)
         return true;
     // Ordering is intentional: a reset or a partial NVS failure may discard

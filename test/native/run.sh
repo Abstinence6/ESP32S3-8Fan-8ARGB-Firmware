@@ -201,10 +201,10 @@ g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_N16R8_SAFE=1 \
   test/native/test_fan_pwm_protocol.cpp -o "$out"
 "$out"
 
-# Verify original 250 Hz baseline and candidate 1 kHz DC power PWM.
+# Verify both shipped defaults and a 25 kHz build above the former test range.
 # All 8 remapped N16R8 channels must receive the requested LEDC frequency;
 # duty, startup 100%, native USB GPIO map and DC protections stay unchanged.
-for hz in 250 1000; do
+for hz in 250 1000 25000; do
   g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_N16R8_SAFE=1 \
     -DFANARGB_N16R8_FAN2_REROUTED=1 -DFAN_DC_PWM_VALIDATED=1 \
     -DFAN_SUPPLY_PWM_HZ="$hz" -DEXPECT_PWM_HZ="$hz" \

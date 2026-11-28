@@ -4,6 +4,7 @@
 #include "PinMapSettings.h"
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -135,8 +136,9 @@ bool SerialConsole::parseU16(const char* token, uint16_t maximum, uint16_t& out)
 bool SerialConsole::parseU32(const char* token, uint32_t maximum, uint32_t& out) {
     if (!token || !*token || *token == '-' || *token == '+') return false;
     char* end = nullptr;
+    errno = 0;
     const unsigned long n = strtoul(token, &end, 10);
-    if (*end || n > maximum) return false;
+    if (errno == ERANGE || *end || n > maximum) return false;
     out = static_cast<uint32_t>(n);
     return true;
 }
@@ -481,15 +483,18 @@ void SerialConsole::handleLine(char* line) {
             return;
         }
         serial_.print(F("FANPWM HZ=")); serial_.print(cooling_.pwmFrequency());
-        serial_.print(F(" MIN=")); serial_.print(board::kFanPwmMinFrequencyHz);
-        serial_.print(F(" MAX=")); serial_.print(board::kFanPwmMaxFrequencyHz);
+        serial_.print(F(" MIN=")); serial_.print(FanController::minPwmFrequency());
+        serial_.print(F(" MAX=")); serial_.print(FanController::maxPwmFrequency());
         serial_.print(F(" DEFAULT=")); serial_.println(board::kFanPwmFrequencyHz);
         return;
     }
     if (strcmp(command, "FANPWM") == 0) {
         uint32_t hz = 0;
-        if (!parseU32(next(), board::kFanPwmMaxFrequencyHz, hz) ||
-            hz < board::kFanPwmMinFrequencyHz || !noMore()) return error();
+        if (!parseU32(next(), UINT32_MAX, hz) || !noMore()) return error();
+        if (!FanController::pwmFrequencySupported(hz)) {
+            serial_.println(F("ERR FANPWM unsupported frequency"));
+            return;
+        }
         if (cooling_.calibrationActive()) {
             serial_.println(F("ERR FANPWM calibration busy"));
             return;
@@ -1394,7 +1399,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("TPAL? <ch> | TPAL SET <ch> <count> <temp> <r> <g> <b> ... (4..8 points)"));
     serial_.println(F("TARGB? <ch> | TARGB BEGIN <ch> | SOURCE <hex> | GROUP <hex> | RANGE <low> <high> <bright> | COMMIT | CANCEL"));
     serial_.println(F("VERSION? | HTEMP? | HTLIST? | HTSCAN | HTMAP? <ch> | HTMAP <ch> AUTO|ROMHEX"));
-    serial_.println(F("FANPWM? | FANPWM <250..2000 Hz> (all fans; saves NVS, clears RPM calibration/PID)"));
+    serial_.println(F("FANPWM? | FANPWM <Hz> (LEDC limits from FANPWM?; all fans; saves NVS, clears RPM calibration/PID)"));
     serial_.println(F("HTMODE? <ch> | HTMODE <ch> PC|LOCAL|BACKUP"));
     serial_.println(F("MQTT CONFIG? | MQTT BROKER <host> <port> | MQTT AUTHHEX <userHex|-> <passHex|-> | MQTT HA ON|OFF | MQTT TEMP ON|OFF | MQTT ON|OFF | MQTT CLEAR"));
     serial_.println(F("MQTT TX START | BROKER <host> <port> | AUTHHEX <userHex|-> <passHex|-> | FLAGS <on> <ha> <temp> | CLEAR | COMMIT | CANCEL"));

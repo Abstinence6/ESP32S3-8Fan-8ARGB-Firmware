@@ -121,8 +121,22 @@ static void changePersistsAndInvalidatesAllCalibrations() {
     assert(cooling.setFixedRpm(0, 1200));
     assert(cooling.setManual(2, 37));
     assert(fans.getPercent(2) == 37);
-    assert(cooling.setPwmFrequency(1500));
-    assert(cooling.pwmFrequency() == 1500);
+    const size_t beforeWrites = Preferences::writeCount();
+    const size_t beforeSetups = mock::pwmSetupCalls;
+    for (uint32_t impossible : {0U, 152U, 156556U, 16777216U, UINT32_MAX}) {
+        assert(!cooling.setPwmFrequency(impossible));
+        assert(cooling.hasCalibration(0));
+        assert(cooling.closedLoop(0));
+        assert(cooling.rpmAt(0, 20) == 1800);
+        assert(cooling.minStartPwm(0) == 45);
+        assert(cooling.minRunPwm(0) == 35);
+        assert(cooling.mode(0) == CoolingController::Mode::FixedRpm);
+        assert(fans.getPercent(2) == 37);
+    }
+    assert(Preferences::writeCount() == beforeWrites);
+    assert(mock::pwmSetupCalls == beforeSetups);
+    assert(cooling.setPwmFrequency(25000));
+    assert(cooling.pwmFrequency() == 25000);
     assert(cooling.mode(0) == CoolingController::Mode::Auto);
     assert(fans.getPercent(0) == 100);
     assert(cooling.mode(2) == CoolingController::Mode::Manual);
@@ -132,9 +146,9 @@ static void changePersistsAndInvalidatesAllCalibrations() {
     assertProfilePreserved(cooling);
     const size_t writes = Preferences::writeCount();
     const size_t setups = mock::pwmSetupCalls;
-    assert(cooling.setPwmFrequency(1500));
-    assert(!cooling.setPwmFrequency(249));
-    assert(!cooling.setPwmFrequency(2001));
+    assert(cooling.setPwmFrequency(25000));
+    assert(!cooling.setPwmFrequency(152));
+    assert(!cooling.setPwmFrequency(156556));
     assert(Preferences::writeCount() == writes);
     assert(mock::pwmSetupCalls == setups);
 
@@ -142,7 +156,7 @@ static void changePersistsAndInvalidatesAllCalibrations() {
     assert(rebootFans.begin());
     CoolingController reboot(rebootFans, Serial);
     assert(reboot.begin());
-    assert(reboot.pwmFrequency() == 1500);
+    assert(reboot.pwmFrequency() == 25000);
     for (uint8_t ch = 0; ch < 8; ++ch) assertCalibrationCleared(reboot, ch);
     assertProfilePreserved(reboot);
 
@@ -151,7 +165,7 @@ static void changePersistsAndInvalidatesAllCalibrations() {
     const size_t busyWrites = Preferences::writeCount();
     assert(!reboot.setPwmFrequency(1000));
     assert(reboot.calibrationActive());
-    assert(reboot.pwmFrequency() == 1500);
+    assert(reboot.pwmFrequency() == 25000);
     assert(Preferences::writeCount() == busyWrites);
     assert(reboot.cancelCalibration());
 }

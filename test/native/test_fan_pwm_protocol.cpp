@@ -24,7 +24,7 @@ int main() {
         return Serial.out;
     };
     const std::string defaults = std::to_string(board::kFanPwmFrequencyHz);
-    const std::string limits = " MIN=250 MAX=2000 DEFAULT=" + defaults + "\n";
+    const std::string limits = " MIN=153 MAX=156555 DEFAULT=" + defaults + "\n";
 
     // Reading the applied value must not write flash or change duty.
     size_t writes = Preferences::writeCount();
@@ -33,7 +33,7 @@ int main() {
     assert(command("VERSION?").find(" FAN_PWM_NVS=1") != std::string::npos);
 
     // Reject malformed input before any hardware or persistent state changes.
-    for (const char* input : {"FANPWM", "FANPWM 0", "FANPWM 249", "FANPWM 2001",
+    for (const char* input : {"FANPWM",
                              "FANPWM -500", "FANPWM +500", "FANPWM 500.5",
                              "FANPWM 0x3e8", "FANPWM 9999999999999999999999999",
                              "FANPWM 500 extra", "FANPWM? 500"}) {
@@ -42,14 +42,28 @@ int main() {
         assert(command("FANPWM?") == "FANPWM HZ=" + defaults + limits);
     }
 
-    for (unsigned hz : {250U, 2000U, 500U}) {
-        const std::string value = std::to_string(hz);
+    // Impossible divider requests are rejected without touching calibration,
+    // storage or outputs. There is no fan-specific 250..2000 Hz restriction.
+    for (const char* input : {"FANPWM 0", "FANPWM 152", "FANPWM 156556",
+                             "FANPWM 4294967295"}) {
+        assert(command(input) == "ERR FANPWM unsupported frequency\n");
+        assert(Preferences::writeCount() == writes);
+        assert(command("FANPWM?") == "FANPWM HZ=" + defaults + limits);
+    }
+
+    // HZ reports the nominal setting; the driver reports quantized integer Hz.
+    const uint32_t frequencies[][2] = {
+        {153, 152}, {200, 200}, {2001, 2001},
+        {25000, 25000}, {156555, 156250}, {500, 500}
+    };
+    for (const auto& hz : frequencies) {
+        const std::string value = std::to_string(hz[0]);
         assert(command("FANPWM " + value) == "OK FANPWM\n");
         assert(command("FANPWM?") == "FANPWM HZ=" + value + limits);
         assert(command("VERSION?").find(" PWM_HZ=" + value + " ") != std::string::npos);
         for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
             if (!board::channelEnabled(ch)) continue;
-            assert(mock::pwmFrequencyHz[ch] == hz);
+            assert(mock::pwmFrequencyHz[ch] == hz[1]);
             assert(mock::duty[ch] == 255);
         }
     }

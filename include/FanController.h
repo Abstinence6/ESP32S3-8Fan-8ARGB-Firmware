@@ -10,6 +10,11 @@ public:
     enum class Type : uint8_t { TwoPin = 2, ThreePin = 3, Unknown = 255 };
 
     bool begin();
+    // Hardware feasibility at the current XTAL clock and fixed duty resolution.
+    // Includes the pinned ESP-IDF driver's nearest-divider rounding.
+    static uint32_t minPwmFrequency();
+    static uint32_t maxPwmFrequency();
+    static bool pwmFrequencySupported(uint32_t hz);
     // Arduino-ESP32 2.x shares one timer per channel pair: frequency is global.
     bool setPwmFrequency(uint32_t hz);
     // Nominal configured Hz; zero means a hardware rollback failed.
