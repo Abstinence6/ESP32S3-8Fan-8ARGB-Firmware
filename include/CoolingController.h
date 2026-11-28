@@ -23,6 +23,8 @@ public:
 
     explicit CoolingController(FanController& fans, Stream& events, CoolingAssistSettings* assist = nullptr, PidGainsSettings* gains = nullptr);
     bool begin();
+    bool setPwmFrequency(uint32_t hz);
+    uint32_t pwmFrequency() const { return fans_.pwmFrequency(); }
     bool configureAssist(const CoolingAssistSettings::Config& config);
     bool setPidGains(uint8_t ch, const PidGainsSettings::Gains& gains);
     const PidGainsSettings::Gains& pidGains(uint8_t ch) const;
@@ -144,11 +146,20 @@ private:
         FaultRecord entries[kFaultCapacity];
         uint32_t checksum;
     };
+    struct StoredPwmFrequency {
+        uint32_t magic;
+        uint32_t version;
+        uint32_t hz;
+        uint32_t checksum;
+    };
 
     static uint32_t checksum(const void* ptr, size_t size);
     static uint32_t calculateChecksum(const StoredFan& fan);
     static void makeDefault(StoredFan& fan);
     bool writeFan(uint8_t ch, StoredFan& newValue);
+    bool invalidateFrequencyCalibration(uint8_t ch);
+    bool writePwmFrequency(uint32_t hz);
+    void enforceFrequencyChangeSafety();
     void setTemperatureFrom(uint8_t ch, uint16_t deciC, uint32_t nowMs,
                             bool secondary, TemperatureSource source);
     bool readFan(uint8_t ch, StoredFan& fan);
@@ -171,6 +182,9 @@ private:
     FanController& fans_;
     Stream& events_;
     Preferences storage_;
+    uint32_t savedPwmFrequencyHz_ = board::kFanPwmFrequencyHz;
+    bool pwmRecordValid_ = false;
+    bool initialized_ = false;
     StoredFan saved_[board::kChannelCount] = {};
     CurvePoint runtimeCurves_[board::kChannelCount][kCurvePoints] = {};
     CurvePoint runtimeStaging_[board::kChannelCount][kCurvePoints] = {};

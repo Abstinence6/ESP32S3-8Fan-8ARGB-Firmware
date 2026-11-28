@@ -168,6 +168,39 @@ for dc in 0 1; do
   "$out"
 done
 
+# Runtime PWM must preserve duty and fail safe on any timer/rollback failure,
+# including DC-locked builds and boards where logical FAN2 remains disabled.
+for dc in 0 1; do
+  for rerouted in 0 1; do
+    g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_N16R8_SAFE=1 \
+      -DFANARGB_N16R8_FAN2_REROUTED="$rerouted" -DFAN_DC_PWM_VALIDATED="$dc" \
+      -Itest/native/mock -Iinclude test/native/mock/Arduino.cpp src/FanController.cpp \
+      test/native/test_fan_pwm_runtime.cpp -o "$out"
+    "$out"
+  done
+done
+
+# Both deployed first-boot defaults restore the saved global frequency and
+# invalidate calibration safely through partial NVS and hardware failures.
+for hz in 250 1000; do
+  g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_N16R8_SAFE=1 \
+    -DFANARGB_N16R8_FAN2_REROUTED=1 -DFAN_DC_PWM_VALIDATED=1 \
+    -DFAN_SUPPLY_PWM_HZ="$hz" -Itest/native/mock -Iinclude \
+    test/native/mock/Arduino.cpp src/FanController.cpp src/CoolingController.cpp \
+    test/native/test_fan_pwm_settings.cpp -o "$out"
+  "$out"
+done
+
+# Real serial routing, discovery and strict FANPWM argument validation.
+g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_N16R8_SAFE=1 \
+  -DFANARGB_N16R8_FAN2_REROUTED=1 -DFAN_DC_PWM_VALIDATED=1 \
+  -DFAN_SUPPLY_PWM_HZ=1000 -Itest/native/mock -Iinclude \
+  test/native/mock/Arduino.cpp src/FanController.cpp src/ArgbController.cpp \
+  src/CoolingController.cpp src/NetworkRgbBridge.cpp src/MqttBridge.cpp \
+  src/PcPowerController.cpp src/HardwareTemperature.cpp src/SerialConsole.cpp \
+  test/native/test_fan_pwm_protocol.cpp -o "$out"
+"$out"
+
 # Verify original 250 Hz baseline and candidate 1 kHz DC power PWM.
 # All 8 remapped N16R8 channels must receive the requested LEDC frequency;
 # duty, startup 100%, native USB GPIO map and DC protections stay unchanged.

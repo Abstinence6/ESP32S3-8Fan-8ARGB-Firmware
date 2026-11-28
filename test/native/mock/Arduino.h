@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #define IRAM_ATTR
 #define INPUT_PULLUP 1
@@ -27,6 +28,9 @@ extern std::array<uint32_t, 8> duty;
 extern std::array<uint8_t, 8> pin;
 extern std::array<double, 8> pwmFrequencyHz;
 extern std::array<uint8_t, 8> pwmResolutionBits;
+extern size_t pwmSetupCalls;
+extern std::array<size_t, 8> pwmSetupCallsByChannel;
+extern std::vector<size_t> pwmSetupFailures;
 extern std::array<int, 64> digitalLevels;
 extern std::array<void(*)(void*), 64> handlers;
 extern std::array<void*, 64> handlerArgs;

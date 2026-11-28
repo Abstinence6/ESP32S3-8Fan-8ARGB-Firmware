@@ -14,6 +14,9 @@ void IRAM_ATTR FanController::tachInterrupt(void* arg) {
 }
 
 bool FanController::begin() {
+    pwmInitialized_ = false;
+    pwmHealthy_ = false;
+    pwmFrequencyHz_ = board::kFanPwmFrequencyHz;
     for (uint8_t i = 0; i < board::kChannelCount; ++i) {
         configured_[i] = static_cast<Type>(board::kDefaultFanType);
         tachObserved_[i] = false;
@@ -34,7 +37,56 @@ bool FanController::begin() {
                            reinterpret_cast<void*>(static_cast<uintptr_t>(i)), FALLING);
     }
     previousSampleMs_ = millis();
+    pwmInitialized_ = true;
+    pwmHealthy_ = true;
     return true;
+}
+
+bool FanController::configurePwmFrequency(uint32_t hz) {
+    bool ok = true;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!board::channelEnabled(ch)) continue;
+        // Reconfigure all enabled channels, including both halves of each
+        // shared timer. Keep their existing GPIO attachments and 8-bit duty.
+        if (ledcSetup(ch, hz, board::kFanPwmResolutionBits) <= 0.0) ok = false;
+    }
+    return ok;
+}
+
+void FanController::latchPwmFault() {
+    pwmHealthy_ = false;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (board::channelEnabled(ch)) setPercent(ch, 100);
+}
+
+bool FanController::setPwmFrequency(uint32_t hz) {
+    if (!pwmInitialized_ || hz < board::kFanPwmMinFrequencyHz ||
+        hz > board::kFanPwmMaxFrequencyHz) return false;
+    if (pwmHealthy_ && hz == pwmFrequencyHz_) return true;
+    const bool previouslyHealthy = pwmHealthy_;
+    uint8_t previous[board::kChannelCount];
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        previous[ch] = percent_[ch];
+        if (board::channelEnabled(ch)) setPercent(ch, 100);
+    }
+    const bool applied = configurePwmFrequency(hz);
+    const bool restored = !applied && configurePwmFrequency(pwmFrequencyHz_);
+    if (!applied && (!restored || !previouslyHealthy)) {
+        latchPwmFault();
+        return false;
+    }
+    if (applied) pwmFrequencyHz_ = hz;
+    pwmHealthy_ = true;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!board::channelEnabled(ch)) continue;
+        setPercent(ch, previous[ch]);
+        // Do not feed a mixed-frequency TACH sampling window to PID/stall logic.
+        previousPulses_[ch] = tachPulseCount(ch);
+        rpm_[ch] = 0;
+        tachReliable_[ch] = false;
+    }
+    previousSampleMs_ = millis();
+    return applied;
 }
 
 bool FanController::dcHardwareAvailable() const {
@@ -48,7 +100,7 @@ bool FanController::canControl(uint8_t channel, uint8_t percent) const {
         return false;
     // No physical high-side key has yet been qualified. Never emit partial DC power
     // until the hardware is bench-verified and the compile-time interlock is set.
-    return percent == 100 || dcHardwareAvailable();
+    return percent == 100 || (dcHardwareAvailable() && pwmHealthy_);
 }
 
 bool FanController::setType(uint8_t channel, Type requested) {

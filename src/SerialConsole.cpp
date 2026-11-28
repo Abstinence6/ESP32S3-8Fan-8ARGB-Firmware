@@ -469,8 +469,36 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
         serial_.print(F(" RTCURVE=1 FX=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
-        serial_.print(F(" PWM_HZ=")); serial_.print(board::kFanPwmFrequencyHz);
+        serial_.print(F(" FAN_PWM_NVS=1"));
+        serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
         serial_.print(F(" CHMASK=")); serial_.println(board::enabledChannelMask());
+        return;
+    }
+    if (strcmp(command, "FANPWM?") == 0) {
+        if (!noMore()) return error();
+        if (!cooling_.pwmFrequency()) {
+            serial_.println(F("ERR FANPWM hardware unavailable; restart controller"));
+            return;
+        }
+        serial_.print(F("FANPWM HZ=")); serial_.print(cooling_.pwmFrequency());
+        serial_.print(F(" MIN=")); serial_.print(board::kFanPwmMinFrequencyHz);
+        serial_.print(F(" MAX=")); serial_.print(board::kFanPwmMaxFrequencyHz);
+        serial_.print(F(" DEFAULT=")); serial_.println(board::kFanPwmFrequencyHz);
+        return;
+    }
+    if (strcmp(command, "FANPWM") == 0) {
+        uint32_t hz = 0;
+        if (!parseU32(next(), board::kFanPwmMaxFrequencyHz, hz) ||
+            hz < board::kFanPwmMinFrequencyHz || !noMore()) return error();
+        if (cooling_.calibrationActive()) {
+            serial_.println(F("ERR FANPWM calibration busy"));
+            return;
+        }
+        if (!cooling_.setPwmFrequency(hz)) {
+            serial_.println(F("ERR FANPWM hardware or NVS write failed; read settings"));
+            return;
+        }
+        serial_.println(F("OK FANPWM"));
         return;
     }
     if (strcmp(command, "HTSCAN") == 0) {
@@ -1366,6 +1394,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("TPAL? <ch> | TPAL SET <ch> <count> <temp> <r> <g> <b> ... (4..8 points)"));
     serial_.println(F("TARGB? <ch> | TARGB BEGIN <ch> | SOURCE <hex> | GROUP <hex> | RANGE <low> <high> <bright> | COMMIT | CANCEL"));
     serial_.println(F("VERSION? | HTEMP? | HTLIST? | HTSCAN | HTMAP? <ch> | HTMAP <ch> AUTO|ROMHEX"));
+    serial_.println(F("FANPWM? | FANPWM <250..2000 Hz> (all fans; saves NVS, clears RPM calibration/PID)"));
     serial_.println(F("HTMODE? <ch> | HTMODE <ch> PC|LOCAL|BACKUP"));
     serial_.println(F("MQTT CONFIG? | MQTT BROKER <host> <port> | MQTT AUTHHEX <userHex|-> <passHex|-> | MQTT HA ON|OFF | MQTT TEMP ON|OFF | MQTT ON|OFF | MQTT CLEAR"));
     serial_.println(F("MQTT TX START | BROKER <host> <port> | AUTHHEX <userHex|-> <passHex|-> | FLAGS <on> <ha> <temp> | CLEAR | COMMIT | CANCEL"));

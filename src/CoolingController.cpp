@@ -7,6 +7,7 @@
 namespace {
 constexpr uint32_t kMagic = 0x46414E53UL; // "FANS"
 constexpr uint32_t kFaultMagic = 0x45564E54UL; // "EVNT"
+constexpr uint32_t kPwmMagic = 0x50574D31UL; // "PWM1"
 constexpr uint8_t kVersion = 4;
 constexpr uint32_t kControlIntervalMs = 250;
 constexpr uint32_t kCalWarmupMs = 1200;
@@ -163,7 +164,16 @@ bool CoolingController::writeFan(uint8_t ch, StoredFan& value) {
 }
 
 bool CoolingController::begin() {
+    initialized_ = false;
     if (!storage_.begin("cooling-v1", false)) return false;
+    StoredPwmFrequency pwm = {};
+    pwmRecordValid_ = storage_.getBytesLength("pwm-hz") == sizeof(pwm) &&
+        storage_.getBytes("pwm-hz", &pwm, sizeof(pwm)) == sizeof(pwm) &&
+        pwm.magic == kPwmMagic && pwm.version == 1 &&
+        pwm.hz >= board::kFanPwmMinFrequencyHz &&
+        pwm.hz <= board::kFanPwmMaxFrequencyHz &&
+        pwm.checksum == checksum(&pwm, offsetof(StoredPwmFrequency, checksum));
+    savedPwmFrequencyHz_ = pwmRecordValid_ ? pwm.hz : board::kFanPwmFrequencyHz;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         if (!readFan(ch, saved_[ch])) makeDefault(saved_[ch]);
         if (!board::channelEnabled(ch)) {
@@ -179,6 +189,15 @@ bool CoolingController::begin() {
         fans_.setPercent(ch, 100); // Safe until real PC temperature telemetry arrives.
         spinupUntilMs_[ch] = millis() + 4000U;
     }
+    if (!pwmRecordValid_) {
+        // Legacy v4 calibration has no frequency identity. A missing/corrupt
+        // record must not pair it with a different build's default frequency.
+        // Clear it durably before establishing the first valid frequency record.
+        for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+            if (!invalidateFrequencyCalibration(ch)) return false;
+        if (!writePwmFrequency(savedPwmFrequencyHz_)) return false;
+    }
+    if (!fans_.setPwmFrequency(savedPwmFrequencyHz_)) return false;
     FaultStore savedHistory = {};
     if (storage_.getBytesLength("faults") == sizeof(savedHistory) &&
         storage_.getBytes("faults", &savedHistory, sizeof(savedHistory)) == sizeof(savedHistory) &&
@@ -188,7 +207,74 @@ bool CoolingController::begin() {
         memcpy(faultHistory_, savedHistory.entries, sizeof(faultHistory_));
     }
     lastControlMs_ = millis();
+    initialized_ = true;
     return true;
+}
+
+bool CoolingController::invalidateFrequencyCalibration(uint8_t ch) {
+    StoredFan value = saved_[ch];
+    value.calibrated = 0;
+    value.pidEnabled = 0;
+    value.minStart = 30;
+    value.minRun = 20;
+    memset(value.rpm, 0, sizeof(value.rpm));
+    // Defaults need no new fan record. Preserve the deployed v4 layout and
+    // every curve, connector/PPR setting, temperature and stall threshold.
+    if (memcmp(&value, &saved_[ch], sizeof(value)) != 0 && !writeFan(ch, value))
+        return false;
+    integral_[ch] = 0;
+    lastError_[ch] = 0;
+    lastPidMs_[ch] = 0;
+    desiredRpm_[ch] = 0;
+    if (fanMode_[ch] == Mode::FixedRpm) {
+        fanMode_[ch] = Mode::Auto;
+        fixedRpm_[ch] = 0;
+        if (board::channelEnabled(ch)) fans_.setPercent(ch, 100);
+    }
+    return true;
+}
+
+bool CoolingController::writePwmFrequency(uint32_t hz) {
+    if (pwmRecordValid_ && savedPwmFrequencyHz_ == hz) return true;
+    StoredPwmFrequency value = {};
+    value.magic = kPwmMagic;
+    value.version = 1;
+    value.hz = hz;
+    value.checksum = checksum(&value, offsetof(StoredPwmFrequency, checksum));
+    if (storage_.putBytes("pwm-hz", &value, sizeof(value)) != sizeof(value)) return false;
+    savedPwmFrequencyHz_ = hz;
+    pwmRecordValid_ = true;
+    return true;
+}
+
+void CoolingController::enforceFrequencyChangeSafety() {
+    const uint32_t now = millis();
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!board::channelEnabled(ch)) continue;
+        const bool spinup = spinupUntilMs_[ch] &&
+            static_cast<int32_t>(spinupUntilMs_[ch] - now) > 0;
+        if (!freshPair(ch, now) || overTemperature(ch) || faultLatched_[ch] || spinup)
+            fans_.setPercent(ch, 100);
+    }
+}
+
+bool CoolingController::setPwmFrequency(uint32_t hz) {
+    if (!initialized_ || calibrationActive() || hz < board::kFanPwmMinFrequencyHz ||
+        hz > board::kFanPwmMaxFrequencyHz) return false;
+    if (pwmRecordValid_ && savedPwmFrequencyHz_ == hz && fans_.pwmFrequency() == hz)
+        return true;
+    // Ordering is intentional: a reset or a partial NVS failure may discard
+    // calibration, but can never revive old RPM samples at the new frequency.
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (!invalidateFrequencyCalibration(ch)) return false;
+    enforceFrequencyChangeSafety();
+    if (!fans_.setPwmFrequency(hz)) return false;
+    if (writePwmFrequency(hz)) return true;
+    // The old record remains authoritative after a failed NVS commit. If its
+    // hardware restore fails, latch full output until a successful retry.
+    enforceFrequencyChangeSafety();
+    if (!fans_.setPwmFrequency(savedPwmFrequencyHz_)) fans_.latchPwmFault();
+    return false;
 }
 
 bool CoolingController::validCurve(const CurvePoint* points) {

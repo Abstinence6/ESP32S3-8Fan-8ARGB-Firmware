@@ -1,0 +1,94 @@
+#include <cassert>
+#include <iostream>
+#include <string>
+
+#include "Arduino.h"
+#include "Preferences.h"
+#include "FanController.h"
+#include "ArgbController.h"
+#include "CoolingController.h"
+#include "SerialConsole.h"
+
+int main() {
+    FanController fans;
+    ArgbController leds;
+    assert(fans.begin());
+    assert(leds.begin());
+    CoolingController cooling(fans, Serial);
+    assert(cooling.begin());
+    SerialConsole console(Serial, fans, leds, cooling);
+    const auto command = [&console](const std::string& input) {
+        Serial.out.clear();
+        Serial.send(input + "\n");
+        console.poll();
+        return Serial.out;
+    };
+    const std::string defaults = std::to_string(board::kFanPwmFrequencyHz);
+    const std::string limits = " MIN=250 MAX=2000 DEFAULT=" + defaults + "\n";
+
+    // Reading the applied value must not write flash or change duty.
+    size_t writes = Preferences::writeCount();
+    assert(command("FANPWM?") == "FANPWM HZ=" + defaults + limits);
+    assert(Preferences::writeCount() == writes);
+    assert(command("VERSION?").find(" FAN_PWM_NVS=1") != std::string::npos);
+
+    // Reject malformed input before any hardware or persistent state changes.
+    for (const char* input : {"FANPWM", "FANPWM 0", "FANPWM 249", "FANPWM 2001",
+                             "FANPWM -500", "FANPWM +500", "FANPWM 500.5",
+                             "FANPWM 0x3e8", "FANPWM 9999999999999999999999999",
+                             "FANPWM 500 extra", "FANPWM? 500"}) {
+        assert(command(input).find("ERR ") == 0);
+        assert(Preferences::writeCount() == writes);
+        assert(command("FANPWM?") == "FANPWM HZ=" + defaults + limits);
+    }
+
+    for (unsigned hz : {250U, 2000U, 500U}) {
+        const std::string value = std::to_string(hz);
+        assert(command("FANPWM " + value) == "OK FANPWM\n");
+        assert(command("FANPWM?") == "FANPWM HZ=" + value + limits);
+        assert(command("VERSION?").find(" PWM_HZ=" + value + " ") != std::string::npos);
+        for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+            if (!board::channelEnabled(ch)) continue;
+            assert(mock::pwmFrequencyHz[ch] == hz);
+            assert(mock::duty[ch] == 255);
+        }
+    }
+
+    // Reapplying the current value is idempotent and has no flash wear.
+    writes = Preferences::writeCount();
+    assert(command("FANPWM 500") == "OK FANPWM\n");
+    assert(Preferences::writeCount() == writes);
+
+    // An NVS failure must never acknowledge success or report the rejected value.
+    Preferences::failNextWrite();
+    assert(command("FANPWM 1250").find("ERR FANPWM ") == 0);
+    assert(command("FANPWM?") == "FANPWM HZ=500" + limits);
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (board::channelEnabled(ch)) assert(mock::pwmFrequencyHz[ch] == 500);
+
+    // Changes are refused during calibration, even over the serial protocol.
+    mock::pulse(board::kFanTachPins[0], 40);
+    mock::currentMs += 1000;
+    fans.update(millis());
+    cooling.setTemperature(0, 350, millis());
+    assert(cooling.startCalibration(0, millis()));
+    writes = Preferences::writeCount();
+    assert(command("FANPWM 750").find("ERR FANPWM calibration busy") == 0);
+    assert(Preferences::writeCount() == writes);
+    assert(cooling.calibrationActive());
+    assert(cooling.cancelCalibration());
+    assert(command("FANPWM 1250") == "OK FANPWM\n");
+
+    // A fresh controller instance restores the saved setting without PC input.
+    FanController rebootFans;
+    assert(rebootFans.begin());
+    CoolingController rebootCooling(rebootFans, Serial);
+    assert(rebootCooling.begin());
+    SerialConsole rebootConsole(Serial, rebootFans, leds, rebootCooling);
+    Serial.out.clear();
+    Serial.send("FANPWM?\n");
+    rebootConsole.poll();
+    assert(Serial.out == "FANPWM HZ=1250" + limits);
+
+    std::cout << "PASS: runtime fan PWM serial validation, ACK/readback and NVS restore\n";
+}

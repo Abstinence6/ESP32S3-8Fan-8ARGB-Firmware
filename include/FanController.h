@@ -10,6 +10,12 @@ public:
     enum class Type : uint8_t { TwoPin = 2, ThreePin = 3, Unknown = 255 };
 
     bool begin();
+    // Arduino-ESP32 2.x shares one timer per channel pair: frequency is global.
+    bool setPwmFrequency(uint32_t hz);
+    // Nominal configured Hz; zero means a hardware rollback failed.
+    uint32_t pwmFrequency() const { return pwmHealthy_ ? pwmFrequencyHz_ : 0; }
+    // Used when a persistent setting cannot be restored in hardware.
+    void latchPwmFault();
     bool setPercent(uint8_t channel, uint8_t percent);
     bool canControl(uint8_t channel, uint8_t percent) const;
     uint8_t getPercent(uint8_t channel) const;
@@ -33,6 +39,7 @@ public:
     void update(uint32_t nowMs);
 
 private:
+    bool configurePwmFrequency(uint32_t hz);
     static void IRAM_ATTR tachInterrupt(void* arg);
     static volatile uint32_t tachPulses_[board::kChannelCount];
     static portMUX_TYPE tachMux_;
@@ -44,4 +51,7 @@ private:
     bool tachReliable_[board::kChannelCount] = {};
     uint8_t percent_[board::kChannelCount] = {};
     uint32_t previousSampleMs_ = 0;
+    uint32_t pwmFrequencyHz_ = board::kFanPwmFrequencyHz;
+    bool pwmInitialized_ = false;
+    bool pwmHealthy_ = false;
 };
