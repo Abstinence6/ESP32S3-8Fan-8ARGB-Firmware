@@ -11,6 +11,7 @@ constexpr uint32_t kExternalTimeoutMs = 3000;
 constexpr uint32_t kEffectMagic = 0x46584331UL; // FXC1
 constexpr uint32_t kReactiveMagic = 0x52584631UL; // RXF1
 constexpr uint32_t kAudioMagic = 0x41554431UL; // AUD1
+constexpr uint32_t kGroupMagic=0x47525031UL;
 }
 
 uint32_t ArgbController::checksum(const Config& config) {
@@ -174,8 +175,103 @@ bool ArgbController::begin() {
             // Explicit Audio BOOT takes precedence over FX and RFX.
             if (bootAudio_[ch]) startAudio(ch);
         }
+    GroupStore saved={};
+    if(storage_.getBytesLength("groups")==sizeof(saved)&&storage_.getBytes("groups",&saved,sizeof(saved))==sizeof(saved)&&
+       saved.magic==kGroupMagic&&saved.crc==groupChecksum(saved)) {
+        savedGroups_=saved;
+        for(uint8_t i=0;i<board::kChannelCount;++i) {
+            if(!argbeffects::validGroup(saved.groups[i])) continue;
+            groups_[i]=saved.groups[i];
+            if(saved.boot&(1U<<i)) setGroup(i+1,groups_[i]);
+        }
+    }
     previousFrameMs_ = millis();
     return true;
+}
+uint32_t ArgbController::groupChecksum(const GroupStore& record) {
+    uint32_t hash=2166136261UL;
+    const auto* p=reinterpret_cast<const uint8_t*>(&record);
+    for(size_t i=0;i<offsetof(GroupStore,crc);++i) {hash^=p[i];hash*=16777619UL;}
+    return hash;
+}
+const argbeffects::Group& ArgbController::group(uint8_t slot) const {
+    static const argbeffects::Group empty={};
+    return slot>=1&&slot<=board::kChannelCount?groups_[slot-1]:empty;
+}
+bool ArgbController::groupBoot(uint8_t slot) const {
+    return slot>=1&&slot<=board::kChannelCount&&(savedGroups_.boot&(1U<<(slot-1)));
+}
+uint8_t ArgbController::groupActiveMask(uint8_t slot) const {
+    uint8_t mask=0;
+    if(!slot||slot>board::kChannelCount) return 0;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) if(groupOwner_[ch]==slot) mask|=1U<<ch;
+    return mask;
+}
+void ArgbController::drawGroup(uint8_t ch,uint32_t nowMs) {
+    uint16_t counts[board::kChannelCount]={};
+    for(uint8_t i=0;i<board::kChannelCount;++i) counts[i]=pixelCount(i);
+    argbeffects::renderGroup(groups_[groupOwner_[ch]-1],counts,ch+1,nowMs,frame_[ch]);
+    markDirty(ch);
+}
+bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uint16_t fadeMs) {
+    if(!slot||slot>board::kChannelCount||fadeMs>10000||!argbeffects::validGroup(request)) return false;
+    const auto g=request;
+    uint8_t mask=0;
+    for(uint8_t i=0;i<g.count;++i) {
+        const uint8_t ch=g.channels[i]-1;
+        if(!board::channelEnabled(ch)||(groupOwner_[ch]&&groupOwner_[ch]!=slot)) return false;
+        mask|=1U<<ch;
+    }
+    const uint32_t now=millis();
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
+        if(groupOwner_[ch]==slot&&!(mask&(1U<<ch))) {startFade(ch,fadeMs,now);setOff(ch);}
+        if(mask&(1U<<ch)) {startFade(ch,fadeMs,now);setEffect(ch,g.scene);groupOwner_[ch]=slot;}
+    }
+    groups_[slot-1]=g;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) if(groupOwner_[ch]==slot) drawGroup(ch,now);
+    return true;
+}
+bool ArgbController::stopGroup(uint8_t slot) {
+    if(!slot||slot>board::kChannelCount) return false;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) if(groupOwner_[ch]==slot) {
+        fadeDuration_[ch]=0;setOff(ch);
+    }
+    return true;
+}
+bool ArgbController::saveGroup(uint8_t slot,bool boot) {
+    if(!slot||slot>board::kChannelCount||!argbeffects::validGroup(groups_[slot-1])) return false;
+    GroupStore next=savedGroups_;
+    next.magic=kGroupMagic; next.groups[slot-1]=groups_[slot-1];
+    if(boot) next.boot|=1U<<(slot-1);
+    else next.boot&=static_cast<uint8_t>(~(1U<<(slot-1)));
+    uint8_t used=0;
+    for(uint8_t j=0;j<board::kChannelCount;++j) {
+        if(!(next.boot&(1U<<j))) continue;
+        const auto& g=next.groups[j];
+        if(!argbeffects::validGroup(g)) return false;
+        for(uint8_t i=0;i<g.count;++i) {
+            const uint8_t ch=g.channels[i]-1;
+            if(!board::channelEnabled(ch)||(used&(1U<<ch))) return false;
+            used|=1U<<ch;
+        }
+    }
+    next.crc=groupChecksum(next);
+    if(!memcmp(&next,&savedGroups_,sizeof(next))) return true;
+    if(storage_.putBytes("groups",&next,sizeof(next))!=sizeof(next)) return false;
+    savedGroups_=next;return true;
+}
+void ArgbController::startFade(uint8_t ch,uint16_t duration,uint32_t now) {
+    if(!duration) {fadeDuration_[ch]=0;return;}
+    for(uint16_t i=0;i<pixelCount(ch)*3U;++i) {
+        const uint8_t target=static_cast<uint16_t>(frame_[ch][i])*brightness_[ch]/255U;
+        fadeFrom_[ch][i]=fadeDuration_[ch]?argbeffects::blend(fadeFrom_[ch][i],target,fadeWeight_[ch]):target;
+    }
+    fadeStart_[ch]=now;fadeDuration_[ch]=duration;fadeWeight_[ch]=0;markDirty(ch);
+}
+void ArgbController::transitionAll(uint16_t duration) {
+    const uint32_t now=millis();
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)
+        if(board::channelEnabled(ch)) startFade(ch,duration,now);
 }
 void ArgbController::markDirty(uint8_t ch) {
     if (board::channelEnabled(ch)) dirty_[ch] = true;
@@ -197,13 +293,21 @@ ArgbController::Rgb ArgbController::effectiveColor(uint8_t ch, uint16_t pixel) c
         return Rgb(255, 0, 120);                                // TACH / stall
     }
     const uint16_t index = pixel * 3U;
+    if(fadeDuration_[ch]) {
+        uint8_t rgb[3];
+        for(uint8_t k=0;k<3;++k) {
+            const uint8_t target=static_cast<uint16_t>(frame_[ch][index+k])*brightness_[ch]/255U;
+            rgb[k]=argbeffects::blend(fadeFrom_[ch][index+k],target,fadeWeight_[ch]);
+        }
+        return Rgb(rgb[0],rgb[1],rgb[2]);
+    }
     return Rgb(frame_[ch][index], frame_[ch][index + 1], frame_[ch][index + 2]);
 }
 uint8_t ArgbController::effectiveBrightness(uint8_t ch, uint16_t pixel) const {
     // Even an intentionally-off zone can warn. Limit indicator brightness,
     // and apply the SAME global power budget as the underlying RGB scene.
     if (safetyWarnings_[ch] && warningOn_ && pixel < 3U) return 64;
-    return brightness_[ch];
+    return fadeDuration_[ch]?255:brightness_[ch];
 }
 
 uint32_t ArgbController::estimatedFullCurrent() const {
@@ -299,6 +403,7 @@ bool ArgbController::setSolid(uint8_t ch, uint8_t r, uint8_t g, uint8_t b) {
     if (modes_[ch] == Mode::External || modes_[ch] == Mode::Effect ||
         modes_[ch] == Mode::Reactive || modes_[ch] == Mode::Audio)
         brightness_[ch] = savedBrightness_[ch];
+    detachGroup(ch);
     modes_[ch] = Mode::Solid;
     colors_[ch].r = r; colors_[ch].g = g; colors_[ch].b = b;
     drawSolid(ch);
@@ -309,6 +414,7 @@ bool ArgbController::setOff(uint8_t ch) {
     if (modes_[ch] == Mode::External || modes_[ch] == Mode::Effect ||
         modes_[ch] == Mode::Reactive || modes_[ch] == Mode::Audio)
         brightness_[ch] = savedBrightness_[ch];
+    detachGroup(ch);
     modes_[ch] = Mode::Off;
     memset(frame_[ch], 0, sizeof(frame_[ch]));
     markDirty(ch);
@@ -320,11 +426,13 @@ bool ArgbController::setRainbow(uint8_t ch) {
     if (modes_[ch] == Mode::External || modes_[ch] == Mode::Effect ||
         modes_[ch] == Mode::Reactive || modes_[ch] == Mode::Audio)
         brightness_[ch] = savedBrightness_[ch];
+    detachGroup(ch);
     modes_[ch] = Mode::Rainbow;
     return true;
 }
 bool ArgbController::setEffect(uint8_t ch, const argbeffects::Scene& config) {
     if (!board::channelEnabled(ch) || !argbeffects::valid(config)) return false;
+    detachGroup(ch);
     effects_[ch] = config;
     modes_[ch] = Mode::Effect;
     brightness_[ch] = config.brightness;
@@ -371,6 +479,7 @@ bool ArgbController::saveEffects() {
 }
 bool ArgbController::setAudio(uint8_t ch, const argbaudio::Config& cfg) {
     if (!board::channelEnabled(ch) || !argbaudio::valid(cfg)) return false;
+    detachGroup(ch);
     audio_[ch]=cfg;
     modes_[ch]=Mode::Audio;
     brightness_[ch]=cfg.brightness;
@@ -453,6 +562,7 @@ void ArgbController::drawReactive(uint8_t ch, uint32_t nowMs) {
 }
 bool ArgbController::setReactive(uint8_t ch, const argbreaction::Config& cfg) {
     if (!board::channelEnabled(ch) || !argbreaction::valid(cfg)) return false;
+    detachGroup(ch);
     reactive_[ch] = cfg;
     modes_[ch] = Mode::Reactive;
     brightness_[ch] = cfg.scene.brightness;
@@ -505,7 +615,8 @@ bool ArgbController::saveReactive() {
 bool ArgbController::setPixels(uint8_t ch, const uint8_t* rgb, uint16_t count) {
     if (!board::channelEnabled(ch) || !rgb || !count ||
         count > board::kMaxArgbPixelsPerFrame || count > strips_[ch].numPixels()) return false;
-    if (modes_[ch] != Mode::External) brightness_[ch] = 255;
+    if (modes_[ch] != Mode::External) {brightness_[ch]=255;fadeDuration_[ch]=0;}
+    detachGroup(ch);
     modes_[ch] = Mode::External;
     lastExternalFrameMs_[ch] = millis();
     memcpy(frame_[ch], rgb, count * 3U);
@@ -548,6 +659,7 @@ bool ArgbController::configureStripAndBudget(uint8_t ch, uint16_t count,
         return false; // never alter RAM settings on a failed NVS commit
 
     if (geometryChanged) {
+        detachGroup(ch);fadeDuration_[ch]=0;
         strips_[ch].updateLength(count);
         reversed_[ch] = reversed;
         memset(frame_[ch], 0, sizeof(frame_[ch]));
@@ -606,6 +718,13 @@ void ArgbController::update(uint32_t nowMs) {
     if (nowMs - previousFrameMs_ >= board::kArgbFrameMs) {
         previousFrameMs_ = nowMs;
         for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+            if(fadeDuration_[ch]) {
+                const uint32_t elapsed=nowMs-fadeStart_[ch];
+                if(elapsed>=fadeDuration_[ch]) {fadeDuration_[ch]=0;fadeWeight_[ch]=255;}
+                else fadeWeight_[ch]=elapsed*255UL/fadeDuration_[ch];
+                markDirty(ch);
+            }
+            if(groupOwner_[ch]) {drawGroup(ch,nowMs);continue;}
             if (modes_[ch] == Mode::Audio) {
                 drawAudio(ch,nowMs);
                 continue;

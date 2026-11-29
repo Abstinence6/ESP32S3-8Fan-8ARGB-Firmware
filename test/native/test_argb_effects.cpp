@@ -50,5 +50,39 @@ int main() {
     ArgbController fallback;
     assert(fallback.begin());
     assert(fallback.getMode(0) == ArgbController::Mode::Off);
-    std::cout << "PASS: native ARGB effects, NVS opt-in and safety overlay\n";
+    // Ordered group samples match one continuous virtual chain, including
+    // uneven pixel counts and per-ring rotation.
+    argbeffects::Group group;
+    group.count=2;group.channels[0]=1;group.channels[1]=2;
+    group.scene.pattern=1;
+    group.scene.primary[0]=0;group.scene.secondary[0]=255;
+    uint16_t counts[8]={4,6,0,0,0,0,0,0};
+    uint8_t a[12]={},b[18]={},full[30]={};
+    argbeffects::renderGroup(group,counts,1,0,a);
+    argbeffects::renderGroup(group,counts,2,0,b);
+    argbeffects::render(group.scene,10,0,full);
+    for(unsigned i=0;i<12;++i) assert(a[i]==full[i]);
+    for(unsigned i=0;i<18;++i) assert(b[i]==full[i+12]);
+    group.rotation[0]=90;
+    argbeffects::renderGroup(group,counts,1,0,a);
+    assert(a[0]==full[3]);
+    assert(fallback.setGroup(1,group,1200));
+    assert(fallback.groupActiveMask(1)==3);
+    assert(!fallback.setGroup(2,group));
+    for(uint8_t pattern=1;pattern<=argbeffects::kPatternCount;++pattern) {
+        group.scene.pattern=pattern;
+        assert(fallback.setGroup(1,group,1200));
+        fallback.update(6000U+pattern*40U);
+        assert(fallback.estimatedLimitedCurrent()<=fallback.powerBudget());
+    }
+    assert(fallback.saveGroup(1,true));
+    ArgbController restored;
+    assert(restored.begin());
+    assert(restored.groupActiveMask(1)==3);
+    assert(restored.group(1).rotation[0]==90);
+    assert(restored.setSolid(0,1,2,3));
+    assert(restored.groupActiveMask(1)==2);
+    assert(restored.stopGroup(1));
+    assert(restored.groupActiveMask(1)==0);
+    std::cout << "PASS: native ARGB effects, groups, rotation, NVS and safety overlay\n";
 }

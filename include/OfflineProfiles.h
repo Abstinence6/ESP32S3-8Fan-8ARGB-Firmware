@@ -24,7 +24,7 @@ public:
             read.boot > kSlots || read.crc != checksum(read) ||
             !validate(read)) return true; // Fresh/corrupt NVS: no auto activation.
         bank_ = read;
-        if (bank_.boot && valid(bank_.boot)) activate(bank_.boot);
+        if (bank_.boot && valid(bank_.boot)) activate(bank_.boot,false);
         return true;
     }
 
@@ -64,10 +64,11 @@ public:
         return persist(next);
     }
 
-    bool activate(uint8_t slot) {
+    bool activate(uint8_t slot,bool smooth=true) {
         if (!valid(slot) || cooling_.calibrationActive()) return false;
         const Saved& data = bank_.slots[slot-1];
         if (!cooling_.setOfflineCurves(data.curves)) return false;
+        if(smooth) leds_.transitionAll(1200);
         // The one-strip-per-visit renderer, warning overlay, and current budget
         // remain enforced inside ArgbController.
         for (uint8_t ch=0; ch<board::kChannelCount; ++ch) {

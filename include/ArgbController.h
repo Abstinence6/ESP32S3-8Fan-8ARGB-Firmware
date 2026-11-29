@@ -22,6 +22,13 @@ public:
     bool startEffect(uint8_t channel);
     bool setEffectBoot(uint8_t channel, bool enabled);
     bool saveEffects();
+    bool setGroup(uint8_t slot,const argbeffects::Group& group,uint16_t fadeMs=0);
+    bool stopGroup(uint8_t slot);
+    bool saveGroup(uint8_t slot,bool boot);
+    const argbeffects::Group& group(uint8_t slot) const;
+    uint8_t groupActiveMask(uint8_t slot) const;
+    bool groupBoot(uint8_t slot) const;
+    void transitionAll(uint16_t durationMs);
     // Reactive rules and external inputs never change any cooling output.
     bool setReactive(uint8_t channel, const argbreaction::Config& config);
     bool startReactive(uint8_t channel);
@@ -110,6 +117,16 @@ private:
         uint8_t reserved[3];
         uint32_t crc;
     };
+    struct GroupStore {
+        uint32_t magic=0;
+        argbeffects::Group groups[board::kChannelCount]={};
+        uint8_t boot=0;
+        uint32_t crc=0;
+    };
+    static uint32_t groupChecksum(const GroupStore&);
+    void detachGroup(uint8_t ch) { groupOwner_[ch]=0; }
+    void drawGroup(uint8_t ch,uint32_t nowMs);
+    void startFade(uint8_t ch,uint16_t durationMs,uint32_t nowMs);
     static uint32_t effectChecksum(const EffectStore& config);
     static uint32_t reactiveChecksum(const ReactiveStore& config);
     static uint32_t audioChecksum(const AudioStore& config);
@@ -150,6 +167,13 @@ private:
     bool reversed_[board::kChannelCount] = {};
     bool dirty_[board::kChannelCount] = {};
     uint8_t frame_[board::kChannelCount][board::kMaxArgbPixelsPerFrame * 3] = {};
+    GroupStore savedGroups_={};
+    argbeffects::Group groups_[board::kChannelCount]={};
+    uint8_t groupOwner_[board::kChannelCount]={};
+    uint8_t fadeFrom_[board::kChannelCount][board::kMaxArgbPixelsPerFrame*3]={};
+    uint32_t fadeStart_[board::kChannelCount]={};
+    uint16_t fadeDuration_[board::kChannelCount]={};
+    uint8_t fadeWeight_[board::kChannelCount]={};
     uint16_t powerLimitMa_ = 2000;
     uint16_t lastScale_ = 255;
     uint32_t previousFrameMs_ = 0;

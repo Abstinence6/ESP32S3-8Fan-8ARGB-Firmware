@@ -488,7 +488,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(temperaturePalette_ ? 1 : 0);
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
-        serial_.print(F(" RTCURVE=1 FX=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
+        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXMAX=18 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
@@ -1185,6 +1185,57 @@ void SerialConsole::handleLine(char* line) {
         serial_.println(ok ? F("OK AUDIOCFG") : F("ERR AUDIOCFG invalid"));
         return;
     }
+    if (!strcmp(command,"FXGROUP?")) {
+        uint8_t slot=0;
+        if(!parseByte(next(),8,slot)||!slot||!noMore()) return error();
+        const auto& g=leds_.group(slot);
+        serial_.print(F("FXGROUP ID="));serial_.print(slot);
+        serial_.print(F(" ACTIVE="));serial_.print(leds_.groupActiveMask(slot));
+        serial_.print(F(" BOOT="));serial_.print(leds_.groupBoot(slot)?1:0);
+        serial_.print(F(" LAYOUT="));serial_.print(g.layout);
+        serial_.print(F(" GAP="));serial_.print(g.gap);
+        serial_.print(F(" REVERSE="));serial_.print(g.reverseMask);
+        serial_.print(F(" MODE="));serial_.print(g.scene.pattern);
+        serial_.print(F(" SPEED="));serial_.print(g.scene.speed);
+        serial_.print(F(" BRIGHT="));serial_.print(g.scene.brightness);
+        serial_.print(F(" DIR="));serial_.print(g.scene.direction);
+        serial_.print(F(" R1="));serial_.print(g.scene.primary[0]);serial_.print(",");serial_.print(g.scene.primary[1]);serial_.print(",");serial_.print(g.scene.primary[2]);
+        serial_.print(F(" R2="));serial_.print(g.scene.secondary[0]);serial_.print(",");serial_.print(g.scene.secondary[1]);serial_.print(",");serial_.print(g.scene.secondary[2]);
+        serial_.print(F(" CHANNELS="));
+        for(uint8_t i=0;i<g.count;++i) {if(i) serial_.print(",");serial_.print(g.channels[i]);}
+        serial_.print(F(" ANGLES="));
+        for(uint8_t i=0;i<8;++i) {if(i) serial_.print(",");serial_.print(g.rotation[i]);}
+        serial_.println("");
+        return;
+    }
+    if (!strcmp(command,"FXGROUP")) {
+        const char* op=next();uint8_t slot=0;
+        if(!op||!parseByte(next(),8,slot)||!slot) return error();
+        bool ok=false;
+        if(!strcmp(op,"STOP")&&noMore()) ok=leds_.stopGroup(slot);
+        else if(!strcmp(op,"START")&&noMore()) ok=leds_.setGroup(slot,leds_.group(slot),0);
+        else if(!strcmp(op,"SAVE")) {
+            uint8_t boot=0;
+            if(!parseByte(next(),1,boot)||!noMore()) return error();
+            ok=leds_.saveGroup(slot,boot!=0);
+        } else if(!strcmp(op,"SET")) {
+            argbeffects::Group g={};uint16_t fade=0;
+            if(!parseByte(next(),7,g.layout)||!parseByte(next(),64,g.gap)||
+               !parseU16(next(),10000,fade)||!parseByte(next(),255,g.reverseMask)||
+               !parseByte(next(),argbeffects::kPatternCount,g.scene.pattern)||
+               !parseByte(next(),255,g.scene.primary[0])||!parseByte(next(),255,g.scene.primary[1])||
+               !parseByte(next(),255,g.scene.primary[2])||!parseByte(next(),255,g.scene.secondary[0])||
+               !parseByte(next(),255,g.scene.secondary[1])||!parseByte(next(),255,g.scene.secondary[2])||
+               !parseByte(next(),10,g.scene.speed)||!parseByte(next(),255,g.scene.brightness)||
+               !parseByte(next(),1,g.scene.direction)||!parseByte(next(),8,g.count)||!g.count) return error();
+            for(uint8_t i=0;i<g.count;++i) if(!parseByte(next(),8,g.channels[i])) return error();
+            for(uint8_t i=0;i<8;++i) if(!parseU16(next(),359,g.rotation[i])) return error();
+            if(!noMore()) return error();
+            ok=leds_.setGroup(slot,g,fade);
+        } else return error();
+        serial_.println(ok?F("OK FXGROUP"):F("ERR FXGROUP invalid/conflict/NVS"));
+        return;
+    }
     if (!strcmp(command, "FX?")) {
         uint8_t channel = 0;
         if (!parseByte(next(), board::kChannelCount, channel) || !channel || !noMore())
@@ -1228,7 +1279,7 @@ void SerialConsole::handleLine(char* line) {
             ok = leds_.setEffectBoot(ch, enabled != 0);
         } else if (!strcmp(op, "SET")) {
             argbeffects::Scene cfg = {};
-            if (!parseByte(next(), 4, cfg.pattern) || !cfg.pattern ||
+            if (!parseByte(next(), argbeffects::kPatternCount, cfg.pattern) || !cfg.pattern ||
                 !parseByte(next(), 255, cfg.primary[0]) ||
                 !parseByte(next(), 255, cfg.primary[1]) ||
                 !parseByte(next(), 255, cfg.primary[2]) ||
@@ -1468,7 +1519,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("OFF <ch> | ALLOFF | RAINBOW <ch> | BRIGHT <ch> <0..255>"));
     serial_.println(F("WIFI CONFIG? | WIFI SETHEX <ssidHex> <pskHex|KEEP|-> | WIFI OFF"));
     serial_.println(F("STRIPCFG? <ch> | STRIP <ch> 1..170 | REVERSE <ch> 0|1 | RGBBUDGET <100..20000> | ARGBSTATUS"));
-    serial_.println(F("FX? <ch> | FX SET <ch> <pattern:1..4> <R1 G1 B1> <R2 G2 B2> <speed:1..10> <bright> <dir:0|1>"));
+    serial_.println(F("FX? <ch> | FX SET <ch> <pattern:1..18> <R1 G1 B1> <R2 G2 B2> <speed:1..10> <bright> <dir:0|1>"));
     serial_.println(F("FX START|STOP <ch> | FX BOOT <ch> <0|1> | FX SAVE"));
     serial_.println(F("RFX? <ch> | RFX SET <ch> <source> <fallback> <style> <low10> <high10> <pattern> <6 RGB> <speed> <brightness> <dir>"));
     serial_.println(F("RFX START|STOP <ch> | RFX BOOT <ch> <0|1> | RFX SAVE | RVAL <slot:1..8> <value*10>"));
