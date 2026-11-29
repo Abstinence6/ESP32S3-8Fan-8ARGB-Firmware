@@ -120,7 +120,7 @@ void loop() {
 #endif
     console.poll();
 #if FANARGB_LAN_OTA
-    if(lan) console.resetInput(); // each authenticated record is a complete command/frame
+    if(lan) console.resetInput(); // each validated record is a complete command/frame
 #endif
     const uint32_t now = millis();
     fans.update(now);

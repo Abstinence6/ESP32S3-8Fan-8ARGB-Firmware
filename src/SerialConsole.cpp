@@ -168,10 +168,11 @@ void SerialConsole::handleLine(char* line) {
         lancontrol::transport().status(serial_);return;
     }
     if (!strcmp(command,"LAN")) {
-        char* op=next();char* value=next();
-        if(!op||strcmp(op,"KEY")||!value||!noMore()||!lancontrol::transport().setKey(value))
-            serial_.println(F("ERR LAN key or USB-only"));
-        else serial_.println(F("OK LAN_KEY"));
+        char* op=next();
+        if(!op||(strcmp(op,"ON")&&strcmp(op,"OFF"))||!noMore()||
+           !lancontrol::transport().setEnabled(!strcmp(op,"ON")))
+            serial_.println(F("ERR LAN unavailable or USB-only"));
+        else serial_.println(F("OK LAN_SAVED"));
         return;
     }
     if (!strcmp(command, "OTA?")) {
@@ -507,6 +508,7 @@ void SerialConsole::handleLine(char* line) {
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
         serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
+        serial_.print(F(" LAN_API="));serial_.print(FANARGB_LAN_OTA?2:0);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
         serial_.print(F(" CHMASK=")); serial_.println(board::enabledChannelMask());
         return;

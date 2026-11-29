@@ -9,7 +9,7 @@ constexpr size_t kPayload=1024;
 class Transport {
 public:
     bool begin();
-    bool setKey(const char*);
+    bool setEnabled(bool enabled);
     void status(Stream&) const;
     void poll(uint32_t now);
     void suspend();
@@ -22,23 +22,21 @@ private:
     bool sendPending();
     int receive(uint8_t*,size_t);
     bool queueWire(const uint8_t*,size_t);
-    bool proof(uint8_t direction,const uint8_t* data,size_t n,uint8_t* result) const;
     bool validPayload(const uint8_t*,size_t) const;
     void drop();
     Preferences storage_;
     WiFiServer server_{8766};
     WiFiClient client_;
-    uint8_t key_[32]={},nonce_[32]={};
-    bool ready_=false,keyed_=false,listening_=false,failed_=false;
+    bool ready_=false,enabled_=false,listening_=false,failed_=false;
     uint8_t phase_=0;
     uint32_t lastActivity_=0,rxSeq_=0,txSeq_=0;
-    uint8_t rx_[6+kPayload+32]={};
-    size_t rxSize_=0,rxNeed_=32;
+    uint8_t rx_[6+kPayload]={};
+    size_t rxSize_=0,rxNeed_=0;
     uint8_t input_[kPayload]={};
     size_t inputSize_=0,inputAt_=0;
     uint8_t out_[16384]={};
     size_t outSize_=0;
-    uint8_t wire_[6+kPayload+32]={};
+    uint8_t wire_[6+kPayload]={};
     size_t wireSize_=0,wireAt_=0;
 };
 Transport& transport();
