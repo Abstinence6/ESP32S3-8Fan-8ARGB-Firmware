@@ -502,6 +502,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
         serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
+        serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());

@@ -21,10 +21,17 @@ static constexpr uint8_t kChannelCount = 8;
 #ifndef FANARGB_N16R8_SAFE
 #define FANARGB_N16R8_SAFE 0
 #endif
+// Independent user-confirmed prototype routing, not the existing PCB.
+#ifndef FANARGB_N16R8_PROTOTYPE
+#define FANARGB_N16R8_PROTOTYPE 0
+#endif
+static constexpr bool kN16R8Prototype = (FANARGB_N16R8_PROTOTYPE != 0);
 static constexpr bool kN16R8Safe = (FANARGB_N16R8_SAFE != 0);
 static constexpr bool kN16R8Fan2Rerouted = (FANARGB_N16R8_FAN2_REROUTED != 0);
 static_assert(!kN16R8Fan2Rerouted || kN16R8Safe,
               "FAN2 GPIO reroute is only valid with N16R8 flash/PSRAM safety enabled");
+static_assert(!kN16R8Prototype || (kN16R8Safe && kN16R8Fan2Rerouted),
+              "Prototype requires N16R8 safety and all eight remapped channels");
 constexpr bool channelEnabled(uint8_t ch) {
     return ch < kChannelCount &&
         (!kN16R8Safe || ch != 1U || kN16R8Fan2Rerouted);
@@ -48,14 +55,16 @@ static constexpr bool kDcSupplyPwmValidated = (FAN_DC_PWM_VALIDATED != 0);
 // On an opt-in, physically rewired N16R8 board: FAN2 PWM=GPIO11 (module pin 19),
 // FAN2 TACH=GPIO8 (module pin 12), ARGB2=GPIO17 (module pin 10).
 // These are suggested free digital GPIO, NOT proven connected on the user's PCB.
+// Separate prototype routing: PWM2=18, TACH2=11, ARGB2=17, ARGB7=8.
+// GPIO18 is occupied on the prototype and cannot be used for an NTC.
 // GPIO35..37 remain unavailable to all peripheral roles on N16R8.
 // GPIO46 (ARGB7) is a bootstrapping pin: external circuitry must not
 // assert its level during reset/firmware-download mode.
 // Validate actual ESP32-S3 module, RMT/NeoPixel waveforms, TACH pullups
 // and 12 V high-side driver before powering fans or LED strips.
-static constexpr uint8_t kFanPwmPins[kChannelCount] = {21, kN16R8Fan2Rerouted ? 11 : 35, 39, 42, 6, 16, 10, 14};
-static constexpr uint8_t kFanTachPins[kChannelCount] = {47, kN16R8Fan2Rerouted ? 8 : 36, 40, 2, 5, 15, 9, 13};
-static constexpr uint8_t kArgbDataPins[kChannelCount] = {48, kN16R8Fan2Rerouted ? 17 : 37, 41, 1, 4, 7, 46, 12};
+static constexpr uint8_t kFanPwmPins[kChannelCount] = {21, kN16R8Prototype ? 18 : (kN16R8Fan2Rerouted ? 11 : 35), 39, 42, 6, 16, 10, 14};
+static constexpr uint8_t kFanTachPins[kChannelCount] = {47, kN16R8Prototype ? 11 : (kN16R8Fan2Rerouted ? 8 : 36), 40, 2, 5, 15, 9, 13};
+static constexpr uint8_t kArgbDataPins[kChannelCount] = {48, kN16R8Fan2Rerouted ? 17 : 37, 41, 1, 4, 7, kN16R8Prototype ? 8 : 46, 12};
 // C++11-compatible constexpr check (Arduino-ESP32 2.x may use gnu++11).
 constexpr uint8_t pinAt(uint8_t index) {
     return index < kChannelCount ? kFanPwmPins[index] :
@@ -70,10 +79,12 @@ constexpr bool uniquePinsFrom(uint8_t first, uint8_t next) {
 }
 static_assert(uniquePinsFrom(0, 1), "PWM/TACH/ARGB GPIO assignments must be distinct");
 static_assert(!kN16R8Fan2Rerouted || (
-                  kFanPwmPins[1] == 11 && kFanTachPins[1] == 8 &&
+                  kFanPwmPins[1] == (kN16R8Prototype ? 18 : 11) &&
+                  kFanTachPins[1] == (kN16R8Prototype ? 11 : 8) &&
                   kArgbDataPins[1] == 17 && enabledChannelMask() == 0xFF &&
                   kFanPwmPins[1] != 19 && kFanTachPins[1] != 20),
               "Opt-in FAN2 reroute must use verified non-PSRAM, non-USB GPIO");
+static_assert(!kN16R8Prototype || kArgbDataPins[6] == 8, "Prototype ARGB7 must be GPIO8");
 static_assert(kArgbDataPins[kChannelCount - 1] <= 48, "Last ARGB GPIO is invalid");
 static constexpr uint16_t kArgbLedCounts[kChannelCount] = {30, 30, 30, 30, 30, 30, 30, 30};
 // sACN: one universe per channel, up to 170 RGB pixels (510 DMX slots).

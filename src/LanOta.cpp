@@ -9,7 +9,13 @@
 
 namespace lanota {
 namespace {
+#if FANARGB_N16R8_PROTOTYPE
 #if FAN_DC_PWM_VALIDATED
+constexpr char kTarget[] = "FANARGB-OTA-V1:N16R8-PROTO-DC";
+#else
+constexpr char kTarget[] = "FANARGB-OTA-V1:N16R8-PROTO-LOCKED";
+#endif
+#elif FAN_DC_PWM_VALIDATED
 constexpr char kTarget[] = "FANARGB-OTA-V1:N16R8-R2-DC";
 #else
 constexpr char kTarget[] = "FANARGB-OTA-V1:N16R8-R2-LOCKED";

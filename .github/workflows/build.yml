@@ -205,3 +205,42 @@ jobs:
           name: ESP32S3-N16R8-FAN2-REROUTED-DC-FULL-OPT-IN
           path: dist/esp32s3_n16r8_native_usb_fan2_rerouted_dc_validated/
           if-no-files-found: error
+
+      - name: Build and package separate N16R8 prototype pin profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          BOOT_APP0="$(find "$HOME/.platformio/packages/framework-arduinoespressif32" -name boot_app0.bin -print -quit)"
+          test -n "$BOOT_APP0"
+          for variant in locked dc; do
+            env=esp32s3_n16r8_native_usb_prototype
+            image=ESP32S3-N16R8-PROTOTYPE-FULL.bin
+            target=FANARGB-OTA-V1:N16R8-PROTO-LOCKED
+            if [ "$variant" = dc ]; then
+              env=esp32s3_n16r8_native_usb_prototype_dc_validated
+              image=ESP32S3-N16R8-PROTOTYPE-DC-VALIDATED-FULL.bin
+              target=FANARGB-OTA-V1:N16R8-PROTO-DC
+            fi
+            pio run -e "$env"
+            build=".pio/build/$env"
+            dist="dist/$env"
+            mkdir -p "$dist"
+            cp "$build/firmware.bin" "$build/bootloader.bin" "$build/partitions.bin" "$dist/"
+            cp "$BOOT_APP0" "$dist/boot_app0.bin"
+            python -c 'import sys; from pc_app.lan_ota import inspect_ota; print("Prototype application verified:", inspect_ota(sys.argv[1],sys.argv[2])[1])' "$dist/firmware.bin" "$target"
+            python scripts/merge_flash_images.py --directory "$dist" --output "$dist/$image"
+            cp docs/N16R8_PROTOTYPE.md "$dist/INSTRUCTIONS.txt"
+            python scripts/build_manifest.py --component firmware --environment "$env" --directory "$dist" \
+              --commit "$GITHUB_SHA" --file bootloader.bin --file partitions.bin --file boot_app0.bin \
+              --file firmware.bin --file "$image"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ESP32S3-N16R8-PROTOTYPE-FULL
+          path: dist/esp32s3_n16r8_native_usb_prototype/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ESP32S3-N16R8-PROTOTYPE-DC-VALIDATED-FULL-OPT-IN
+          path: dist/esp32s3_n16r8_native_usb_prototype_dc_validated/
+          if-no-files-found: error
