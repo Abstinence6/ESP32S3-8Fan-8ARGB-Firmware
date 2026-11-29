@@ -29,6 +29,7 @@ public:
     uint8_t groupActiveMask(uint8_t slot) const;
     bool groupBoot(uint8_t slot) const;
     void transitionAll(uint16_t durationMs);
+    void transitionMask(uint8_t mask,uint16_t durationMs);
     bool setGameScene(uint8_t slot,const argbeffects::Scene& scene,uint32_t nowMs);
     bool keepGameScene(uint8_t slot,uint32_t nowMs);
     bool clearGameScene(uint8_t slot,uint32_t nowMs);
@@ -129,7 +130,11 @@ private:
         uint32_t crc=0;
     };
     static uint32_t groupChecksum(const GroupStore&);
-    void detachGroup(uint8_t ch) { groupOwner_[ch]=0; }
+    void detachGroup(uint8_t ch) {
+        groupOwner_[ch]=0;
+        if(!fadeArmed_[ch])fadeDuration_[ch]=0;
+        fadeArmed_[ch]=false;
+    }
     void drawGroup(uint8_t ch,uint32_t nowMs);
     void startFade(uint8_t ch,uint16_t durationMs,uint32_t nowMs);
     static uint32_t effectChecksum(const EffectStore& config);
@@ -181,6 +186,7 @@ private:
     uint8_t fadeFrom_[board::kChannelCount][board::kMaxArgbPixelsPerFrame*3]={};
     uint32_t fadeStart_[board::kChannelCount]={};
     uint16_t fadeDuration_[board::kChannelCount]={};
+    bool fadeArmed_[board::kChannelCount]={};
     uint8_t fadeWeight_[board::kChannelCount]={};
     uint16_t powerLimitMa_ = 2000;
     uint16_t lastScale_ = 255;

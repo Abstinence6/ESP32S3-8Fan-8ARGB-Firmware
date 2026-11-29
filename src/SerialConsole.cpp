@@ -500,7 +500,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(temperaturePalette_ ? 1 : 0);
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
-        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXMAX=18 FXGAME=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
+        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
@@ -1197,6 +1197,12 @@ void SerialConsole::handleLine(char* line) {
         } else return error();
         serial_.println(ok ? F("OK AUDIOCFG") : F("ERR AUDIOCFG invalid"));
         return;
+    }
+    if (!strcmp(command,"FXFADE")) {
+        uint16_t ms=0;uint8_t mask=0;
+        if(!parseU16(next(),10000,ms)||!parseByte(next(),255,mask)||!mask||!noMore())return error();
+        leds_.transitionMask(mask,ms);
+        serial_.println(F("OK FXFADE"));return;
     }
     if (!strcmp(command,"FXGAME")) {
         const char* op=next();uint8_t slot=0;

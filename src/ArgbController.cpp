@@ -228,7 +228,7 @@ bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uin
     const uint32_t now=millis();
     gameActive_[slot-1]=false;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
-        if(groupOwner_[ch]==slot&&!(mask&(1U<<ch))) {startFade(ch,fadeMs,now);setOff(ch);}
+        if(groupOwner_[ch]==slot&&!(mask&(1U<<ch))) {startFade(ch,fadeMs,now);fadeArmed_[ch]=fadeMs!=0;setOff(ch);}
         if(mask&(1U<<ch)) {
             startFade(ch,fadeMs,now);
             // Keep independent FX drafts separate from grouped scenes.
@@ -301,6 +301,7 @@ bool ArgbController::clearGameScene(uint8_t slot,uint32_t now) {
     return true;
 }
 void ArgbController::startFade(uint8_t ch,uint16_t duration,uint32_t now) {
+    fadeArmed_[ch]=false;
     if(!duration) {fadeDuration_[ch]=0;return;}
     for(uint16_t i=0;i<pixelCount(ch)*3U;++i) {
         const uint8_t target=static_cast<uint16_t>(frame_[ch][i])*brightness_[ch]/255U;
@@ -308,10 +309,13 @@ void ArgbController::startFade(uint8_t ch,uint16_t duration,uint32_t now) {
     }
     fadeStart_[ch]=now;fadeDuration_[ch]=duration;fadeWeight_[ch]=0;markDirty(ch);
 }
-void ArgbController::transitionAll(uint16_t duration) {
+void ArgbController::transitionAll(uint16_t duration) {transitionMask(255,duration);}
+void ArgbController::transitionMask(uint8_t mask,uint16_t duration) {
     const uint32_t now=millis();
     for(uint8_t ch=0;ch<board::kChannelCount;++ch)
-        if(board::channelEnabled(ch)) startFade(ch,duration,now);
+        if(board::channelEnabled(ch)&&(mask&(1U<<ch))) {
+            startFade(ch,duration,now);fadeArmed_[ch]=duration!=0;
+        }
 }
 void ArgbController::markDirty(uint8_t ch) {
     if (board::channelEnabled(ch)) dirty_[ch] = true;
@@ -655,7 +659,8 @@ bool ArgbController::saveReactive() {
 bool ArgbController::setPixels(uint8_t ch, const uint8_t* rgb, uint16_t count) {
     if (!board::channelEnabled(ch) || !rgb || !count ||
         count > board::kMaxArgbPixelsPerFrame || count > strips_[ch].numPixels()) return false;
-    if (modes_[ch] != Mode::External) {brightness_[ch]=255;fadeDuration_[ch]=0;}
+    if (modes_[ch] != Mode::External) brightness_[ch]=255;
+    fadeArmed_[ch]=false;fadeDuration_[ch]=0;
     detachGroup(ch);
     modes_[ch] = Mode::External;
     lastExternalFrameMs_[ch] = millis();
@@ -763,7 +768,7 @@ void ArgbController::update(uint32_t nowMs) {
         for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
             if(fadeDuration_[ch]) {
                 const uint32_t elapsed=nowMs-fadeStart_[ch];
-                if(elapsed>=fadeDuration_[ch]) {fadeDuration_[ch]=0;fadeWeight_[ch]=255;}
+                if(elapsed>=fadeDuration_[ch]) {fadeDuration_[ch]=0;fadeWeight_[ch]=255;fadeArmed_[ch]=false;}
                 else fadeWeight_[ch]=elapsed*255UL/fadeDuration_[ch];
                 markDirty(ch);
             }

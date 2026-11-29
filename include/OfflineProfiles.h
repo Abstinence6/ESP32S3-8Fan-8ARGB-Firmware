@@ -51,7 +51,8 @@ public:
             uint8_t r=0, g=0, b=0;
             if (!leds_.solidColor(ch,r,g,b)) return false;
             data.rgb[ch][0]=r; data.rgb[ch][1]=g; data.rgb[ch][2]=b;
-            data.effects[ch] = leds_.effect(ch);
+            const uint8_t owner=leds_.groupOwner(ch);
+            data.effects[ch] = owner?leds_.group(owner).scene:leds_.effect(ch);
             data.reactive[ch] = leds_.reactive(ch);
         }
         return persist(next);
