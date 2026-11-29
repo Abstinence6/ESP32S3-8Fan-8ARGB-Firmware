@@ -13,6 +13,7 @@ public:
     static constexpr uint8_t kCurvePoints = 5;
     static constexpr uint8_t kCalibrationPoints = 21;
     static constexpr uint32_t kSensorTimeoutMs = 10000;
+    static constexpr uint32_t kFallbackMaxAgeMs = 30000;
     static constexpr uint8_t kFaultCapacity = 16;
 
     struct CurvePoint { uint8_t tempC; uint8_t pwm; };
@@ -70,6 +71,8 @@ public:
     uint8_t minStartPwm(uint8_t ch) const;
     uint8_t minRunPwm(uint8_t ch) const;
     uint8_t appliedPwm(uint8_t ch) const;
+    uint8_t fallbackPwm() const { return fallbackPwm_; }
+    bool setFallbackPwm(uint8_t pwm);
     uint16_t temperature(uint8_t ch, bool secondary = false) const;
     bool temperatureFresh(uint8_t ch, uint32_t nowMs, bool secondary = false) const;
     Mode mode(uint8_t ch) const;
@@ -173,6 +176,7 @@ private:
     void updateStall(uint8_t ch, uint32_t nowMs);
     bool overTemperature(uint8_t ch) const;
     bool freshPair(uint8_t ch, uint32_t nowMs) const;
+    uint8_t sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const;
 
     CoolingAssistSettings* assist_ = nullptr;
     PidGainsSettings* pidGains_ = nullptr;
@@ -183,6 +187,7 @@ private:
     FanController& fans_;
     Stream& events_;
     Preferences storage_;
+    uint8_t fallbackPwm_ = 100;
     uint32_t savedPwmFrequencyHz_ = board::kFanPwmFrequencyHz;
     bool pwmRecordValid_ = false;
     bool initialized_ = false;

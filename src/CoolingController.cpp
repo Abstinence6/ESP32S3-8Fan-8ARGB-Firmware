@@ -168,6 +168,14 @@ bool CoolingController::writeFan(uint8_t ch, StoredFan& value) {
 bool CoolingController::begin() {
     initialized_ = false;
     if (!storage_.begin("cooling-v1", false)) return false;
+    // Separate versioned record; never change the existing fan NVS layout.
+    uint8_t reserve[3] = {};
+    fallbackPwm_ = 100;
+    if (storage_.getBytesLength("fallback-v1") == sizeof(reserve) &&
+        storage_.getBytes("fallback-v1", reserve, sizeof(reserve)) == sizeof(reserve) &&
+        reserve[0] == 1 && reserve[1] >= 70 && reserve[1] <= 100 &&
+        reserve[2] == static_cast<uint8_t>(reserve[1] ^ 0xffU))
+        fallbackPwm_ = reserve[1];
     StoredPwmFrequency pwm = {};
     pwmRecordValid_ = storage_.getBytesLength("pwm-hz") == sizeof(pwm) &&
         storage_.getBytes("pwm-hz", &pwm, sizeof(pwm)) == sizeof(pwm) &&
@@ -397,6 +405,35 @@ bool CoolingController::canSetManual(uint8_t ch, uint8_t pwm) const {
            fans_.canControl(ch, pwm);
 }
 
+bool CoolingController::setFallbackPwm(uint8_t pwm) {
+    if (!initialized_ || calibrationActive() || pwm < 70 || pwm > 100) return false;
+    if (pwm < 100 && !fans_.dcHardwareAvailable()) return false;
+    if (pwm == fallbackPwm_) return true;
+    const uint8_t record[3] = {1, pwm, static_cast<uint8_t>(pwm ^ 0xffU)};
+    if (storage_.putBytes("fallback-v1", record, sizeof(record)) != sizeof(record)) return false;
+    fallbackPwm_ = pwm;
+    return true;
+}
+
+uint8_t CoolingController::sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const {
+    // A brief, explicitly configured reserve is allowed only after actual
+    // valid cool readings. No stale sample is considered a fresh reading.
+    // Never reduce the already applied cooling, and never relax startup,
+    // overheat, stall or hardware interlock conditions.
+    if (fallbackPwm_ == 100 || !fans_.dcHardwareAvailable() || faultLatched_[ch] ||
+        (spinupUntilMs_[ch] && static_cast<int32_t>(spinupUntilMs_[ch] - nowMs) > 0) ||
+        !gotTemp_[ch] || nowMs - lastTempMs_[ch] > kFallbackMaxAgeMs ||
+        static_cast<uint32_t>(lastTemp_[ch]) + 100U >= saved_[ch].criticalC * 10U ||
+        (saved_[ch].dualEnabled && (!gotTemp2_[ch] ||
+         nowMs - lastTemp2Ms_[ch] > kFallbackMaxAgeMs ||
+         static_cast<uint32_t>(lastTemp2_[ch]) + 100U >= saved_[ch].criticalC * 10U)))
+        return 100;
+    uint8_t duty = fallbackPwm_;
+    if (fans_.getPercent(ch) > duty) duty = fans_.getPercent(ch);
+    if (saved_[ch].minStart > duty) duty = saved_[ch].minStart;
+    return duty;
+}
+
 bool CoolingController::setManual(uint8_t ch, uint8_t pwm) {
     if (!canSetManual(ch, pwm)) return false;
     const uint32_t nowMs = millis();
@@ -405,9 +442,10 @@ bool CoolingController::setManual(uint8_t ch, uint8_t pwm) {
     // between the controller's 250-ms regulation ticks.
     const bool spinup = spinupUntilMs_[ch] &&
         static_cast<int32_t>(spinupUntilMs_[ch] - nowMs) > 0;
-    const bool unsafe = !freshPair(ch, nowMs) || overTemperature(ch) ||
-        faultLatched_[ch] || spinup;
-    if (!fans_.setPercent(ch, unsafe ? 100 : pwm)) return false;
+    const bool unsafe = overTemperature(ch) || faultLatched_[ch] || spinup;
+    const uint8_t applied = unsafe ? 100 :
+        !freshPair(ch, nowMs) ? sensorFallbackDuty(ch, nowMs) : pwm;
+    if (!fans_.setPercent(ch, applied)) return false;
     fanMode_[ch] = Mode::Manual;
     manualPwm_[ch] = pwm;
     integral_[ch] = 0;
@@ -426,7 +464,7 @@ bool CoolingController::setAuto(uint8_t ch) {
     if (!board::channelEnabled(ch) || activeCalibration_ == ch) return false;
     fanMode_[ch] = Mode::Auto;
     integral_[ch] = 0;
-    if (!freshPair(ch, millis())) fans_.setPercent(ch, 100);
+    if (!freshPair(ch, millis())) fans_.setPercent(ch, sensorFallbackDuty(ch, millis()));
     return true;
 }
 bool CoolingController::setManualMask(uint8_t mask, uint8_t pwm) {
@@ -502,8 +540,8 @@ uint32_t CoolingController::temperatureAgeMs(uint8_t ch, uint32_t nowMs, bool se
 const char* CoolingController::failSafeReason(uint8_t ch, uint32_t nowMs) const {
     if (ch >= board::kChannelCount) return "invalid";
     if (faultLatched_[ch]) return "fault";
-    if (!freshPair(ch, nowMs)) return "sensor";
     if (overTemperature(ch)) return "overheat";
+    if (!freshPair(ch, nowMs)) return "sensor";
     if (!fans_.dcHardwareAvailable()) return "dc_lock";
     return "none";
 }
@@ -781,7 +819,7 @@ void CoolingController::update(uint32_t nowMs) {
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         if (!board::channelEnabled(ch) || activeCalibration_ == ch) continue;
         if (!freshPair(ch, nowMs)) {
-            fans_.setPercent(ch, 100); // enforce in EVERY mode including manual/fixed RPM
+            fans_.setPercent(ch, sensorFallbackDuty(ch, nowMs)); // bounded reserve in every mode
             if (gotTemp_[ch] && !timeoutRecorded_[ch]) {
                 recordFault(ch, Fault::SensorTimeout, nowMs);
                 timeoutRecorded_[ch] = true;

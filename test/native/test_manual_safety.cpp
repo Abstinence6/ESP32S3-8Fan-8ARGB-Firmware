@@ -42,5 +42,15 @@ int main() {
     assert(cooling.setManual(0, 40));
     assert(fans.getPercent(0) == 40);
 
+    assert(!cooling.setFallbackPwm(69));
+    assert(cooling.setFallbackPwm(80));
+    mock::currentMs += CoolingController::kSensorTimeoutMs + 1U;
+    assert(cooling.setManual(0, 10));
+    assert(fans.getPercent(0) == 80);
+    // Long telemetry loss must escalate to 100%, never lower the duty.
+    mock::currentMs += CoolingController::kFallbackMaxAgeMs;
+    assert(cooling.setManual(0, 10));
+    assert(fans.getPercent(0) == 100);
+    assert(cooling.setFallbackPwm(100));
     std::cout << "PASS: manual commands cannot bypass sensor, thermal or startup safety\n";
 }

@@ -502,7 +502,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(temperaturePalette_ ? 1 : 0);
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
-        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 ARGB_STATE=1 TARGB_FULL=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
+        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 ARGB_STATE=1 TARGB_FULL=1 FALLBACK=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
@@ -1495,6 +1495,19 @@ void SerialConsole::handleLine(char* line) {
         if (!noMore() || !cooling_.clearHistory()) return error();
         serial_.println(F("OK")); return;
     }
+    if (!strcmp(command, "FALLBACK?")) {
+        if (!noMore()) return error();
+        serial_.print(F("FALLBACK PWM=")); serial_.println(cooling_.fallbackPwm());
+        return;
+    }
+    if (!strcmp(command, "FALLBACK")) {
+        uint8_t pwm = 0;
+        if (!parseByte(next(), 100, pwm) || !noMore() || !cooling_.setFallbackPwm(pwm)) {
+            serial_.println(F("ERR FALLBACK 70..100 or unavailable")); return;
+        }
+        serial_.print(F("FALLBACK PWM=")); serial_.println(cooling_.fallbackPwm());
+        return;
+    }
     if (!strcmp(command, "FANMASK")) {
         char* op = next();
         uint8_t mask = 0, percent = 0;
@@ -1687,7 +1700,8 @@ void SerialConsole::printStatus() {
         if (cooling_.mode(i) == CoolingController::Mode::Manual) mode = "manual";
         if (cooling_.mode(i) == CoolingController::Mode::Calibration) mode = "cal";
         if (cooling_.mode(i) == CoolingController::Mode::FixedRpm) mode = "rpm";
-        const char* sensor = !cooling_.temperatureFresh(i, now) ? "stale" : "ok";
+        const char* sensor = (!cooling_.temperatureFresh(i, now) ||
+            (cooling_.dualSensor(i) && !cooling_.temperatureFresh(i, now, true))) ? "stale" : "ok";
         serial_.print(F("CH ")); serial_.print(i + 1);
         serial_.print(F(" FAN=")); serial_.print(fans_.getPercent(i));
         serial_.print(F("% RPM=")); serial_.print(fans_.getRpm(i));
@@ -1699,6 +1713,7 @@ void SerialConsole::printStatus() {
         serial_.print(F(" TYPE=")); serial_.print(static_cast<unsigned>(cooling_.fanType(i)));
         serial_.print(F(" RPM_OK=")); serial_.print(fans_.hasRpmFeedback(i) ? 1 : 0);
         serial_.print(F(" AVAILABLE=")); serial_.print(board::channelEnabled(i) ? 1 : 0);
+        serial_.print(F(" FAILSAFE=")); serial_.print(cooling_.failSafeReason(i, now));
         serial_.println("");
     }
 }
