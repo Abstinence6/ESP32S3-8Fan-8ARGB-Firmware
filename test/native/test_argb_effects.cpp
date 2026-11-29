@@ -5,6 +5,47 @@
 #include "ArgbController.h"
 
 int main() {
+    // Regression: continuous per-pixel sequencing across arbitrary channel
+    // order, unequal lengths, a virtual gap and both reversal mechanisms.
+    {
+        argbeffects::Group chain;
+        chain.count=3;
+        chain.channels[0]=6; chain.channels[1]=3; chain.channels[2]=7;
+        chain.layout=static_cast<uint8_t>(argbeffects::Layout::Strip);
+        chain.gap=3;
+        chain.rotation[5]=90;
+        chain.reverseMask=1U<<2;
+        uint16_t counts[8]={12,12,24,12,12,12,36,12};
+        constexpr uint16_t total=78;
+        for(uint8_t direction=0;direction<=1;++direction) {
+            chain.scene.direction=direction;
+            for(uint8_t pattern=1;pattern<=argbeffects::kPatternCount;++pattern) {
+                chain.scene.pattern=pattern;
+                for(uint32_t t : {0U, 40U, 320U, 1680U, 7200U}) {
+                    uint8_t full[total*3]={};
+                    for(uint16_t i=0;i<total;++i)
+                        argbeffects::sample(chain.scene,i,total,t,full+i*3);
+                    for(uint8_t ch : {6,3,7}) {
+                        uint8_t actual[36*3]={};
+                        argbeffects::renderGroup(chain,counts,ch,t,actual);
+                        for(uint16_t i=0;i<counts[ch-1];++i) {
+                            const uint16_t p=ch==6?(i+3)%12:
+                                ch==3?15+23-i:42+i;
+                            for(uint8_t k=0;k<3;++k)
+                                assert(actual[i*3+k]==full[p*3+k]);
+                        }
+                    }
+                }
+            }
+        }
+        // The historical layout ID 3 remains ring-level, not per-pixel.
+        chain.layout=static_cast<uint8_t>(argbeffects::Layout::Sequential);
+        chain.scene.pattern=1;
+        uint8_t ring[24*3]={};
+        argbeffects::renderGroup(chain,counts,3,0,ring);
+        for(uint16_t i=1;i<24;++i)
+            for(uint8_t k=0;k<3;++k) assert(ring[i*3+k]==ring[k]);
+    }
     ArgbController leds;
     assert(leds.begin());
     assert(leds.getMode(0) == ArgbController::Mode::Off);
