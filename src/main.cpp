@@ -15,6 +15,7 @@
 #include "OfflineProfiles.h"
 #include "AirflowAssistant.h"
 #include "LanOta.h"
+#include "LanControl.h"
 #include <string.h>
 
 #if defined(ARDUINO_ARCH_ESP32)
@@ -23,11 +24,16 @@
 namespace { bool watchdogArmed = false; }
 #endif
 
+#if FANARGB_LAN_OTA
+lancontrol::ControlStream controlStream(Serial);
+#else
+auto& controlStream=Serial;
+#endif
 FanController fans;
 ArgbController leds;
 CoolingAssistSettings coolingAssist;
 PidGainsSettings pidGainsSettings;
-CoolingController cooling(fans, Serial, &coolingAssist, &pidGainsSettings);
+CoolingController cooling(fans, controlStream, &coolingAssist, &pidGainsSettings);
 OfflineProfiles offlineProfiles(cooling, leds);
 AirflowAssistant airflowAssistant(fans);
 NetworkRgbBridge wifiRgb(leds);
@@ -36,7 +42,7 @@ HardwareTemperature hardwareTemp;
 TemperatureArgbSettings temperatureArgbSettings;
 TemperaturePaletteSettings temperaturePaletteSettings;
 MqttBridge mqtt(cooling, fans, leds, wifiRgb, &pcPower, &offlineProfiles, &airflowAssistant);
-SerialConsole console(Serial, fans, leds, cooling, &wifiRgb, &mqtt, &pcPower, &hardwareTemp, &temperatureArgbSettings, &temperaturePaletteSettings, &offlineProfiles, &airflowAssistant);
+SerialConsole console(controlStream, fans, leds, cooling, &wifiRgb, &mqtt, &pcPower, &hardwareTemp, &temperatureArgbSettings, &temperaturePaletteSettings, &offlineProfiles, &airflowAssistant);
 
 void setup() {
 #if !ARDUINO_USB_CDC_ON_BOOT
@@ -78,6 +84,7 @@ void setup() {
     console.begin();
 #if FANARGB_LAN_OTA
     if (!lanota::service().begin()) Serial.println(F("WARN: OTA slot layout or NVS unavailable"));
+    if (!lancontrol::transport().begin()) Serial.println(F("WARN: LAN control NVS unavailable"));
 #endif
 #if defined(ARDUINO_ARCH_ESP32)
     // Software recovery from a stalled Arduino loop. Electrical full-speed
@@ -97,12 +104,19 @@ void loop() {
     // Serial/MQTT/profile command can lower fans or change persistent settings.
     pcPower.update(millis());
     if (lanota::service().poll(fans,cooling,pcPower,millis())) {
+        lancontrol::transport().suspend();
+        console.resetInput();
 #if defined(ARDUINO_ARCH_ESP32)
         if (watchdogArmed) esp_task_wdt_reset();
 #endif
         delay(1);
         return;
     }
+    static bool wasLan=false;
+    lancontrol::transport().poll(millis());
+    const bool lan=lancontrol::transport().active();
+    if(lan!=wasLan) {console.resetInput();wasLan=lan;}
+    if(lan) controlStream.discardUsb();
 #endif
     console.poll();
     const uint32_t now = millis();

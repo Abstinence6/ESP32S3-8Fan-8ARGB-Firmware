@@ -18,6 +18,7 @@ public:
     SerialConsole(Stream& serial, FanController& fans, ArgbController& leds, CoolingController& cooling, NetworkRgbBridge* wifi = nullptr, MqttBridge* mqtt = nullptr, PcPowerController* pc = nullptr, HardwareTemperature* hw = nullptr, TemperatureArgbSettings* temperatureArgb = nullptr, TemperaturePaletteSettings* temperaturePalette = nullptr, OfflineProfiles* profiles = nullptr, AirflowAssistant* airflow = nullptr);
     void begin();
     void poll();
+    void resetInput() {size_=0;discardingLongLine_=false;resetBinary();}
 
 private:
     enum class RxState : uint8_t { Text, Sync, Channel, CountLo, CountHi, Pixels, CrcLo, CrcHi, Discard };

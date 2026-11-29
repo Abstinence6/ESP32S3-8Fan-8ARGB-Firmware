@@ -1,5 +1,6 @@
 #include "SerialConsole.h"
 #include "LanOta.h"
+#include "LanControl.h"
 #include "MqttBridge.h"
 #include "ConfigWire.h"
 #include "PinMapSettings.h"
@@ -162,6 +163,17 @@ void SerialConsole::handleLine(char* line) {
     auto error = [this]() { serial_.println(F("ERR arguments | type HELP")); };
 
 #if FANARGB_LAN_OTA
+    if (!strcmp(command,"LAN?")) {
+        if(!noMore())return error();
+        lancontrol::transport().status(serial_);return;
+    }
+    if (!strcmp(command,"LAN")) {
+        char* op=next();char* value=next();
+        if(!op||strcmp(op,"KEY")||!value||!noMore()||!lancontrol::transport().setKey(value))
+            serial_.println(F("ERR LAN key or USB-only"));
+        else serial_.println(F("OK LAN_KEY"));
+        return;
+    }
     if (!strcmp(command, "OTA?")) {
         if (!noMore()) return error();
         lanota::service().status(serial_);
@@ -491,6 +503,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXMAX=18 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
+        serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
         serial_.print(F(" CHMASK=")); serial_.println(board::enabledChannelMask());
         return;
