@@ -68,7 +68,7 @@ public:
         return true;
     }
     bool setRange(uint8_t low, uint8_t high, uint8_t brightness, uint32_t nowMs) {
-        if (!active(nowMs) || low >= high || high > 125 || brightness > 128)
+        if (!active(nowMs) || low >= high || high > 125)
             return false;
         staging_.lowC = low;
         staging_.highC = high;
@@ -119,7 +119,7 @@ private:
     }
     static bool valid(const Zone& zone) {
         if (!terminated(zone.source) || zone.lowC >= zone.highC ||
-            zone.highC > 125 || zone.brightness > 128 ||
+            zone.highC > 125 ||
             zone.groupCount > kMaxGroup) return false;
         for (uint8_t i = 0; i < zone.groupCount; ++i) {
             if (!terminated(zone.groups[i])) return false;

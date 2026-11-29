@@ -307,7 +307,7 @@ void SerialConsole::handleLine(char* line) {
         if (!strcmp(op, "RANGE")) {
             uint8_t low = 0, high = 0, bright = 0;
             if (!parseByte(next(), 124, low) || !parseByte(next(), 125, high) ||
-                !parseByte(next(), 128, bright) || !noMore())
+                !parseByte(next(), 255, bright) || !noMore())
                 return error();
             if (!temperatureArgb_->setRange(low, high, bright, now)) {
                 serial_.println(F("ERR TARGB range or transaction")); return;
@@ -502,7 +502,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(temperaturePalette_ ? 1 : 0);
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
-        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
+        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 ARGB_STATE=1 TARGB_FULL=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
@@ -705,6 +705,17 @@ void SerialConsole::handleLine(char* line) {
             serial_.print(leds_.pixelCount(ch));
         }
         serial_.println("");
+        return;
+    }
+    if (strcmp(command, "ARGBSTATE?") == 0) {
+        if (!noMore()) return error();
+        for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+            serial_.print(F("ARGBZONE CH=")); serial_.print(ch+1);
+            serial_.print(F(" MODE=")); serial_.print(static_cast<unsigned>(leds_.getMode(ch)));
+            serial_.print(F(" BRIGHT=")); serial_.print(leds_.getBrightness(ch));
+            serial_.print(F(" LEDS=")); serial_.println(leds_.pixelCount(ch));
+        }
+        serial_.println(F("ARGBSTATE_END"));
         return;
     }
     if (strcmp(command, "STATUS") == 0) {
@@ -1599,7 +1610,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("LED <ch> <R> <G> <B> | ALLLED <R> <G> <B>"));
     serial_.println(F("OFF <ch> | ALLOFF | RAINBOW <ch> | BRIGHT <ch> <0..255> | IDENTIFY <ch>"));
     serial_.println(F("WIFI CONFIG? | WIFI SETHEX <ssidHex> <pskHex|KEEP|-> | WIFI OFF"));
-    serial_.println(F("STRIPCFG? <ch> | STRIP <ch> 1..170 | REVERSE <ch> 0|1 | RGBBUDGET <100..20000> | ARGBSTATUS"));
+    serial_.println(F("STRIPCFG? <ch> | STRIP <ch> 1..170 | REVERSE <ch> 0|1 | RGBBUDGET <100..20000> | ARGBSTATUS | ARGBSTATE?"));
     serial_.println(F("FX? <ch> | FX SET <ch> <pattern:1..18> <R1 G1 B1> <R2 G2 B2> <speed:1..10> <bright> <dir:0|1>"));
     serial_.println(F("FX START|STOP <ch> | FX BOOT <ch> <0|1> | FX SAVE"));
     serial_.println(F("RFX? <ch> | RFX SET <ch> <source> <fallback> <style> <low10> <high10> <pattern> <6 RGB> <speed> <brightness> <dir>"));
