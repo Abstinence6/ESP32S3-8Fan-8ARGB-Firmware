@@ -29,6 +29,11 @@ public:
     uint8_t groupActiveMask(uint8_t slot) const;
     bool groupBoot(uint8_t slot) const;
     void transitionAll(uint16_t durationMs);
+    bool setGameScene(uint8_t slot,const argbeffects::Scene& scene,uint32_t nowMs);
+    bool keepGameScene(uint8_t slot,uint32_t nowMs);
+    bool clearGameScene(uint8_t slot,uint32_t nowMs);
+    uint8_t groupOwner(uint8_t ch) const {return ch<board::kChannelCount?groupOwner_[ch]:0;}
+    bool fullGroupActive(uint8_t slot) const;
     // Reactive rules and external inputs never change any cooling output.
     bool setReactive(uint8_t channel, const argbreaction::Config& config);
     bool startReactive(uint8_t channel);
@@ -170,6 +175,9 @@ private:
     GroupStore savedGroups_={};
     argbeffects::Group groups_[board::kChannelCount]={};
     uint8_t groupOwner_[board::kChannelCount]={};
+    argbeffects::Scene gameScenes_[board::kChannelCount]={};
+    bool gameActive_[board::kChannelCount]={};
+    uint32_t gameRefresh_[board::kChannelCount]={};
     uint8_t fadeFrom_[board::kChannelCount][board::kMaxArgbPixelsPerFrame*3]={};
     uint32_t fadeStart_[board::kChannelCount]={};
     uint16_t fadeDuration_[board::kChannelCount]={};

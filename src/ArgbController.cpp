@@ -210,7 +210,10 @@ uint8_t ArgbController::groupActiveMask(uint8_t slot) const {
 void ArgbController::drawGroup(uint8_t ch,uint32_t nowMs) {
     uint16_t counts[board::kChannelCount]={};
     for(uint8_t i=0;i<board::kChannelCount;++i) counts[i]=pixelCount(i);
-    argbeffects::renderGroup(groups_[groupOwner_[ch]-1],counts,ch+1,nowMs,frame_[ch]);
+    const uint8_t slot=groupOwner_[ch]-1;
+    auto g=groups_[slot];
+    if(gameActive_[slot])g.scene=gameScenes_[slot];
+    argbeffects::renderGroup(g,counts,ch+1,nowMs,frame_[ch]);
     markDirty(ch);
 }
 bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uint16_t fadeMs) {
@@ -223,9 +226,14 @@ bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uin
         mask|=1U<<ch;
     }
     const uint32_t now=millis();
+    gameActive_[slot-1]=false;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
         if(groupOwner_[ch]==slot&&!(mask&(1U<<ch))) {startFade(ch,fadeMs,now);setOff(ch);}
-        if(mask&(1U<<ch)) {startFade(ch,fadeMs,now);setEffect(ch,g.scene);groupOwner_[ch]=slot;}
+        if(mask&(1U<<ch)) {
+            startFade(ch,fadeMs,now);
+            // Keep independent FX drafts separate from grouped scenes.
+            modes_[ch]=Mode::Effect;brightness_[ch]=g.scene.brightness;groupOwner_[ch]=slot;
+        }
     }
     groups_[slot-1]=g;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) if(groupOwner_[ch]==slot) drawGroup(ch,now);
@@ -233,6 +241,7 @@ bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uin
 }
 bool ArgbController::stopGroup(uint8_t slot) {
     if(!slot||slot>board::kChannelCount) return false;
+    gameActive_[slot-1]=false;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) if(groupOwner_[ch]==slot) {
         fadeDuration_[ch]=0;setOff(ch);
     }
@@ -259,6 +268,37 @@ bool ArgbController::saveGroup(uint8_t slot,bool boot) {
     if(!memcmp(&next,&savedGroups_,sizeof(next))) return true;
     if(storage_.putBytes("groups",&next,sizeof(next))!=sizeof(next)) return false;
     savedGroups_=next;return true;
+}
+bool ArgbController::fullGroupActive(uint8_t slot) const {
+    if(!slot||slot>board::kChannelCount||!argbeffects::validGroup(groups_[slot-1]))return false;
+    const auto& g=groups_[slot-1];
+    uint8_t mask=0;for(uint8_t i=0;i<g.count;++i)mask|=1U<<(g.channels[i]-1);
+    return groupActiveMask(slot)==mask;
+}
+bool ArgbController::setGameScene(uint8_t slot,const argbeffects::Scene& scene,uint32_t now) {
+    if(!fullGroupActive(slot)||!argbeffects::valid(scene))return false;
+    const uint8_t index=slot-1;
+    if(gameActive_[index]&&!memcmp(&gameScenes_[index],&scene,sizeof(scene))) {
+        gameRefresh_[index]=now;return true;
+    }
+    gameScenes_[index]=scene;gameActive_[index]=true;gameRefresh_[index]=now;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)if(groupOwner_[ch]==slot) {
+        startFade(ch,350,now);brightness_[ch]=scene.brightness;drawGroup(ch,now);
+    }
+    return true;
+}
+bool ArgbController::keepGameScene(uint8_t slot,uint32_t now) {
+    if(!fullGroupActive(slot)||!gameActive_[slot-1]||now-gameRefresh_[slot-1]>8000U)return false;
+    gameRefresh_[slot-1]=now;return true;
+}
+bool ArgbController::clearGameScene(uint8_t slot,uint32_t now) {
+    if(!slot||slot>board::kChannelCount)return false;
+    if(!gameActive_[slot-1])return true;
+    gameActive_[slot-1]=false;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)if(groupOwner_[ch]==slot) {
+        startFade(ch,500,now);brightness_[ch]=groups_[slot-1].scene.brightness;drawGroup(ch,now);
+    }
+    return true;
 }
 void ArgbController::startFade(uint8_t ch,uint16_t duration,uint32_t now) {
     if(!duration) {fadeDuration_[ch]=0;return;}
@@ -704,6 +744,9 @@ uint8_t ArgbController::getStoredBrightness(uint8_t ch) const {
     return ch < board::kChannelCount ? savedBrightness_[ch] : 0;
 }
 void ArgbController::update(uint32_t nowMs) {
+    for(uint8_t slot=1;slot<=board::kChannelCount;++slot)
+        if(gameActive_[slot-1]&&(nowMs-gameRefresh_[slot-1]>8000U||!fullGroupActive(slot)))
+            clearGameScene(slot,nowMs);
     const bool pulse = (nowMs / 500U) % 2U == 0;
     if (pulse != warningOn_) {
         warningOn_ = pulse;

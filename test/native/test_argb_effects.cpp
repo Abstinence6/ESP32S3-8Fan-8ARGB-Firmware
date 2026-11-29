@@ -80,6 +80,14 @@ int main() {
     assert(restored.begin());
     assert(restored.groupActiveMask(1)==3);
     assert(restored.group(1).rotation[0]==90);
+    const size_t writes=Preferences::writeCount();
+    auto game=argbeffects::defaults();game.pattern=5;game.brightness=100;
+    assert(restored.setGameScene(1,game,7000));
+    assert(restored.getBrightness(0)==100);
+    assert(restored.keepGameScene(1,7500));
+    restored.update(16000);
+    assert(restored.getBrightness(0)==restored.group(1).scene.brightness);
+    assert(Preferences::writeCount()==writes);
     assert(restored.setSolid(0,1,2,3));
     assert(restored.groupActiveMask(1)==2);
     assert(restored.stopGroup(1));

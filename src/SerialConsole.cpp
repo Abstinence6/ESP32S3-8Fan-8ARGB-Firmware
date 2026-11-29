@@ -500,7 +500,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(temperaturePalette_ ? 1 : 0);
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
-        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXMAX=18 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
+        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXMAX=18 FXGAME=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
@@ -1198,6 +1198,23 @@ void SerialConsole::handleLine(char* line) {
         serial_.println(ok ? F("OK AUDIOCFG") : F("ERR AUDIOCFG invalid"));
         return;
     }
+    if (!strcmp(command,"FXGAME")) {
+        const char* op=next();uint8_t slot=0;
+        if(!op||!parseByte(next(),8,slot)||!slot)return error();
+        const uint32_t now=millis();bool ok=false;
+        if(!strcmp(op,"CLEAR")&&noMore())ok=leds_.clearGameScene(slot,now);
+        else if(!strcmp(op,"KEEPALIVE")&&noMore())ok=leds_.keepGameScene(slot,now);
+        else if(!strcmp(op,"SET")) {
+            argbeffects::Scene cfg={};
+            if(!parseByte(next(),argbeffects::kPatternCount,cfg.pattern)||!cfg.pattern||
+               !parseByte(next(),255,cfg.primary[0])||!parseByte(next(),255,cfg.primary[1])||!parseByte(next(),255,cfg.primary[2])||
+               !parseByte(next(),255,cfg.secondary[0])||!parseByte(next(),255,cfg.secondary[1])||!parseByte(next(),255,cfg.secondary[2])||
+               !parseByte(next(),10,cfg.speed)||!cfg.speed||!parseByte(next(),255,cfg.brightness)||!noMore())return error();
+            ok=leds_.setGameScene(slot,cfg,now);
+        } else return error();
+        serial_.print(ok?F("OK FXGAME "):F("ERR FXGAME "));serial_.println(slot);
+        return;
+    }
     if (!strcmp(command,"FXGROUP?")) {
         uint8_t slot=0;
         if(!parseByte(next(),8,slot)||!slot||!noMore()) return error();
@@ -1266,7 +1283,8 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" BRIGHT=")); serial_.print(cfg.brightness);
         serial_.print(F(" DIR=")); serial_.print(cfg.direction);
         serial_.print(F(" BOOT=")); serial_.print(leds_.effectBoot(channel - 1) ? 1 : 0);
-        serial_.print(F(" ACTIVE=")); serial_.println(leds_.getMode(channel - 1) == ArgbController::Mode::Effect ? 1 : 0);
+        serial_.print(F(" ACTIVE=")); serial_.print(leds_.getMode(channel - 1) == ArgbController::Mode::Effect && !leds_.groupOwner(channel-1) ? 1 : 0);
+        serial_.print(F(" GROUP="));serial_.println(leds_.groupOwner(channel-1));
         return;
     }
     if (!strcmp(command, "FX")) {
