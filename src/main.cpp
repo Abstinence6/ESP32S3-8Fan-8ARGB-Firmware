@@ -81,7 +81,9 @@ void setup() {
     if (!offlineProfiles.begin()) Serial.println(F("WARN: offline profile NVS unavailable"));
     if (!airflowAssistant.begin()) Serial.println(F("WARN: airflow NVS unavailable"));
     pcPower.begin();
-    if (localSensors && !localSensors->begin()) Serial.println(F("WARN: hardware sensor NVS/GPIO unavailable"));
+#if FANARGB_LOCAL_SENSORS_ENABLED
+    if (!hardwareTemp.begin()) Serial.println(F("WARN: hardware sensor NVS/GPIO unavailable"));
+#endif
     wifiRgb.begin();
     if (!mqtt.begin()) Serial.println(F("WARN: MQTT NVS unavailable"));
     if (!temperatureArgbSettings.begin()) Serial.println(F("WARN: temperature ARGB NVS unavailable"));
@@ -129,7 +131,9 @@ void loop() {
 #endif
     const uint32_t now = millis();
     fans.update(now);
-    if (localSensors) localSensors->update(now, cooling);
+#if FANARGB_LOCAL_SENSORS_ENABLED
+    hardwareTemp.update(now, cooling);
+#endif
     cooling.update(now);
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         const char* reason = cooling.failSafeReason(ch, now);
@@ -160,13 +164,15 @@ void loop() {
             leds.setReactiveInput(9U+ch, cooling.temperature(ch), rgbNow);
         else
             leds.invalidateReactiveInput(9U+ch);
+#if FANARGB_LOCAL_SENSORS_ENABLED
         char rom[17] = {};
         uint16_t temp = 0;
         uint32_t age = 0;
         bool valid = false;
-        if (localSensors && localSensors->sensorInfo(ch, rom, temp, valid, age, rgbNow) && valid)
+        if (hardwareTemp.sensorInfo(ch, rom, temp, valid, age, rgbNow) && valid)
             leds.setReactiveInput(17U+ch, temp, rgbNow);
         else
+#endif
             leds.invalidateReactiveInput(17U+ch);
         leds.setReactiveInput(33U+ch, cooling.appliedPwm(ch)*10U, rgbNow);
       }
