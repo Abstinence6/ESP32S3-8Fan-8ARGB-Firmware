@@ -115,7 +115,9 @@ void Service::status(Stream& out) const {
     out.print(F(" IP="));
     if (WiFi.status()==WL_CONNECTED) out.print(WiFi.localIP().toString().c_str());
     else out.print("-");
-    out.println(F(" PORT=8765"));
+    out.print(F(" PORT=8765 ACTIVE="));
+    const auto* running=esp_ota_get_running_partition();
+    out.println(running ? running->address : 0U);
 }
 
 void Service::respond(const char* status, const char* body, const char* type) {
@@ -226,6 +228,10 @@ bool Service::startRequest(FanController& fans, CoolingController& cooling,
     }
     nonce_[0]=0; // one use, even if the authenticated request is rejected
     if (revert) {
+        uint8_t zero[32]={};
+        if (!equal(claimed,zero,sizeof(zero))) {
+            respond("400 Bad Request","ROLLBACK_HASH"); return false;
+        }
         if (!rollback(fans,cooling,pc,now)) respond("409 Conflict","NO_SAFE_ROLLBACK");
         return rebooting_;
     }

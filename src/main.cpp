@@ -116,7 +116,9 @@ void loop() {
             strcmp(reason, "sensor") == 0 ? 1 : 0;
         leds.setSafetyWarning(ch, warning);
     }
+#if !FANARGB_LAN_OTA
     pcPower.update(now);
+#endif
     wifiRgb.update(now);
     mqtt.update(now);
     // Native visual sensors are sampled AFTER cooling/safety. They must never
