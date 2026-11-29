@@ -502,7 +502,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(temperaturePalette_ ? 1 : 0);
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
-        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
+        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
@@ -1536,6 +1536,16 @@ void SerialConsole::handleLine(char* line) {
         serial_.println(F("OK"));
         return;
     }
+    if (strcmp(command, "IDENTIFY") == 0) {
+        uint8_t ch = 0;
+        if (!parseByte(next(), board::kChannelCount, ch) || !ch || !noMore()) return error();
+        if (!leds_.identify(ch-1, millis())) {
+            serial_.println(F("ERR IDENTIFY unavailable channel"));
+            return;
+        }
+        serial_.print(F("OK IDENTIFY CH=")); serial_.println(ch);
+        return;
+    }
     if (strcmp(command, "OFF") == 0 || strcmp(command, "RAINBOW") == 0 ||
         strcmp(command, "BRIGHT") == 0) {
         uint8_t ch = 0, value = 0;
@@ -1587,7 +1597,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("TYPE? <ch> | TYPE <ch> 2|3 (no auto detection)"));
     serial_.println(F("CONFIG <ch> | FAULTS | CLEARFAULT <ch> | CLEARHISTORY"));
     serial_.println(F("LED <ch> <R> <G> <B> | ALLLED <R> <G> <B>"));
-    serial_.println(F("OFF <ch> | ALLOFF | RAINBOW <ch> | BRIGHT <ch> <0..255>"));
+    serial_.println(F("OFF <ch> | ALLOFF | RAINBOW <ch> | BRIGHT <ch> <0..255> | IDENTIFY <ch>"));
     serial_.println(F("WIFI CONFIG? | WIFI SETHEX <ssidHex> <pskHex|KEEP|-> | WIFI OFF"));
     serial_.println(F("STRIPCFG? <ch> | STRIP <ch> 1..170 | REVERSE <ch> 0|1 | RGBBUDGET <100..20000> | ARGBSTATUS"));
     serial_.println(F("FX? <ch> | FX SET <ch> <pattern:1..18> <R1 G1 B1> <R2 G2 B2> <speed:1..10> <bright> <dir:0|1>"));

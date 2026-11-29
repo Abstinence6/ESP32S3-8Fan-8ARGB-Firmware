@@ -320,6 +320,15 @@ void ArgbController::transitionMask(uint8_t mask,uint16_t duration) {
 void ArgbController::markDirty(uint8_t ch) {
     if (board::channelEnabled(ch)) dirty_[ch] = true;
 }
+bool ArgbController::identify(uint8_t ch, uint32_t nowMs) {
+    if (!board::channelEnabled(ch) || !pixelCount(ch)) return false;
+    if (identifyChannel_ < board::kChannelCount) markDirty(identifyChannel_);
+    identifyChannel_ = ch;
+    identifyStartMs_ = nowMs;
+    identifyOn_ = true;
+    markDirty(ch);
+    return true;
+}
 void ArgbController::setSafetyWarning(uint8_t ch, uint8_t code) {
     if (!board::channelEnabled(ch) || code > 3 || safetyWarnings_[ch] == code) return;
     safetyWarnings_[ch] = code;
@@ -336,6 +345,7 @@ ArgbController::Rgb ArgbController::effectiveColor(uint8_t ch, uint16_t pixel) c
         if (safetyWarnings_[ch] == 2) return Rgb(255, 0, 0);    // thermal
         return Rgb(255, 0, 120);                                // TACH / stall
     }
+    if (ch == identifyChannel_) return identifyOn_ ? Rgb(255,255,255) : Rgb();
     const uint16_t index = pixel * 3U;
     if(fadeDuration_[ch]) {
         uint8_t rgb[3];
@@ -351,6 +361,7 @@ uint8_t ArgbController::effectiveBrightness(uint8_t ch, uint16_t pixel) const {
     // Even an intentionally-off zone can warn. Limit indicator brightness,
     // and apply the SAME global power budget as the underlying RGB scene.
     if (safetyWarnings_[ch] && warningOn_ && pixel < 3U) return 64;
+    if (ch == identifyChannel_) return 64; // still subject to global power budget
     return fadeDuration_[ch]?255:brightness_[ch];
 }
 
@@ -749,6 +760,21 @@ uint8_t ArgbController::getStoredBrightness(uint8_t ch) const {
     return ch < board::kChannelCount ? savedBrightness_[ch] : 0;
 }
 void ArgbController::update(uint32_t nowMs) {
+    if (identifyChannel_ < board::kChannelCount) {
+        const uint8_t ch = identifyChannel_;
+        const uint32_t elapsed = nowMs - identifyStartMs_;
+        if (elapsed >= 1500U) {
+            identifyChannel_ = board::kChannelCount;
+            identifyOn_ = false;
+            markDirty(ch);
+        } else {
+            const bool on = (elapsed / 250U) % 2U == 0;
+            if (on != identifyOn_) {
+                identifyOn_ = on;
+                markDirty(ch);
+            }
+        }
+    }
     for(uint8_t slot=1;slot<=board::kChannelCount;++slot)
         if(gameActive_[slot-1]&&(nowMs-gameRefresh_[slot-1]>8000U||!fullGroupActive(slot)))
             clearGameScene(slot,nowMs);

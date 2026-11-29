@@ -152,6 +152,10 @@ static_assert(!reservedPcGpio(kPcPowerPin) && !reservedPcGpio(kPcSensePin),
 
 // Optional local DS18B20 OneWire probe, powered from 3.3V (not 5V).
 // Disabled until the physical ESP32-S3 variant and a spare GPIO are checked.
+// Temporarily disable all local sensors, including NVS-selected DS18B20/NTC.
+#ifndef FANARGB_LOCAL_SENSORS_ENABLED
+#define FANARGB_LOCAL_SENSORS_ENABLED 0
+#endif
 #ifndef HARDWARE_TEMP_ENABLED
 #define HARDWARE_TEMP_ENABLED 0
 #endif

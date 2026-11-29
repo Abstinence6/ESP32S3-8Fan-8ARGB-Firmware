@@ -38,11 +38,16 @@ OfflineProfiles offlineProfiles(cooling, leds);
 AirflowAssistant airflowAssistant(fans);
 NetworkRgbBridge wifiRgb(leds);
 PcPowerController pcPower;
+#if FANARGB_LOCAL_SENSORS_ENABLED
 HardwareTemperature hardwareTemp;
+HardwareTemperature* const localSensors = &hardwareTemp;
+#else
+HardwareTemperature* const localSensors = nullptr;
+#endif
 TemperatureArgbSettings temperatureArgbSettings;
 TemperaturePaletteSettings temperaturePaletteSettings;
-MqttBridge mqtt(cooling, fans, leds, wifiRgb, &pcPower, &offlineProfiles, &airflowAssistant);
-SerialConsole console(controlStream, fans, leds, cooling, &wifiRgb, &mqtt, &pcPower, &hardwareTemp, &temperatureArgbSettings, &temperaturePaletteSettings, &offlineProfiles, &airflowAssistant);
+MqttBridge mqtt(cooling, fans, leds, wifiRgb, PC_POWER_ENABLED ? &pcPower : nullptr, &offlineProfiles, &airflowAssistant);
+SerialConsole console(controlStream, fans, leds, cooling, &wifiRgb, &mqtt, PC_POWER_ENABLED ? &pcPower : nullptr, localSensors, &temperatureArgbSettings, &temperaturePaletteSettings, &offlineProfiles, &airflowAssistant);
 
 void setup() {
 #if !ARDUINO_USB_CDC_ON_BOOT
@@ -76,7 +81,7 @@ void setup() {
     if (!offlineProfiles.begin()) Serial.println(F("WARN: offline profile NVS unavailable"));
     if (!airflowAssistant.begin()) Serial.println(F("WARN: airflow NVS unavailable"));
     pcPower.begin();
-    if (!hardwareTemp.begin()) Serial.println(F("WARN: hardware sensor NVS/GPIO unavailable"));
+    if (localSensors && !localSensors->begin()) Serial.println(F("WARN: hardware sensor NVS/GPIO unavailable"));
     wifiRgb.begin();
     if (!mqtt.begin()) Serial.println(F("WARN: MQTT NVS unavailable"));
     if (!temperatureArgbSettings.begin()) Serial.println(F("WARN: temperature ARGB NVS unavailable"));
@@ -124,7 +129,7 @@ void loop() {
 #endif
     const uint32_t now = millis();
     fans.update(now);
-    hardwareTemp.update(now, cooling);
+    if (localSensors) localSensors->update(now, cooling);
     cooling.update(now);
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         const char* reason = cooling.failSafeReason(ch, now);
@@ -159,7 +164,7 @@ void loop() {
         uint16_t temp = 0;
         uint32_t age = 0;
         bool valid = false;
-        if (hardwareTemp.sensorInfo(ch, rom, temp, valid, age, rgbNow) && valid)
+        if (localSensors && localSensors->sensorInfo(ch, rom, temp, valid, age, rgbNow) && valid)
             leds.setReactiveInput(17U+ch, temp, rgbNow);
         else
             leds.invalidateReactiveInput(17U+ch);

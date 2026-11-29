@@ -72,6 +72,8 @@ public:
     uint8_t getBrightness(uint8_t channel) const;
     uint8_t getStoredBrightness(uint8_t channel) const;
     void update(uint32_t nowMs);
+    // Temporary, non-persistent identification overlay. Never changes mode.
+    bool identify(uint8_t channel, uint32_t nowMs);
     // Warning overlay has priority over all ARGB modes, including Off and OpenRGB.
     // Codes: 0=none, 1=missing temperature, 2=overtemperature, 3=TACH fault.
     void setSafetyWarning(uint8_t channel, uint8_t code);
@@ -174,6 +176,9 @@ private:
     Input inputs_[argbreaction::kMaxSource+1] = {};
     uint8_t safetyWarnings_[board::kChannelCount] = {};
     bool warningOn_ = false;
+    uint8_t identifyChannel_ = board::kChannelCount;
+    uint32_t identifyStartMs_ = 0;
+    bool identifyOn_ = false;
     bool reversed_[board::kChannelCount] = {};
     bool dirty_[board::kChannelCount] = {};
     uint8_t frame_[board::kChannelCount][board::kMaxArgbPixelsPerFrame * 3] = {};
