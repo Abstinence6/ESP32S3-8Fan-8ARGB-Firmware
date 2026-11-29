@@ -723,7 +723,7 @@ void SerialConsole::handleLine(char* line) {
                 serial_.print(','); serial_.print(g);
                 serial_.print(','); serial_.print(b);
             }
-            serial_.println();
+            serial_.println("");
         }
         serial_.println(F("ARGBSTATE_END"));
         return;
