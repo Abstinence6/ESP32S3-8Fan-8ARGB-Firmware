@@ -29,6 +29,20 @@ int main() {
     assert(hw.setNtcConfig(config));
     assert(hw.enabled() && hw.sensorCount() == 1);
     assert(pinmap::settings().reservedAuxPin() == 18);
+    assert(!hw.setDsPin(18)); // NTC owns this pin
+    assert(!hw.setDsPin(3));  // strapping
+    assert(!hw.setDsPin(14)); // PWM8
+    assert(!hw.setDsPin(19)); // native USB
+    assert(!hw.setDsPin(36)); // memory bus
+    assert(hw.dsPinAvailable(38));
+    assert(hw.setDsPin(38));
+    assert(hw.ds18b20Enabled() && hw.dsPin() == 38);
+    assert(pinmap::settings().reservedDsPin() == 38);
+    assert(!hw.dsPinAvailable(18));
+    assert(pinmap::settings().start(0));
+    assert(pinmap::settings().set(0, 0, 38, 0));
+    assert(!pinmap::settings().commit(0));
+    pinmap::settings().cancel();
     assert(pinmap::settings().start(0));
     assert(pinmap::settings().set(0, 0, 18, 0));
     assert(!pinmap::settings().commit(0));
@@ -57,6 +71,12 @@ int main() {
     HardwareTemperature reboot;
     assert(reboot.begin());
     assert(reboot.ntcConfig().pin == 18);
+    assert(reboot.dsPin() == 38);
+    assert(pinmap::settings().reservedDsPin() == 38);
+    Preferences::failNextWrite();
+    assert(!reboot.setDsPin(0));
+    assert(reboot.dsPin() == 38);
+    assert(pinmap::settings().reservedDsPin() == 38);
     assert(reboot.mode(0) == HardwareTemperature::Mode::Local);
     Preferences::failNextWrite();
     config.pin = 0;
@@ -65,6 +85,9 @@ int main() {
     assert(reboot.ntcConfig().pin == 18);
     assert(reboot.setNtcConfig(config));
     assert(pinmap::settings().reservedAuxPin() == 0);
+    assert(reboot.ds18b20Enabled());
+    assert(reboot.setDsPin(0));
+    assert(pinmap::settings().reservedDsPin() == 0);
     assert(!reboot.enabled());
     std::cout << "PASS: NTC conversion, mapping, GPIO reservation, NVS and stale safety\n";
 }

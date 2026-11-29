@@ -492,6 +492,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" DS18B20="));
         serial_.print(hw_ && hw_->ds18b20Enabled() ? 1 : 0);
         serial_.print(F(" NTC_NVS=")); serial_.print(hw_ ? 1 : 0);
+        serial_.print(F(" DS18B20_NVS=")); serial_.print(hw_ ? 1 : 0);
         serial_.print(F(" SENSORS="));
         serial_.print(hw_ ? hw_->sensorCount() : 0);
         serial_.print(F(" GPIO_NVS=1 ASSIST_NVS="));
@@ -538,6 +539,34 @@ void SerialConsole::handleLine(char* line) {
             return;
         }
         serial_.println(F("OK FANPWM"));
+        return;
+    }
+    if (strcmp(command, "DS18B20?") == 0) {
+        if (!hw_ || !noMore()) return error();
+        serial_.print(F("DS18B20 PIN=")); serial_.print(hw_->dsPin());
+        serial_.print(F(" PINS=0"));
+        for (uint8_t pin = 1; pin <= 48; ++pin) {
+            if (hw_->dsPinAvailable(pin)) {
+                serial_.print(F(",")); serial_.print(pin);
+            }
+        }
+        serial_.print(F(" ADC=0"));
+        for (uint8_t pin = 1; pin <= 18; ++pin) {
+            if (hw_->ntcPinAvailable(pin)) {
+                serial_.print(F(",")); serial_.print(pin);
+            }
+        }
+        serial_.println("");
+        return;
+    }
+    if (strcmp(command, "DS18B20") == 0) {
+        uint8_t pin = 0;
+        if (!parseByte(next(), 48, pin) || !noMore()) return error();
+        if (!hw_ || cooling_.calibrationActive() || !hw_->setDsPin(pin)) {
+            serial_.println(F("ERR DS18B20 invalid/conflicting GPIO, calibration busy or NVS"));
+            return;
+        }
+        serial_.println(F("OK DS18B20_SAVED"));
         return;
     }
     if (strcmp(command, "NTC?") == 0) {
@@ -1536,6 +1565,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("VERSION? | HTEMP? | HTLIST? | HTSCAN | HTMAP? <ch> | HTMAP <ch> AUTO|ROMHEX"));
     serial_.println(F("FANPWM? | FANPWM <Hz> (LEDC limits from FANPWM?; all fans; saves NVS, clears RPM calibration/PID)"));
     serial_.println(F("HTMODE? <ch> | HTMODE <ch> PC|LOCAL|BACKUP"));
+    serial_.println(F("DS18B20? | DS18B20 <gpio|0>"));
     serial_.println(F("NTC? | NTC <gpio|0> <R25> <Beta> <Rpull> <mV>"));
     serial_.println(F("MQTT CONFIG? | MQTT BROKER <host> <port> | MQTT AUTHHEX <userHex|-> <passHex|-> | MQTT HA ON|OFF | MQTT TEMP ON|OFF | MQTT ON|OFF | MQTT CLEAR"));
     serial_.println(F("MQTT TX START | BROKER <host> <port> | AUTHHEX <userHex|-> <passHex|-> | FLAGS <on> <ha> <temp> | CLEAR | COMMIT | CANCEL"));

@@ -96,15 +96,22 @@ public:
     const Pins& applied() const { return applied_; }
     const Pins& saved() const { return saved_; }
     // Runtime auxiliary input reservation; check both active and next-boot maps.
-    bool reserveAuxPin(uint8_t gpio) {
-        if (gpio != 0) {
-            for (uint8_t i = 0; i < 3 * board::kChannelCount; ++i)
-                if (at(applied_, i) == gpio || at(saved_, i) == gpio) return false;
-        }
-        reservedAuxPin_ = gpio;
+    bool auxPinFree(uint8_t gpio) const {
+        if (gpio == 0) return true;
+        for (uint8_t i = 0; i < 3 * board::kChannelCount; ++i)
+            if (at(applied_, i) == gpio || at(saved_, i) == gpio) return false;
         return true;
     }
+    bool reserveAuxPins(uint8_t ntc, uint8_t ds) {
+        if ((ntc != 0 && ntc == ds) || !auxPinFree(ntc) || !auxPinFree(ds))
+            return false;
+        reservedAuxPin_ = ntc;
+        reservedDsPin_ = ds;
+        return true;
+    }
+    bool reserveAuxPin(uint8_t gpio) { return reserveAuxPins(gpio, reservedDsPin_); }
     uint8_t reservedAuxPin() const { return reservedAuxPin_; }
+    uint8_t reservedDsPin() const { return reservedDsPin_; }
     bool rebootNeeded() const {
         return memcmp(&applied_, &saved_, sizeof(Pins)) != 0;
     }
@@ -128,9 +135,11 @@ public:
     }
     bool commit(uint32_t nowMs) {
         if (!active(nowMs) || !validate(staging_)) return false;
-        if (reservedAuxPin_ != 0)
-            for (uint8_t i = 0; i < 3 * board::kChannelCount; ++i)
-                if (at(staging_, i) == reservedAuxPin_) return false;
+        for (uint8_t i = 0; i < 3 * board::kChannelCount; ++i) {
+            const uint8_t pin = at(staging_, i);
+            if ((reservedAuxPin_ != 0 && pin == reservedAuxPin_) ||
+                (reservedDsPin_ != 0 && pin == reservedDsPin_)) return false;
+        }
         if (memcmp(&staging_, &saved_, sizeof(Pins)) != 0) {
             Record record = {};
             record.magic = kMagic;
@@ -183,6 +192,7 @@ private:
     Pins staging_ = {};
     uint32_t startedMs_ = 0;
     uint8_t reservedAuxPin_ = 0;
+    uint8_t reservedDsPin_ = 0;
     bool transaction_ = false;
 };
 

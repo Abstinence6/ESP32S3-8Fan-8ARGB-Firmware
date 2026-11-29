@@ -4,10 +4,8 @@
 #include "BoardConfig.h"
 #include "CoolingController.h"
 #include "NtcConfig.h"
-#if HARDWARE_TEMP_ENABLED
 #include <OneWire.h>
 #include <DallasTemperature.h>
-#endif
 
 // Optional external DS18B20 and one configurable NTC on verified spare GPIOs. No temperature is
 // invented, and loss of the physical sensor never bypasses CoolingController
@@ -21,7 +19,11 @@ public:
     Mode mode(uint8_t channel) const;
     bool acceptsPc(uint8_t channel) const;
     void notePc(uint8_t channel, uint32_t nowMs);
-    bool ds18b20Enabled() const { return HARDWARE_TEMP_ENABLED != 0; }
+    bool ds18b20Enabled() const { return dsPin_ != 0; }
+    uint8_t dsPin() const { return dsPin_; }
+    bool dsPinAvailable(uint8_t pin) const;
+    bool ntcPinAvailable(uint8_t pin) const;
+    bool setDsPin(uint8_t pin);
     bool enabled() const { return ds18b20Enabled() || ntc_.pin != 0; }
     const NtcConfig& ntcConfig() const { return ntc_; }
     bool setNtcConfig(const NtcConfig& config);
@@ -42,13 +44,12 @@ public:
     static bool parseRom(const char* hex, uint8_t (&rom)[8]);
     static void formatRom(const uint8_t (&rom)[8], char (&hex)[17]);
 private:
-#if HARDWARE_TEMP_ENABLED
-    OneWire oneWire_{board::kHardwareTempPin};
+    uint8_t dsPin_ = 0;
+    OneWire oneWire_;
     DallasTemperature sensor_{&oneWire_};
     bool conversionPending_ = false;
     uint32_t conversionMs_ = 0;
     uint32_t lastRequestMs_ = 0;
-#endif
     struct Probe {
         uint8_t rom[8] = {};
         uint16_t deciC = 0;
