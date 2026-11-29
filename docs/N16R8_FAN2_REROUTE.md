@@ -1,24 +1,26 @@
 # N16R8 FAN2 / ARGB2 pinout for standard eight-channel firmware
 
-**Standard firmware now exposes all eight channels without an extra opt-in flag.** `esp32s3_n16r8_native_usb` reports `CHMASK=255`, and FAN2/ARGB2 use GPIO8/11/17 in firmware. Electrical signal wiring must use those pins for the physical channel to function.
+**Standard firmware now exposes all eight channels without an extra opt-in flag.** `esp32s3_n16r8_native_usb` reports `CHMASK=255`, and FAN2/ARGB2 use GPIO11/8/17 in firmware. Electrical signal wiring must use those pins for the physical channel to function.
 
 ## Physical remap (only after wiring)
 
 | Signal | Original (PSRAM) | Proposed free GPIO | WROOM-1 module pad |
 | --- | ---: | ---: | ---: |
-| FAN2 high-side driver logic input (PWM) | 35 | **8** | 12 / IO8 |
-| FAN2 TACH input | 36 | **11** | 19 / IO11 |
+| FAN2 high-side driver logic input (PWM) | 35 | **11** | 19 / IO11 |
+| FAN2 TACH input | 36 | **8** | 12 / IO8 |
 | ARGB2 LED data output | 37 | **17** | 10 / IO17 |
 
 ESP32-S3-WROOM-1-N16R8 internally uses GPIO35/36/37 for 8 MB Octal PSRAM. Never connect external loads or probe those pins as general-purpose I/O.
 
-GPIO8/11/17 are currently unused by this repository's static pin map, but the actual assembled PCB and connector routing were NOT physically inspected. Check all three candidate pads with a continuity meter while power is disconnected.
+GPIO11/8/17 are assigned to channel 2 in the N16R8 defaults; they are not used by other channels, but the actual assembled PCB and connector routing were NOT physically inspected. Check all three candidate pads with a continuity meter while power is disconnected.
 
 1. Locate the real FAN2 PWM driver logic input, FAN2 TACH return and ARGB2 data connection on the actual board.
 2. Isolate the old GPIO35/36/37 connections completely; do not move any 12 V supply to the ESP32 pin.
-3. Connect driver logic input to GPIO8, compatible 3.3 V tachometer signal to GPIO11 and LED data/level shifter input to GPIO17.
+3. Connect driver logic input to GPIO11, compatible 3.3 V tachometer signal to GPIO8 and LED data/level shifter input to GPIO17.
 4. Check 5 V/3.3 V/12 V rails for shorts. Check fan high-side fail-ON at reset, 12 V inrush/transients and TACH pull-up. Keep fan and ARGB external power off for initial boot.
 5. Use this opt-in environment only after the physical reroute. Validate VERSION? (N16R8=1 CHMASK=255), STATUS, HEALTH 2 and physical FAN2/ARGB2 operation. CI is not a hardware test.
+
+**Existing NVS / wiring:** GPIO11 is physically nearer to GPIO35 on the WROOM-1 module than GPIO8, GPIO17 or GPIO18. Earlier N16R8 defaults used PWM=8 and TACH=11. A valid saved pinmap-v1 is deliberately preserved by application-only updates. With external power disconnected, explicitly set PWM2=11 and TACH2=8 in the GPIO editor (or restore factory GPIO if no custom mapping is needed), save, reboot, and verify the applied mapping before connecting the rewired hardware. Do not interchange an energized driver output and tachometer signal.
 
 ## Build environments
 

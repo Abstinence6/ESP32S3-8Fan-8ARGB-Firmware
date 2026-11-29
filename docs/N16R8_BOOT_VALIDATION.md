@@ -15,7 +15,7 @@ before connecting native USB to a PC. Do not connect a board with a suspected
 short directly to a PC USB port. Check BOOT/EN and GPIO46 strapping loads.
 
 GPIO35/36/37 are wired to Octal PSRAM even with external traces removed.
-FAN2 PWM/TACH and ARGB2 are enabled in the standard N16R8 firmware on GPIO8/11/17, not PSRAM GPIO35/36/37. Their external hardware signal lines must be rewired to match. GPIO19/20 are native USB.
+FAN2 PWM/TACH and ARGB2 are enabled in the standard N16R8 firmware on GPIO11/8/17, not PSRAM GPIO35/36/37. Their external hardware signal lines must be rewired to match. GPIO19/20 are native USB.
 Do not use the opt-in `..._dc_validated` firmware for this baseline test;
 its compile-time DC unlock is not proof of qualified motor-power hardware.
 

@@ -10,8 +10,8 @@ Build: `esp32s3_n16r8_native_usb` in PlatformIO. Outputs 0x0 merged image.
 ## Hardware constraints / available channels
 
 The standard `esp32s3_n16r8_native_usb` image now enables **all 8 channels**
-and reports `N16R8=1 CHMASK=255`. FAN2 PWM runs on **GPIO8**, FAN2 TACH
-on **GPIO11**, and ARGB2 DATA on **GPIO17**. The other seven channels keep
+and reports `N16R8=1 CHMASK=255`. FAN2 PWM runs on **GPIO11**, FAN2 TACH
+on **GPIO8**, and ARGB2 DATA on **GPIO17**. The other seven channels keep
 their existing pins. These signals must be physically wired to the new GPIOs
 for a fan or LED strip to function.
 
@@ -57,7 +57,7 @@ fault protections still override manual requests, including 0% stop requests.
 ### Other disabled pins / features (not unlocked)
 
 - **GPIO35/36/37:** forbidden internal Octal PSRAM lines. FAN2 PWM/TACH and
-  ARGB2 are active on GPIO8/11/17. The pin-map validator rejects GPIO33..37
+  ARGB2 are active on GPIO11/8/17. The pin-map validator rejects GPIO33..37
   for active channels.
 - **PC power button/sense:** `PC_POWER_ENABLED=0`, `PC_POWER_GPIO=-1`,
   `PC_SENSE_GPIO=-1`. Opt-in hardware feature with no confirmed wiring or free
@@ -111,7 +111,7 @@ The **entire combined image** must be written at **0x0**, never at 0x10000.
 After flashing, tap EN/RST once and select the new native USB COM port
 in the Windows FanARGBControl application. Read `VERSION?`, `PING`
 and `STATUS`; you should see `N16R8=1 CHMASK=255`. FAN2 and ARGB2
-are enabled in firmware on GPIO8/11/17 (physical signal wiring required). If the earlier SHA or watchdog boot errors
+are enabled in firmware on GPIO11/8/17 (physical signal wiring required). If the earlier SHA or watchdog boot errors
 persist with this complete matched bootloader set, suspect flash read
 integrity, USB/PSRAM hardware, power supply or boot straps, not a
 misplaced standalone `firmware.bin`. The software was compile/test
