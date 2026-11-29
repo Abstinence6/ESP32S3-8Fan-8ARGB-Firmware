@@ -116,3 +116,5 @@ persist with this complete matched bootloader set, suspect flash read
 integrity, USB/PSRAM hardware, power supply or boot straps, not a
 misplaced standalone `firmware.bin`. The software was compile/test
 verified, not hardware-verified on the damaged board.
+
+For subsequent application-only LAN updates, see [Wi-Fi OTA](LAN_OTA.md). Do not use a merged FULL image for OTA.

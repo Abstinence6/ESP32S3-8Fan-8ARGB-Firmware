@@ -1,4 +1,5 @@
 #include "SerialConsole.h"
+#include "LanOta.h"
 #include "MqttBridge.h"
 #include "ConfigWire.h"
 #include "PinMapSettings.h"
@@ -160,6 +161,23 @@ void SerialConsole::handleLine(char* line) {
     auto noMore = [&next]() -> bool { return next() == nullptr; };
     auto error = [this]() { serial_.println(F("ERR arguments | type HELP")); };
 
+#if FANARGB_LAN_OTA
+    if (!strcmp(command, "OTA?")) {
+        if (!noMore()) return error();
+        lanota::service().status(serial_);
+        return;
+    }
+    if (!strcmp(command, "OTA")) {
+        char* op=next();
+        char* value=next();
+        if (!op || strcmp(op,"KEY") || !value || !noMore() ||
+            cooling_.calibrationActive() || !lanota::service().setKey(value)) {
+            serial_.println(F("ERR OTA key or unavailable")); return;
+        }
+        serial_.println(F("OK OTA_KEY"));
+        return;
+    }
+#endif
     if (!strcmp(command, "TPAL?")) {
         uint8_t channel = 0;
         if (!parseByte(next(), board::kChannelCount, channel) || !channel || !noMore())
@@ -472,7 +490,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
         serial_.print(F(" RTCURVE=1 FX=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
-        serial_.print(F(" FAN_PWM_NVS=1"));
+        serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
         serial_.print(F(" CHMASK=")); serial_.println(board::enabledChannelMask());
         return;

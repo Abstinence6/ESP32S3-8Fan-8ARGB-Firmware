@@ -14,6 +14,7 @@
 #include "TemperaturePaletteSettings.h"
 #include "OfflineProfiles.h"
 #include "AirflowAssistant.h"
+#include "LanOta.h"
 #include <string.h>
 
 #if defined(ARDUINO_ARCH_ESP32)
@@ -75,6 +76,9 @@ void setup() {
     if (!temperatureArgbSettings.begin()) Serial.println(F("WARN: temperature ARGB NVS unavailable"));
     if (!temperaturePaletteSettings.begin()) Serial.println(F("WARN: temperature palette NVS unavailable"));
     console.begin();
+#if FANARGB_LAN_OTA
+    if (!lanota::service().begin()) Serial.println(F("WARN: OTA slot layout or NVS unavailable"));
+#endif
 #if defined(ARDUINO_ARCH_ESP32)
     // Software recovery from a stalled Arduino loop. Electrical full-speed
     // during MCU reset still requires a physically qualified fail-ON driver.
@@ -88,6 +92,18 @@ void setup() {
 }
 
 void loop() {
+#if FANARGB_LAN_OTA
+    // OTA is polled in the sole hardware-control task. Once authorized, no
+    // Serial/MQTT/profile command can lower fans or change persistent settings.
+    pcPower.update(millis());
+    if (lanota::service().poll(fans,cooling,pcPower,millis())) {
+#if defined(ARDUINO_ARCH_ESP32)
+        if (watchdogArmed) esp_task_wdt_reset();
+#endif
+        delay(1);
+        return;
+    }
+#endif
     console.poll();
     const uint32_t now = millis();
     fans.update(now);
