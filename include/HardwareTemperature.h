@@ -3,12 +3,13 @@
 #include <Preferences.h>
 #include "BoardConfig.h"
 #include "CoolingController.h"
+#include "NtcConfig.h"
 #if HARDWARE_TEMP_ENABLED
 #include <OneWire.h>
 #include <DallasTemperature.h>
 #endif
 
-// Optional external DS18B20 on a verified spare GPIO.  No temperature is
+// Optional external DS18B20 and one configurable NTC on verified spare GPIOs. No temperature is
 // invented, and loss of the physical sensor never bypasses CoolingController
 // stale-temperature protection.
 class HardwareTemperature {
@@ -20,7 +21,11 @@ public:
     Mode mode(uint8_t channel) const;
     bool acceptsPc(uint8_t channel) const;
     void notePc(uint8_t channel, uint32_t nowMs);
-    bool enabled() const { return HARDWARE_TEMP_ENABLED != 0; }
+    bool ds18b20Enabled() const { return HARDWARE_TEMP_ENABLED != 0; }
+    bool enabled() const { return ds18b20Enabled() || ntc_.pin != 0; }
+    const NtcConfig& ntcConfig() const { return ntc_; }
+    bool setNtcConfig(const NtcConfig& config);
+    bool isNtc(uint8_t index) const { return ntcIndex_ >= 0 && index == ntcIndex_; }
     bool fresh(uint32_t nowMs) const;
     uint16_t deciC() const { return count_ ? probes_[0].deciC : 0; }
     uint32_t age(uint32_t nowMs) const { return fresh(nowMs) ? nowMs - probes_[0].sampleMs : 0; }
@@ -51,6 +56,11 @@ private:
         bool valid = false;
     };
     Preferences preferences_;
+    NtcConfig ntc_;
+    bool storageReady_ = false;
+    int8_t ntcIndex_ = -1;
+    uint32_t lastNtcMs_ = 0;
+    void sampleNtc(uint32_t nowMs);
     Probe probes_[kMaxProbes] = {};
     uint8_t count_ = 0;
     Mode modes_[board::kChannelCount] = {};

@@ -13,6 +13,7 @@ size_t pwmSetupCalls = 0;
 std::array<size_t, 8> pwmSetupCallsByChannel = {};
 std::vector<size_t> pwmSetupFailures;
 std::array<int, 64> digitalLevels = {};
+std::array<uint32_t, 64> analogMillivolts = {};
 std::array<void(*)(void*), 64> handlers = {};
 std::array<void*, 64> handlerArgs = {};
 void pulse(uint8_t inputPin, unsigned count) {
@@ -47,6 +48,7 @@ void ledcAttachPin(uint8_t pin, uint8_t channel) { mock::pin[channel] = pin; }
 void ledcWrite(uint8_t channel, uint32_t value) { mock::duty[channel] = value; }
 void pinMode(uint8_t, uint8_t) {}
 int digitalRead(uint8_t pin) { return mock::digitalLevels[pin]; }
+uint32_t analogReadMilliVolts(uint8_t pin) { return mock::analogMillivolts[pin]; }
 void digitalWrite(uint8_t pin, uint8_t level) { mock::digitalLevels[pin] = level; }
 int digitalPinToInterrupt(uint8_t pin) { return pin; }
 void attachInterruptArg(int pin, void (*isr)(void*), void* arg, int) {

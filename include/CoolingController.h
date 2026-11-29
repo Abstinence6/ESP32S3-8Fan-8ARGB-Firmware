@@ -17,7 +17,7 @@ public:
 
     struct CurvePoint { uint8_t tempC; uint8_t pwm; };
     enum class Mode : uint8_t { Auto, Manual, Calibration, FixedRpm };
-    enum class TemperatureSource : uint8_t { None, Usb, Local, Mqtt };
+    enum class TemperatureSource : uint8_t { None, Usb, Local, Mqtt, Ntc };
     enum class Fault : uint8_t { Stall = 1, Overheat = 2, SensorTimeout = 3, CalibrationAborted = 4 };
     struct FaultRecord { uint32_t uptimeSeconds; uint8_t channel; uint8_t code; };
 
@@ -34,7 +34,7 @@ public:
     void setPowerTelemetry(uint16_t cpuW, uint16_t gpuW, uint32_t nowMs);
     void update(uint32_t nowMs);
     void setTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool secondary = false);
-    void setHardwareTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs);
+    void setHardwareTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool ntc = false);
     const char* temperatureSourceName(uint8_t ch, bool secondary = false) const;
     bool hasTemperature(uint8_t ch, bool secondary = false) const;
     uint32_t temperatureAgeMs(uint8_t ch, uint32_t nowMs, bool secondary = false) const;

@@ -91,6 +91,12 @@ g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   src/HardwareTemperature.cpp test/native/test_hw_temp.cpp -o "$out"
 "$out"
 
+# NTC conversion, local mapping, NVS and ADC failure safety.
+g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
+  test/native/mock/Arduino.cpp src/FanController.cpp src/CoolingController.cpp \
+  src/HardwareTemperature.cpp test/native/test_ntc.cpp -o "$out"
+"$out"
+
 # Read/write pin mapping with NVS CRC; reject reserved/duplicate GPIO.
 g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   test/native/mock/Arduino.cpp test/native/test_pinmap.cpp -o "$out"

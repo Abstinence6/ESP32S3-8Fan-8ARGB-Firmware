@@ -1,8 +1,58 @@
 #include "HardwareTemperature.h"
 #include <stdio.h>
 #include <string.h>
+#include "PinMapSettings.h"
+#if defined(ARDUINO_ARCH_ESP32)
+#include <driver/adc.h>
+#include <esp_adc_cal.h>
+#endif
 
 namespace {
+// Synthetic stable ID, deliberately outside DS18B20 family 0x28.
+constexpr uint8_t kNtcId[8] = {0xFE, 0x4E, 0x54, 0x43, 0, 0, 0, 1};
+
+bool permittedNtcPin(uint32_t pin) {
+    if (pin == 0) return true;
+    if (pin > 18 || pin == 3) return false;
+#if HARDWARE_TEMP_ENABLED
+    if (pin == static_cast<uint32_t>(board::kHardwareTempPin)) return false;
+#endif
+#if PC_POWER_ENABLED
+    if (pin == static_cast<uint32_t>(board::kPcPowerPin) ||
+        pin == static_cast<uint32_t>(board::kPcSensePin)) return false;
+#endif
+    return true;
+}
+
+bool readNtcMv(uint8_t pin, uint32_t& mv) {
+#if defined(ARDUINO_ARCH_ESP32)
+    // IDF 4.4 (Arduino ESP32 2.x): ADC2 may time out with Wi-Fi.
+    // Check the return code; Arduino's millivolt helper can hide failures.
+    const bool adc1 = pin <= 10;
+    const adc_atten_t attenuation = ADC_ATTEN_DB_11;
+    int raw = 0;
+    if (adc1) {
+        const auto channel = static_cast<adc1_channel_t>(pin - 1);
+        if (adc1_config_width(ADC_WIDTH_BIT_12) != ESP_OK ||
+            adc1_config_channel_atten(channel, attenuation) != ESP_OK) return false;
+        raw = adc1_get_raw(channel);
+    } else {
+        const auto channel = static_cast<adc2_channel_t>(pin - 11);
+        if (adc2_config_channel_atten(channel, attenuation) != ESP_OK ||
+            adc2_get_raw(channel, ADC_WIDTH_BIT_12, &raw) != ESP_OK) return false;
+    }
+    if (raw <= 0 || raw >= 4095) return false;
+    esp_adc_cal_characteristics_t calibration = {};
+    esp_adc_cal_characterize(adc1 ? ADC_UNIT_1 : ADC_UNIT_2, attenuation,
+                             ADC_WIDTH_BIT_12, 1100, &calibration);
+    mv = esp_adc_cal_raw_to_voltage(static_cast<uint32_t>(raw), &calibration);
+    return true;
+#else
+    mv = analogReadMilliVolts(pin);
+    return mv != 0;
+#endif
+}
+
 int hexValue(char ch) {
     if (ch >= '0' && ch <= '9') return ch - '0';
     if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
@@ -37,8 +87,18 @@ void HardwareTemperature::formatRom(const uint8_t (&rom)[8], char (&hex)[17]) {
 }
 
 bool HardwareTemperature::begin() {
-#if HARDWARE_TEMP_ENABLED
-    if (!preferences_.begin("ds18b20", false)) return false;
+    // Keep the existing namespace and per-channel ROM/mode records.
+    storageReady_ = preferences_.begin("ds18b20", false);
+    if (!storageReady_) return false;
+    ntc_ = NtcConfig{};
+    NtcConfig storedNtc;
+    if (preferences_.getBytesLength("ntc") == sizeof(storedNtc) &&
+        preferences_.getBytes("ntc", &storedNtc, sizeof(storedNtc)) == sizeof(storedNtc) &&
+        storedNtc.valid()) ntc_ = storedNtc;
+    pinmap::settings().reserveAuxPin(0);
+    // Never touch a conflicting GPIO, including on upgrades with custom maps.
+    const bool pinOk = permittedNtcPin(ntc_.pin) &&
+        pinmap::settings().reserveAuxPin(static_cast<uint8_t>(ntc_.pin));
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         char key[8];
         snprintf(key, sizeof(key), "fan%u", ch + 1);
@@ -56,19 +116,19 @@ bool HardwareTemperature::begin() {
             mapped_[ch] = !allZero;
         }
     }
-    return rescan();
-#else
-    return true;
-#endif
+    rescan();
+    return pinOk;
 }
 
 bool HardwareTemperature::rescan() {
+    count_ = 0;
+    ntcIndex_ = -1;
 #if HARDWARE_TEMP_ENABLED
     sensor_.begin();
     sensor_.setResolution(12);
     sensor_.setWaitForConversion(false);
-    count_ = 0;
-    for (uint8_t idx = 0; idx < sensor_.getDeviceCount() && count_ < kMaxProbes; ++idx) {
+    const uint8_t capacity = kMaxProbes - (ntc_.pin != 0 ? 1 : 0);
+    for (uint8_t idx = 0; idx < sensor_.getDeviceCount() && count_ < capacity; ++idx) {
         uint8_t address[8] = {};
         if (!sensor_.getAddress(address, idx) ||
             !sensor_.validAddress(address) || !sensor_.validFamily(address))
@@ -86,38 +146,79 @@ bool HardwareTemperature::rescan() {
     }
     conversionPending_ = false;
     lastRequestMs_ = 0;
+#endif
+    if (ntc_.pin != 0 && count_ < kMaxProbes) {
+        ntcIndex_ = static_cast<int8_t>(count_++);
+        Probe& probe = probes_[ntcIndex_];
+        probe = Probe{};
+        memcpy(probe.rom, kNtcId, sizeof(kNtcId));
+    }
+    lastNtcMs_ = 0;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
         lastInjectMs_[ch] = 0;
+    return enabled();
+}
+
+bool HardwareTemperature::setNtcConfig(const NtcConfig& config) {
+    if (!storageReady_ || !config.valid() || !permittedNtcPin(config.pin)) return false;
+    const uint8_t previous = pinmap::settings().reservedAuxPin();
+    if (!pinmap::settings().reserveAuxPin(static_cast<uint8_t>(config.pin))) return false;
+    if (memcmp(&config, &ntc_, sizeof(config)) != 0 &&
+        preferences_.putBytes("ntc", &config, sizeof(config)) != sizeof(config)) {
+        pinmap::settings().reserveAuxPin(previous);
+        return false;
+    }
+    ntc_ = config;
+    rescan();
     return true;
-#else
-    return false;
-#endif
+}
+
+void HardwareTemperature::sampleNtc(uint32_t nowMs) {
+    if (ntcIndex_ < 0 || nowMs - lastNtcMs_ < 1000U) return;
+    lastNtcMs_ = nowMs;
+    Probe& probe = probes_[ntcIndex_];
+    probe.valid = false;
+    if (pinmap::settings().reservedAuxPin() != ntc_.pin) return;
+    // Median of five independent one-shot readings. A failed conversion
+    // rejects the whole batch rather than fabricating a low temperature.
+    uint32_t values[5] = {};
+    for (uint8_t i = 0; i < 5; ++i) {
+        uint32_t value = 0;
+        uint16_t checked = 0;
+        if (!readNtcMv(static_cast<uint8_t>(ntc_.pin), value) ||
+            !ntc_.temperature(value, checked)) return;
+        uint8_t j = i;
+        while (j > 0 && values[j - 1] > value) {
+            values[j] = values[j - 1];
+            --j;
+        }
+        values[j] = value;
+    }
+    probe.valid = ntc_.temperature(values[2], probe.deciC);
+    if (probe.valid) probe.sampleMs = nowMs;
 }
 
 bool HardwareTemperature::setMode(uint8_t channel, Mode mode) {
     if (channel >= board::kChannelCount || static_cast<uint8_t>(mode) > 2)
         return false;
-#if HARDWARE_TEMP_ENABLED
+    if (mode != Mode::PcOnly && !enabled()) return false;
     if (modes_[channel] == mode) return true;
+    if (!storageReady_) return false;
     char key[8];
     snprintf(key, sizeof(key), "fan%u", channel + 1);
     const uint8_t value = static_cast<uint8_t>(mode);
     if (preferences_.putBytes(key, &value, 1) != 1) return false;
     modes_[channel] = mode;
     return true;
-#else
-    return mode == Mode::PcOnly;
-#endif
 }
 
 bool HardwareTemperature::setAddress(uint8_t channel, const char* romOrAuto) {
     if (channel >= board::kChannelCount || !romOrAuto) return false;
-#if HARDWARE_TEMP_ENABLED
+    if (!storageReady_ || !enabled()) return false;
     uint8_t address[8] = {};
     const bool automatic = strcmp(romOrAuto, "AUTO") == 0;
     if (!automatic) {
-        if (!parseRom(romOrAuto, address) ||
-            !sensor_.validAddress(address) || !sensor_.validFamily(address))
+        if (!parseRom(romOrAuto, address))
             return false;
         bool present = false;
         for (uint8_t idx = 0; idx < count_; ++idx)
@@ -131,10 +232,6 @@ bool HardwareTemperature::setAddress(uint8_t channel, const char* romOrAuto) {
     mapped_[channel] = !automatic;
     lastInjectMs_[channel] = 0;
     return true;
-#else
-    (void)romOrAuto;
-    return false;
-#endif
 }
 
 HardwareTemperature::Mode HardwareTemperature::mode(uint8_t channel) const {
@@ -200,7 +297,8 @@ bool HardwareTemperature::sensorInfo(uint8_t index, char rom[17],
 
 void HardwareTemperature::update(uint32_t nowMs, CoolingController& cooling) {
 #if HARDWARE_TEMP_ENABLED
-    if (count_ == 0) return;
+    const uint8_t dsCount = count_ - (ntcIndex_ >= 0 ? 1 : 0);
+    if (dsCount > 0) {
     // Conversion runs for every discovered probe, with a single 1-Wire request.
     // Never block the cooling loop while the DS18B20 converts (up to 750ms).
     if (!conversionPending_) {
@@ -212,7 +310,7 @@ void HardwareTemperature::update(uint32_t nowMs, CoolingController& cooling) {
         }
     } else if (nowMs - conversionMs_ >= 800U) {
         conversionPending_ = false;
-        for (uint8_t i = 0; i < count_; ++i) {
+        for (uint8_t i = 0; i < dsCount; ++i) {
             Probe& probe = probes_[i];
             // getTempC validates the scratchpad CRC via the DallasTemperature
             // library; unplugged (-127C), reset-default (85C) and invalid
@@ -226,6 +324,9 @@ void HardwareTemperature::update(uint32_t nowMs, CoolingController& cooling) {
             }
         }
     }
+    }
+#endif
+    sampleNtc(nowMs);
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         const Mode configured = modes_[ch];
         if (configured == Mode::PcOnly) continue;
@@ -236,12 +337,8 @@ void HardwareTemperature::update(uint32_t nowMs, CoolingController& cooling) {
         const Probe& probe = probes_[index];
         if (probe.valid && nowMs - probe.sampleMs <= 3000U &&
             lastInjectMs_[ch] != probe.sampleMs) {
-            cooling.setHardwareTemperature(ch, probe.deciC, nowMs);
+            cooling.setHardwareTemperature(ch, probe.deciC, nowMs, isNtc(static_cast<uint8_t>(index)));
             lastInjectMs_[ch] = probe.sampleMs;
         }
     }
-#else
-    (void)nowMs;
-    (void)cooling;
-#endif
 }

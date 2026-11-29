@@ -468,8 +468,8 @@ void CoolingController::setTemperature(uint8_t ch, uint16_t deciC,
                                        uint32_t nowMs, bool secondary) {
     setTemperatureFrom(ch, deciC, nowMs, secondary, TemperatureSource::Usb);
 }
-void CoolingController::setHardwareTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs) {
-    setTemperatureFrom(ch, deciC, nowMs, false, TemperatureSource::Local);
+void CoolingController::setHardwareTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool ntc) {
+    setTemperatureFrom(ch, deciC, nowMs, false, ntc ? TemperatureSource::Ntc : TemperatureSource::Local);
 }
 bool CoolingController::setMqttTemperature(uint8_t ch, uint16_t deciC,
                                             uint32_t nowMs, bool secondary) {
@@ -487,6 +487,7 @@ const char* CoolingController::temperatureSourceName(uint8_t ch, bool secondary)
     switch (source) {
         case TemperatureSource::Usb: return "usb";
         case TemperatureSource::Local: return "ds18b20";
+        case TemperatureSource::Ntc: return "ntc";
         case TemperatureSource::Mqtt: return "mqtt";
         default: return "none";
     }

@@ -460,7 +460,8 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F("FW VERSION=13 SERIAL=8 DC_READY="));
         serial_.print(board::kDcSupplyPwmValidated ? 1 : 0);
         serial_.print(F(" DS18B20="));
-        serial_.print(hw_ && hw_->enabled() ? 1 : 0);
+        serial_.print(hw_ && hw_->ds18b20Enabled() ? 1 : 0);
+        serial_.print(F(" NTC_NVS=")); serial_.print(hw_ ? 1 : 0);
         serial_.print(F(" SENSORS="));
         serial_.print(hw_ ? hw_->sensorCount() : 0);
         serial_.print(F(" GPIO_NVS=1 ASSIST_NVS="));
@@ -506,10 +507,34 @@ void SerialConsole::handleLine(char* line) {
         serial_.println(F("OK FANPWM"));
         return;
     }
+    if (strcmp(command, "NTC?") == 0) {
+        if (!hw_ || !noMore()) return error();
+        const NtcConfig& config = hw_->ntcConfig();
+        serial_.print(F("NTC PIN=")); serial_.print(config.pin);
+        serial_.print(F(" R25=")); serial_.print(config.r25);
+        serial_.print(F(" BETA=")); serial_.print(config.beta);
+        serial_.print(F(" RPULL=")); serial_.print(config.pull);
+        serial_.print(F(" MV=")); serial_.println(config.supplyMv);
+        return;
+    }
+    if (strcmp(command, "NTC") == 0) {
+        NtcConfig config;
+        if (!parseU32(next(), 18, config.pin) ||
+            !parseU32(next(), 1000000, config.r25) ||
+            !parseU32(next(), 10000, config.beta) ||
+            !parseU32(next(), 1000000, config.pull) ||
+            !parseU32(next(), 3300, config.supplyMv) || !noMore()) return error();
+        if (!hw_ || cooling_.calibrationActive() || !hw_->setNtcConfig(config)) {
+            serial_.println(F("ERR NTC invalid/conflicting GPIO, calibration busy or NVS"));
+            return;
+        }
+        serial_.println(F("OK NTC_SAVED"));
+        return;
+    }
     if (strcmp(command, "HTSCAN") == 0) {
         if (!noMore()) return error();
         if (!hw_ || !hw_->enabled() || !hw_->rescan()) {
-            serial_.println(F("ERR DS18B20 scan unavailable"));
+            serial_.println(F("ERR hardware sensor scan unavailable"));
             return;
         }
         serial_.print(F("OK HTSCAN COUNT="));
@@ -533,6 +558,7 @@ void SerialConsole::handleLine(char* line) {
             serial_.print(i + 1);
             serial_.print(F(" ROM=")); serial_.print(rom);
             serial_.print(F(" VALID=")); serial_.print(valid ? 1 : 0);
+            serial_.print(F(" KIND=")); serial_.print(hw_->isNtc(i) ? "NTC" : "DS18B20");
             if (valid) {
                 serial_.print(F(" TEMP=")); serial_.print(temp);
                 serial_.print(F(" AGE_MS=")); serial_.print(age);
@@ -561,7 +587,7 @@ void SerialConsole::handleLine(char* line) {
         for (char* p = address; *p; ++p)
             *p = static_cast<char>(toupper(static_cast<unsigned char>(*p)));
         if (!hw_->setAddress(ch - 1, address)) {
-            serial_.println(F("ERR invalid/unavailable DS18B20 ROM or NVS failure"));
+            serial_.println(F("ERR invalid/unavailable sensor ID or NVS failure"));
             return;
         }
         serial_.println(F("OK HTMAP"));
@@ -1402,6 +1428,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("VERSION? | HTEMP? | HTLIST? | HTSCAN | HTMAP? <ch> | HTMAP <ch> AUTO|ROMHEX"));
     serial_.println(F("FANPWM? | FANPWM <Hz> (LEDC limits from FANPWM?; all fans; saves NVS, clears RPM calibration/PID)"));
     serial_.println(F("HTMODE? <ch> | HTMODE <ch> PC|LOCAL|BACKUP"));
+    serial_.println(F("NTC? | NTC <gpio|0> <R25> <Beta> <Rpull> <mV>"));
     serial_.println(F("MQTT CONFIG? | MQTT BROKER <host> <port> | MQTT AUTHHEX <userHex|-> <passHex|-> | MQTT HA ON|OFF | MQTT TEMP ON|OFF | MQTT ON|OFF | MQTT CLEAR"));
     serial_.println(F("MQTT TX START | BROKER <host> <port> | AUTHHEX <userHex|-> <passHex|-> | FLAGS <on> <ha> <temp> | CLEAR | COMMIT | CANCEL"));
     serial_.println(F("ASSIST? | ASSIST SET <enable> <cpuStart> <cpuFull> <gpuStart> <gpuFull> <boost> <intakeBias> <role> <source> x8"));

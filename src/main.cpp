@@ -69,7 +69,7 @@ void setup() {
     if (!offlineProfiles.begin()) Serial.println(F("WARN: offline profile NVS unavailable"));
     if (!airflowAssistant.begin()) Serial.println(F("WARN: airflow NVS unavailable"));
     pcPower.begin();
-    if (!hardwareTemp.begin()) Serial.println(F("WARN: hardware DS18B20 NVS unavailable"));
+    if (!hardwareTemp.begin()) Serial.println(F("WARN: hardware sensor NVS/GPIO unavailable"));
     wifiRgb.begin();
     if (!mqtt.begin()) Serial.println(F("WARN: MQTT NVS unavailable"));
     if (!temperatureArgbSettings.begin()) Serial.println(F("WARN: temperature ARGB NVS unavailable"));
