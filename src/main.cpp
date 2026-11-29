@@ -16,7 +16,6 @@
 #include "AirflowAssistant.h"
 #include "LanOta.h"
 #include "LanControl.h"
-#include <string.h>
 
 #if defined(ARDUINO_ARCH_ESP32)
 #include <esp_task_wdt.h>
@@ -135,13 +134,8 @@ void loop() {
     hardwareTemp.update(now, cooling);
 #endif
     cooling.update(now);
-    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
-        const char* reason = cooling.failSafeReason(ch, now);
-        const uint8_t warning = strcmp(reason, "overheat") == 0 ? 2 :
-            strcmp(reason, "fault") == 0 ? 3 :
-            strcmp(reason, "sensor") == 0 ? 1 : 0;
-        leds.setSafetyWarning(ch, warning);
-    }
+    // Cooling protections and fault telemetry remain active. Do not map
+    // cooling faults to a blinking ARGB override: lighting is user-controlled.
 #if !FANARGB_LAN_OTA
     pcPower.update(now);
 #endif
