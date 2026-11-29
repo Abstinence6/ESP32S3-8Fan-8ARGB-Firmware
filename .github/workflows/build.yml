@@ -214,12 +214,12 @@ jobs:
           test -n "$BOOT_APP0"
           for variant in locked dc; do
             env=esp32s3_n16r8_native_usb_prototype
-            image=ESP32S3-N16R8-PROTOTYPE-FULL.bin
-            target=FANARGB-OTA-V1:N16R8-PROTO-LOCKED
+            image=ESP32S3-N16R8-PROTOTYPE-R2-FULL.bin
+            target=FANARGB-OTA-V1:N16R8-PROTO2-LOCKED
             if [ "$variant" = dc ]; then
               env=esp32s3_n16r8_native_usb_prototype_dc_validated
-              image=ESP32S3-N16R8-PROTOTYPE-DC-VALIDATED-FULL.bin
-              target=FANARGB-OTA-V1:N16R8-PROTO-DC
+              image=ESP32S3-N16R8-PROTOTYPE-R2-DC-VALIDATED-FULL.bin
+              target=FANARGB-OTA-V1:N16R8-PROTO2-DC
             fi
             pio run -e "$env"
             build=".pio/build/$env"
@@ -236,11 +236,11 @@ jobs:
           done
       - uses: actions/upload-artifact@v4
         with:
-          name: ESP32S3-N16R8-PROTOTYPE-FULL
+          name: ESP32S3-N16R8-PROTOTYPE-R2-FULL
           path: dist/esp32s3_n16r8_native_usb_prototype/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: ESP32S3-N16R8-PROTOTYPE-DC-VALIDATED-FULL-OPT-IN
+          name: ESP32S3-N16R8-PROTOTYPE-R2-DC-VALIDATED-FULL-OPT-IN
           path: dist/esp32s3_n16r8_native_usb_prototype_dc_validated/
           if-no-files-found: error

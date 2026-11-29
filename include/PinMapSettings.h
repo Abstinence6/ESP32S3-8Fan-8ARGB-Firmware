@@ -80,7 +80,7 @@ public:
         saved_ = defaults();
         // A different physical build must not inherit the previous PCB map.
         // Isolate runtime GPIO edits in NVS per hardware profile.
-        if (!storage_.begin(board::kN16R8Prototype ? "pinmap-proto-v1" : "pinmap-v1", false)) return false;
+        if (!storage_.begin(board::kN16R8Prototype ? "pinmap-proto-v2" : "pinmap-v1", false)) return false;
         const size_t storedLength = storage_.getBytesLength("pins");
         if (storedLength == 0) return true; // Fresh NVS: factory pin mapping.
         Record record = {};
