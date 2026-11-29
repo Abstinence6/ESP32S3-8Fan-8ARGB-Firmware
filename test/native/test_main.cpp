@@ -171,7 +171,8 @@ int main() {
         cooling.update(mock::currentMs);
         // Synthesize TACH pulses every 500 ms for a fan with RPM growing with PWM.
         for (int quarter = 0; quarter < 8; ++quarter) {
-            mock::pulse(board::kFanTachPins[2], static_cast<unsigned>(step + 3));
+            const uint8_t duty = fans.getPercent(2);
+            if (duty >= 25) mock::pulse(board::kFanTachPins[2], duty / 5 + 3);
             mock::currentMs += 500;
             cooling.setTemperature(2, 450, mock::currentMs);
             fans.update(mock::currentMs);
@@ -181,6 +182,8 @@ int main() {
     assert(!cooling.calibrationActive());
     assert(cooling.hasCalibration(2));
     assert(cooling.rpmAt(2, 20) > 0);
+    assert(cooling.minStartPwm(2) == 25);
+    assert(cooling.minRunPwm(2) == 25);
     assert(Serial.out.find("CAL_POINT 3 100 ") != std::string::npos);
     assert(Serial.out.find("CAL_SAVED 3") != std::string::npos);
 

@@ -163,7 +163,8 @@ private:
     void setTemperatureFrom(uint8_t ch, uint16_t deciC, uint32_t nowMs,
                             bool secondary, TemperatureSource source);
     bool readFan(uint8_t ch, StoredFan& fan);
-    void endCalibration(bool cancelled, bool validRpm);
+    void updateCalibration(uint32_t nowMs);
+    void endCalibration(bool cancelled, bool validRpm, const char* failure = "UNRELIABLE_TACH");
     void reportPoint(uint8_t ch, uint8_t step, uint16_t rpm);
     uint16_t targetRpmFromPwm(uint8_t ch, uint8_t pwm) const;
     uint8_t pwmFromRpm(uint8_t ch, uint16_t rpm) const;
@@ -231,7 +232,7 @@ private:
     bool downward_ = false;
     uint16_t workingRpm_[kCalibrationPoints] = {};
     uint16_t downRpm_[kCalibrationPoints] = {};
+    uint32_t calStopPulseCount_ = 0;
     uint8_t calRetry_ = 0;
-    uint8_t calBadSamples_ = 0;
     uint32_t lastControlMs_ = 0;
 };

@@ -1292,6 +1292,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" STALL=")); serial_.print(cooling_.stallThreshold(ch));
         serial_.print(F(" PID=")); serial_.print(cooling_.closedLoop(ch) ? 1 : 0);
         serial_.print(F(" DUAL=")); serial_.print(cooling_.dualSensor(ch) ? 1 : 0);
+        serial_.print(F(" CALIBRATED=")); serial_.print(cooling_.hasCalibration(ch) ? 1 : 0);
         serial_.print(F(" START=")); serial_.print(cooling_.minStartPwm(ch));
         serial_.print(F(" RUN=")); serial_.print(cooling_.minRunPwm(ch));
         serial_.print(F(" TYPE=")); serial_.print(static_cast<unsigned>(cooling_.fanType(ch)));

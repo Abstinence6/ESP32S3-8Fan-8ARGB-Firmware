@@ -12,6 +12,8 @@ constexpr uint8_t kVersion = 4;
 constexpr uint32_t kControlIntervalMs = 250;
 constexpr uint32_t kCalWarmupMs = 1200;
 constexpr uint32_t kCalPointMs = 3500;
+constexpr uint8_t kCalStopWindows = 4; // bounded wait at zero duty
+constexpr uint16_t kCalMinRpm = 60; // FanController's minimum plausible TACH RPM
 constexpr uint32_t kStallDelayMs = 4000;
 constexpr uint32_t kRestartDurationMs = 2200;
 
@@ -529,7 +531,6 @@ bool CoolingController::startCalibration(uint8_t ch, uint32_t nowMs, bool smart)
     smartCalibration_ = smart;
     downward_ = false;
     calRetry_ = 0;
-    calBadSamples_ = 0;
     warmup_ = true;
     memset(workingRpm_, 0, sizeof(workingRpm_));
     memset(downRpm_, 0, sizeof(downRpm_));
@@ -549,7 +550,7 @@ void CoolingController::reportPoint(uint8_t ch, uint8_t step, uint16_t rpm) {
     events_.print(F(" ")); events_.print(step * 5);
     events_.print(F(" ")); events_.println(rpm);
 }
-void CoolingController::endCalibration(bool cancelled, bool validRpm) {
+void CoolingController::endCalibration(bool cancelled, bool validRpm, const char* failure) {
     const uint8_t ch = static_cast<uint8_t>(activeCalibration_);
     activeCalibration_ = -1;
     fanMode_[ch] = previousCalibrationMode_;
@@ -562,21 +563,33 @@ void CoolingController::endCalibration(bool cancelled, bool validRpm) {
     }
     if (!validRpm) {
         events_.print(F("CAL_ERROR ")); events_.print(ch + 1);
-        events_.println(F(" UNRELIABLE_TACH"));
+        events_.print(F(" ")); events_.println(failure);
         return;
     }
     StoredFan candidate = saved_[ch];
+    // Learn the first useful ascending point after a verified stop. Respect
+    // the configured stall threshold so the learned floor does not trip it.
+    const uint16_t minRpm = candidate.stallRpm > kCalMinRpm
+        ? candidate.stallRpm : kCalMinRpm;
+    uint8_t start = 101, run = 101;
+    for (uint8_t i = 1; i < kCalibrationPoints; ++i) {
+        if (workingRpm_[i] >= minRpm && start == 101) start = i * 5;
+        if (smartCalibration_ && downRpm_[i] >= minRpm && run == 101)
+            run = i * 5;
+    }
+    if (!smartCalibration_) run = start; // conservative floor without descending data
+    if (start > 100 || run > 100) {
+        events_.print(F("CAL_ERROR ")); events_.print(ch + 1);
+        events_.println(F(" NO_VALID_START"));
+        return; // previous successful calibration remains unchanged
+    }
+    candidate.minRun = run;
+    candidate.minStart = start > run ? start : run;
     if (smartCalibration_) {
-        // Average ascending/descending measurements to reduce hysteresis noise.
-        uint8_t start = 100, run = 100;
         for (uint8_t i = 0; i < kCalibrationPoints; ++i) {
-            if (workingRpm_[i] >= 300 && start == 100) start = i * 5;
-            if (downRpm_[i] >= 300 && run == 100) run = i * 5;
             workingRpm_[i] = static_cast<uint16_t>(
                 (static_cast<uint32_t>(workingRpm_[i]) + downRpm_[i] + 1) / 2U);
         }
-        candidate.minStart = start;
-        candidate.minRun = run;
     }
     memcpy(candidate.rpm, workingRpm_, sizeof(workingRpm_));
     candidate.calibrated = 1;
@@ -661,7 +674,8 @@ void CoolingController::updateStall(uint8_t ch, uint32_t nowMs) {
     // Do NOT fault an unconfirmed TACH input: no edges can equally mean an
     // unplugged fan, a broken TACH line, or a 3-pin power-gated output.
     if (fanMode_[ch] == Mode::Calibration || !fans_.hasRpmFeedback(ch) ||
-        !fans_.tachObserved(ch) || fans_.getPercent(ch) < saved_[ch].minRun ||
+        !fans_.tachObserved(ch) || fans_.getPercent(ch) == 0 ||
+        fans_.getPercent(ch) < saved_[ch].minRun ||
         saved_[ch].stallRpm == 0) {
         stallSinceMs_[ch] = 0;
         return;
@@ -690,66 +704,76 @@ void CoolingController::updateStall(uint8_t ch, uint32_t nowMs) {
     }
 }
 
+void CoolingController::updateCalibration(uint32_t nowMs) {
+    if (activeCalibration_ < 0) return;
+    const uint8_t ch = static_cast<uint8_t>(activeCalibration_);
+    if (!freshPair(ch, nowMs) || overTemperature(ch) || !fans_.canControl(ch, 50)) {
+        recordFault(ch, Fault::CalibrationAborted, nowMs);
+        endCalibration(true, false);
+        return;
+    }
+    const uint32_t elapsed = nowMs - stepStartMs_;
+    if (warmup_) {
+        if (elapsed >= kCalWarmupMs) {
+            warmup_ = false;
+            stepStartMs_ = nowMs;
+            fans_.setPercent(ch, 0);
+            calStopPulseCount_ = fans_.tachPulseCount(ch);
+        }
+        return;
+    }
+    if (elapsed < kCalPointMs) return;
+
+    // At the initial 0% point, require an entire sampling window without
+    // TACH edges, not merely a zero/invalid RPM sample. Coasting or noise
+    // must not be mistaken for successful startup at the next PWM point.
+    if (!downward_ && calibrationStep_ == 0) {
+        const uint32_t pulses = fans_.tachPulseCount(ch);
+        if (pulses != calStopPulseCount_ || fans_.getRpm(ch) != 0) {
+            if (++calRetry_ >= kCalStopWindows) {
+                endCalibration(false, false, "NO_STOP");
+                return;
+            }
+            calStopPulseCount_ = pulses;
+            stepStartMs_ = nowMs;
+            return;
+        }
+    }
+    if (calibrationStep_ >= 16 && !fans_.tachReliable(ch)) {
+        if (calRetry_++ == 0) { stepStartMs_ = nowMs; return; }
+        events_.print(F("CAL_WARNING ")); events_.println(ch + 1);
+        endCalibration(false, false);
+        return;
+    }
+    calRetry_ = 0;
+    uint32_t rpm = fans_.tachReliable(ch) ? fans_.getRpm(ch) : 0;
+    if (rpm > 65535U) rpm = 65535U;
+    if (downward_) downRpm_[calibrationStep_] = static_cast<uint16_t>(rpm);
+    else workingRpm_[calibrationStep_] = static_cast<uint16_t>(rpm);
+    reportPoint(ch, calibrationStep_, static_cast<uint16_t>(rpm));
+
+    if (!downward_ && ++calibrationStep_ >= kCalibrationPoints) {
+        if (!smartCalibration_) {
+            endCalibration(false, true);
+            return;
+        }
+        downward_ = true;
+        calibrationStep_ = kCalibrationPoints - 1;
+    } else if (downward_ && calibrationStep_ == 0) {
+        endCalibration(false, true);
+        return;
+    } else if (downward_) {
+        --calibrationStep_;
+    }
+    fans_.setPercent(ch, calibrationStep_ * 5);
+    stepStartMs_ = nowMs;
+}
+
 void CoolingController::update(uint32_t nowMs) {
     if (runtimeEnabled_ && !runtimeProfileActive(nowMs)) runtimeClear();
     if (runtimeTransaction_ && nowMs - runtimeTransactionMs_ > 10000U)
         runtimeTransaction_ = false;
-    if (activeCalibration_ >= 0) {
-        const uint8_t ch = static_cast<uint8_t>(activeCalibration_);
-        if (!freshPair(ch, nowMs) || overTemperature(ch)) {
-            recordFault(ch, Fault::CalibrationAborted, nowMs);
-            endCalibration(true, false);
-        } else {
-            const uint32_t elapsed = nowMs - stepStartMs_;
-            if (warmup_) {
-                if (elapsed >= kCalWarmupMs) {
-                    warmup_ = false;
-                    stepStartMs_ = nowMs;
-                    fans_.setPercent(ch, 0);
-                }
-            } else if (elapsed >= kCalPointMs) {
-                uint32_t rpm = fans_.getRpm(ch);
-                if (calibrationStep_ >= 16 && !fans_.tachReliable(ch)) {
-                    // Above 80% power, missing/implausible TACH is not a useful
-                    // calibration sample. One extra settling window then abort.
-                    if (calRetry_++ == 0) { stepStartMs_ = nowMs; return; }
-                    ++calBadSamples_;
-                    events_.print(F("CAL_WARNING ")); events_.println(ch + 1);
-                }
-                calRetry_ = 0;
-                if (rpm > 65535U) rpm = 65535U;
-                if (downward_) downRpm_[calibrationStep_] = static_cast<uint16_t>(rpm);
-                else workingRpm_[calibrationStep_] = static_cast<uint16_t>(rpm);
-                reportPoint(ch, calibrationStep_, static_cast<uint16_t>(rpm));
-                if (calBadSamples_ > 0) {
-                    endCalibration(false, false);
-                    return;
-                }
-                if (!downward_ && ++calibrationStep_ >= kCalibrationPoints) {
-                    if (smartCalibration_) {
-                        downward_ = true;
-                        calibrationStep_ = kCalibrationPoints - 1;
-                        fans_.setPercent(ch, 100);
-                        stepStartMs_ = nowMs;
-                    } else {
-                        bool valid = false;
-                        for (uint8_t i = 0; i < kCalibrationPoints; ++i)
-                            valid |= workingRpm_[i] > 0;
-                        endCalibration(false, valid);
-                    }
-                } else if (downward_ && calibrationStep_ == 0) {
-                    bool valid = false;
-                    for (uint8_t i = 0; i < kCalibrationPoints; ++i)
-                        valid |= workingRpm_[i] >= 300 || downRpm_[i] >= 300;
-                    endCalibration(false, valid);
-                } else {
-                    if (downward_) --calibrationStep_;
-                    fans_.setPercent(ch, calibrationStep_ * 5);
-                    stepStartMs_ = nowMs;
-                }
-            }
-        }
-    }
+    updateCalibration(nowMs);
 
     if (nowMs - lastControlMs_ < kControlIntervalMs) return;
     lastControlMs_ = nowMs;
@@ -809,8 +833,31 @@ void CoolingController::update(uint32_t nowMs) {
             desiredRpm_[ch] = targetRpmFromPwm(ch, targetPwm);
             regulate = saved_[ch].pidEnabled && saved_[ch].calibrated;
         }
-        if (regulate) targetPwm = controlPwm(ch, targetPwm, desiredRpm_[ch], nowMs);
         const uint8_t current = fans_.getPercent(ch);
+        // Auto and fixed-RPM use the learned floors; explicit manual PWM is
+        // still a raw commissioning override. A requested zero stays zero.
+        const bool wantsRotation = fanMode_[ch] == Mode::FixedRpm
+            ? fixedRpm_[ch] > 0 : targetPwm > 0;
+        uint8_t floor = 0;
+        if (wantsRotation && fanMode_[ch] != Mode::Manual &&
+            saved_[ch].calibrated && fans_.hasRpmFeedback(ch)) {
+            const bool rotating = current > 0 && fans_.tachReliable(ch) &&
+                fans_.getRpm(ch) >= saved_[ch].stallRpm;
+            floor = rotating ? saved_[ch].minRun : saved_[ch].minStart;
+            if (targetPwm < floor) targetPwm = floor;
+            if (fanMode_[ch] == Mode::Auto)
+                desiredRpm_[ch] = targetRpmFromPwm(ch, targetPwm);
+        }
+        if (regulate && wantsRotation)
+            targetPwm = controlPwm(ch, targetPwm, desiredRpm_[ch], nowMs);
+        if (!wantsRotation) targetPwm = 0;
+        if (targetPwm < floor) targetPwm = floor;
+        // Jump directly over the non-starting range, then resume normal ramps.
+        if (floor > current) {
+            fans_.setPercent(ch, floor);
+            updateStall(ch, nowMs);
+            continue;
+        }
         // Ramp-up fast, ramp-down slowly (avoids hunting and acoustic oscillation).
         if (targetPwm > current) {
             const uint8_t diff = targetPwm - current;
