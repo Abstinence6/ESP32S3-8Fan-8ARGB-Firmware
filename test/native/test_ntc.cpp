@@ -23,7 +23,7 @@ int main() {
     assert(!config.temperature(3100, temp));
     config.pin = 3;
     assert(!hw.setNtcConfig(config));
-    config.pin = board::kFanPwmPins[0];
+    config.pin = board::kFanPwmPins[4]; // occupied ADC-capable GPIO6
     assert(!hw.setNtcConfig(config));
     config.pin = 18;
     assert(hw.setNtcConfig(config));
