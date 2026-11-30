@@ -6,6 +6,7 @@
 #include "CoolingAssistSettings.h"
 #include "PidGainsSettings.h"
 #include "ResonanceBands.h"
+#include "FanPwmFloors.h"
 
 // Persistent cooling control for eight independent fans. The temperature stream
 // comes from the desktop agent. Missing telemetry uses the configured short-term
@@ -83,6 +84,9 @@ public:
     uint16_t rpmAt(uint8_t ch, uint8_t step) const;
     uint8_t minStartPwm(uint8_t ch) const;
     uint8_t minRunPwm(uint8_t ch) const;
+    fanpwm::Floors pwmFloorSettings(uint8_t ch) const;
+    fanpwm::Floors effectivePwmFloors(uint8_t ch) const;
+    bool setPwmFloors(uint8_t ch, const fanpwm::Floors& floors);
     uint8_t appliedPwm(uint8_t ch) const;
     uint8_t fallbackPwm(uint8_t ch) const;
     bool setFallbackPwm(uint8_t ch, uint8_t pwm);
@@ -207,6 +211,8 @@ private:
     Preferences storage_;
     resonance::Bands resonance_[board::kChannelCount]={};
     uint8_t fallbackPwm_[board::kChannelCount] = {};
+    fanpwm::Floors pwmFloors_[board::kChannelCount];
+    uint32_t floorStartUntilMs_[board::kChannelCount] = {};
     uint32_t savedPwmFrequencyHz_ = board::kFanPwmFrequencyHz;
     bool pwmRecordValid_ = false;
     bool initialized_ = false;

@@ -589,7 +589,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
         serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXLAYOUT="));serial_.print(argbeffects::kMaxLayout);
-        serial_.print(F(" IDENTIFY=1 LEDCAL=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FXMAX="));serial_.print(argbeffects::kPatternCount);
+        serial_.print(F(" IDENTIFY=1 LEDCAL=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FAN_FLOOR=1 FXMAX="));serial_.print(argbeffects::kPatternCount);
         serial_.print(F(" FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1 HA_GROUP=1 HA_MASTER=1 PCSTBY=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
@@ -1609,6 +1609,12 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" CALIBRATED=")); serial_.print(cooling_.hasCalibration(ch) ? 1 : 0);
         serial_.print(F(" START=")); serial_.print(cooling_.minStartPwm(ch));
         serial_.print(F(" RUN=")); serial_.print(cooling_.minRunPwm(ch));
+        const auto configured=cooling_.pwmFloorSettings(ch);
+        const auto effective=cooling_.effectivePwmFloors(ch);
+        serial_.print(F(" PWMSTART=")); serial_.print(configured.start==fanpwm::kAuto?-1:static_cast<int>(configured.start));
+        serial_.print(F(" PWMRUN=")); serial_.print(configured.run==fanpwm::kAuto?-1:static_cast<int>(configured.run));
+        serial_.print(F(" EFFECTIVE_START=")); serial_.print(effective.start);
+        serial_.print(F(" EFFECTIVE_RUN=")); serial_.print(effective.run);
         serial_.print(F(" TYPE=")); serial_.print(static_cast<unsigned>(cooling_.fanType(ch)));
         serial_.print(F(" DETECTED=")); serial_.println(static_cast<unsigned>(cooling_.detectedFanType(ch)));
         return;
@@ -1632,6 +1638,22 @@ void SerialConsole::handleLine(char* line) {
     if (strcmp(command, "CLEARHISTORY") == 0) {
         if (!noMore() || !cooling_.clearHistory()) return error();
         serial_.println(F("OK")); return;
+    }
+    if (!strcmp(command, "FANFLOOR")) {
+        uint8_t ch=0;
+        fanpwm::Floors floors;
+        auto parseFloor=[&](uint8_t& value) {
+            const char* token=next();
+            if (token && !strcmp(token,"AUTO")) {value=fanpwm::kAuto;return true;}
+            return parseByte(token,100,value);
+        };
+        if (!parseByte(next(),board::kChannelCount,ch) || !ch ||
+            !parseFloor(floors.start) || !parseFloor(floors.run) || !noMore() ||
+            !fanpwm::valid(floors)) return error();
+        if (!cooling_.setPwmFloors(ch-1,floors)) {
+            serial_.println(F("ERR FANFLOOR busy, unavailable or NVS"));return;
+        }
+        serial_.println(F("OK FANFLOOR_SAVED"));return;
     }
     if (!strcmp(command, "FALLBACKCH")) {
         uint8_t ch = 0, pwm = 0;
@@ -1781,6 +1803,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("FANCFG <ch> <ppr> <criticalC> <stallRpm> (one NVS record)"));
     serial_.println(F("TYPE? <ch> | TYPE <ch> 2|3 (no auto detection)"));
     serial_.println(F("CONFIG <ch> | FALLBACKCH <ch> <0..100>"));
+    serial_.println(F("FANFLOOR <ch> <AUTO|0..100 start> <AUTO|0..100 run>"));
     serial_.println(F("FAULTS | CLEARFAULT <ch> | CLEARHISTORY"));
     serial_.println(F("LED <ch> <R> <G> <B> | ALLLED <R> <G> <B>"));
     serial_.println(F("OFF <ch> | ALLOFF | RAINBOW <ch> | BRIGHT <ch> <0..255> | IDENTIFY <ch>"));

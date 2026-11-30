@@ -205,6 +205,14 @@ bool CoolingController::begin() {
         pwm.checksum == checksum(&pwm, offsetof(StoredPwmFrequency, checksum));
     savedPwmFrequencyHz_ = pwmRecordValid_ ? pwm.hz : board::kFanPwmFrequencyHz;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        // Independent manual floors do not alter the deployed calibration ABI.
+        pwmFloors_[ch] = fanpwm::Floors();
+        floorStartUntilMs_[ch] = 0;
+        char floorKey[9];snprintf(floorKey,sizeof(floorKey),"pwmflr%u",static_cast<unsigned>(ch+1));
+        uint8_t floorRecord[5] = {};
+        if (storage_.getBytesLength(floorKey) == sizeof(floorRecord) &&
+            storage_.getBytes(floorKey,floorRecord,sizeof(floorRecord)) == sizeof(floorRecord))
+            fanpwm::decode(floorRecord,pwmFloors_[ch]);
         if (!readFan(ch, saved_[ch])) makeDefault(saved_[ch]);
         if (!pinmap::fanEnabled(ch)) {
             fanMode_[ch] = Mode::Auto;
@@ -437,6 +445,25 @@ bool CoolingController::canSetManual(uint8_t ch, uint8_t pwm) const {
            fans_.canControl(ch, pwm);
 }
 
+fanpwm::Floors CoolingController::pwmFloorSettings(uint8_t ch) const {
+    return ch < board::kChannelCount ? pwmFloors_[ch] : fanpwm::Floors();
+}
+fanpwm::Floors CoolingController::effectivePwmFloors(uint8_t ch) const {
+    if (ch >= board::kChannelCount) return fanpwm::Floors(0,0);
+    return fanpwm::resolve(pwmFloors_[ch],saved_[ch].calibrated && fans_.hasRpmFeedback(ch),
+                           saved_[ch].minStart,saved_[ch].minRun);
+}
+bool CoolingController::setPwmFloors(uint8_t ch, const fanpwm::Floors& floors) {
+    if (!initialized_ || calibrationActive() || !pinmap::fanEnabled(ch) || !fanpwm::valid(floors)) return false;
+    if (pwmFloors_[ch].start == floors.start && pwmFloors_[ch].run == floors.run) return true;
+    char key[9];snprintf(key,sizeof(key),"pwmflr%u",static_cast<unsigned>(ch+1));
+    uint8_t record[5];fanpwm::encode(floors,record);
+    if (storage_.putBytes(key,record,sizeof(record)) != sizeof(record)) return false;
+    pwmFloors_[ch]=floors;
+    floorStartUntilMs_[ch]=0;
+    return true;
+}
+
 uint8_t CoolingController::fallbackPwm(uint8_t ch) const {
     return initialized_ && ch < board::kChannelCount ? fallbackPwm_[ch] : 100;
 }
@@ -497,6 +524,8 @@ uint8_t CoolingController::sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const 
     uint8_t duty = fallbackPwm_[ch];
     if (fans_.getPercent(ch) > duty) duty = fans_.getPercent(ch);
     if (saved_[ch].minStart > duty) duty = saved_[ch].minStart;
+    const auto floors=effectivePwmFloors(ch);
+    if (floors.start > duty) duty=floors.start;
     return duty;
 }
 
@@ -607,6 +636,7 @@ bool CoolingController::setManual(uint8_t ch, uint8_t pwm) {
         unsafe ? 100 : !freshPair(ch, nowMs) ? sensorFallbackDuty(ch, nowMs) : pwm;
     if (!fans_.setPercent(ch, applied)) return false;
     fanMode_[ch] = Mode::Manual;
+    floorStartUntilMs_[ch] = 0;
     manualPwm_[ch] = pwm;
     integral_[ch] = 0;
     return true;
@@ -848,7 +878,8 @@ uint8_t CoolingController::controlPwm(uint8_t ch, uint8_t feedforward, uint16_t 
         integral_[ch] + (g.kdMilli / 1000.0f) * derivative);
     const int32_t bound = correction > 35 ? 35 : correction < -35 ? -35 : correction;
     const uint8_t requested = clampPercent(static_cast<int32_t>(feedforward) + bound);
-    return requested && requested < saved_[ch].minRun ? saved_[ch].minRun : requested;
+    const uint8_t run=effectivePwmFloors(ch).run;
+    return requested && requested < run ? run : requested;
 }
 
 void CoolingController::recordFault(uint8_t ch, Fault code, uint32_t nowMs) {
@@ -873,9 +904,12 @@ void CoolingController::updateStall(uint8_t ch, uint32_t nowMs) {
     // case the fan is commanded to 100%, but a missing tach is still serious.
     // Do NOT fault an unconfirmed TACH input: no edges can equally mean an
     // unplugged fan, a broken TACH line, or a 3-pin power-gated output.
+    const uint8_t configuredRun=effectivePwmFloors(ch).run;
+    const uint8_t stallFloor=pwmFloors_[ch].manual() && configuredRun<saved_[ch].minRun
+        ? configuredRun : saved_[ch].minRun;
     if (fanMode_[ch] == Mode::Calibration || !fans_.hasRpmFeedback(ch) ||
         !fans_.tachObserved(ch) || fans_.getPercent(ch) == 0 ||
-        fans_.getPercent(ch) < saved_[ch].minRun ||
+        fans_.getPercent(ch) < stallFloor ||
         saved_[ch].stallRpm == 0) {
         stallSinceMs_[ch] = 0;
         return;
@@ -1049,16 +1083,31 @@ void CoolingController::update(uint32_t nowMs) {
             regulate = saved_[ch].pidEnabled && saved_[ch].calibrated;
         }
         const uint8_t current = fans_.getPercent(ch);
-        // Auto and fixed-RPM use the learned floors; explicit manual PWM is
-        // still a raw commissioning override. A requested zero stays zero.
+        // Auto and fixed-RPM honor independent user PWM floors. Explicit
+        // manual commissioning and a requested zero retain their old meaning.
         const bool wantsRotation = fanMode_[ch] == Mode::FixedRpm
             ? fixedRpm_[ch] > 0 : targetPwm > 0;
         uint8_t floor = 0;
-        if (wantsRotation && fanMode_[ch] != Mode::Manual &&
-            saved_[ch].calibrated && fans_.hasRpmFeedback(ch)) {
-            const bool rotating = current > 0 && fans_.tachReliable(ch) &&
-                fans_.getRpm(ch) >= saved_[ch].stallRpm;
-            floor = rotating ? saved_[ch].minRun : saved_[ch].minStart;
+        const auto floors=effectivePwmFloors(ch);
+        const bool tach=fans_.hasRpmFeedback(ch);
+        const bool useFloors=pwmFloors_[ch].manual() || (saved_[ch].calibrated && tach);
+        if (!wantsRotation || fanMode_[ch]==Mode::Manual || !useFloors)
+            floorStartUntilMs_[ch]=0;
+        if (wantsRotation && fanMode_[ch] != Mode::Manual && useFloors) {
+            bool rotating;
+            if (tach) {
+                rotating=current>0 && fans_.tachReliable(ch) &&
+                    fans_.getRpm(ch)>=saved_[ch].stallRpm;
+            } else {
+                // No fabricated RPM. On a zero-to-nonzero transition hold
+                // the user's starting floor for at least one second.
+                if (!current) floorStartUntilMs_[ch]=nowMs+1000U;
+                const bool starting=floorStartUntilMs_[ch] &&
+                    static_cast<int32_t>(floorStartUntilMs_[ch]-nowMs)>0;
+                if (!starting) floorStartUntilMs_[ch]=0;
+                rotating=current>0 && !starting;
+            }
+            floor = rotating ? floors.run : floors.start;
             if (targetPwm < floor) targetPwm = floor;
             if (fanMode_[ch] == Mode::Auto)
                 desiredRpm_[ch] = targetRpmFromPwm(ch, targetPwm);
@@ -1089,6 +1138,13 @@ void CoolingController::update(uint32_t nowMs) {
         if (floor > current) {
             fans_.setPercent(ch, avoid?resonance::avoidDuty(bands,floor,rpmAt):floor);
             updateStall(ch, nowMs);
+            continue;
+        }
+        // A configured minimum must not prevent a true zero request. Do not
+        // linger below that minimum during a requested shutdown.
+        if (!wantsRotation && fanMode_[ch]!=Mode::Manual && pwmFloors_[ch].manual() && current<=floors.run) {
+            fans_.setPercent(ch,0);
+            updateStall(ch,nowMs);
             continue;
         }
         // Ramp-up fast, ramp-down slowly (avoids hunting and acoustic oscillation).

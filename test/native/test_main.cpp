@@ -41,6 +41,13 @@ int main() {
     SerialConsole console(Serial, fans, leds, cooling);
     console.begin();
     Serial.out.clear();
+    Serial.send("FANFLOOR 1 35 20\nCONFIG 1\nFANFLOOR 1 20 35\nFANFLOOR 1 AUTO AUTO\n");
+    console.poll();
+    assert(Serial.out.find("OK FANFLOOR_SAVED")!=std::string::npos);
+    assert(Serial.out.find("PWMSTART=35 PWMRUN=20 EFFECTIVE_START=35 EFFECTIVE_RUN=20")!=std::string::npos);
+    assert(Serial.out.find("ERR arguments")!=std::string::npos);
+    assert(!cooling.pwmFloorSettings(0).manual());
+    Serial.out.clear();
     Serial.send("LEDCAL 3 1\nLEDCAL 3 0\nLEDCAL 3 2\n");console.poll();
     assert(Serial.out.find("OK LEDCAL CH=3 ON=1")!=std::string::npos);
     assert(Serial.out.find("OK LEDCAL CH=3 ON=0")!=std::string::npos);

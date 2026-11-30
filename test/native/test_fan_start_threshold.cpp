@@ -75,5 +75,50 @@ int main() {
     assert(reboot.begin());
     assert(reboot.hasCalibration(ch));
     assert(reboot.minStartPwm(ch) == 35 && reboot.minRunPwm(ch) == 20);
-    std::cout << "PASS: automatic starting and running PWM calibration\n";
+    // Two-pin channel: no tach and no learned RPM curve are required.
+    const uint8_t two=1;
+    assert(reboot.setFanType(two,FanController::Type::TwoPin));
+    assert(!reboot.hasCalibration(two) && !fans.hasRpmFeedback(two));
+    assert(reboot.setPwmFloors(two,fanpwm::Floors(40,25)));
+    assert(reboot.setCurve(two,low));
+    assert(!reboot.setPwmFloors(two,fanpwm::Floors(20,40)));
+    assert(!reboot.setPwmFloors(board::kChannelCount,fanpwm::Floors(40,25)));
+    const auto writes=Preferences::writeCount();
+    assert(reboot.setPwmFloors(two,fanpwm::Floors(40,25)));
+    assert(Preferences::writeCount()==writes);
+    Preferences::failNextWrite();
+    assert(!reboot.setPwmFloors(two,fanpwm::Floors(50,30)));
+    assert(reboot.pwmFloorSettings(two).start==40);
+    mock::currentMs+=5000;
+    reboot.setTemperature(two,400,mock::currentMs);
+    assert(reboot.setManual(two,0));
+    assert(fans.getPercent(two)==0);
+    assert(reboot.setAuto(two));
+    auto tickTwo=[&]() {
+        mock::currentMs+=250;
+        reboot.setTemperature(two,400,mock::currentMs);
+        reboot.update(mock::currentMs);
+    };
+    tickTwo();
+    assert(fans.getPercent(two)==40);
+    for(unsigned i=0;i<3;++i) {tickTwo();assert(fans.getPercent(two)==40);}
+    for(unsigned i=0;i<20;++i) tickTwo();
+    assert(fans.getPercent(two)==25);
+    const CoolingController::CurvePoint stopped[5]={{20,0},{30,0},{40,0},{50,0},{60,0}};
+    assert(reboot.setCurve(two,stopped));
+    tickTwo();assert(fans.getPercent(two)==0);
+    assert(reboot.setManual(two,5));assert(fans.getPercent(two)==5);
+    reboot.setTemperature(two,1000,mock::currentMs);
+    mock::currentMs+=250;reboot.update(mock::currentMs);
+    assert(fans.getPercent(two)==100);
+    CoolingController restored(fans,Serial);
+    assert(restored.begin());
+    assert(restored.pwmFloorSettings(two).start==40 && restored.pwmFloorSettings(two).run==25);
+    assert(!restored.hasCalibration(two));
+    assert(restored.pwmFloorSettings(ch).start==fanpwm::kAuto);
+    assert(restored.effectivePwmFloors(ch).start==35);
+    assert(restored.setPwmFloors(two,fanpwm::Floors()));
+    assert(!restored.pwmFloorSettings(two).manual());
+    assert(restored.effectivePwmFloors(two).run==0);
+    std::cout << "PASS: automatic and user-defined starting/running PWM thresholds\n";
 }
