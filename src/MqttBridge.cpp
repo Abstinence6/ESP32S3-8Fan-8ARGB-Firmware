@@ -481,7 +481,7 @@ void MqttBridge::publishStatus(uint8_t ch) {
         mode == ArgbController::Mode::Audio ? "AUDIO" : "UNKNOWN";
     mqtt_.publish(topic, modeText, true);
     snprintf(topic,sizeof(topic),"%s/light/%u/state",baseTopic_,idx);
-    mqtt_.publish(topic,!leds_.lightingEnabled()||mode==ArgbController::Mode::Off?"OFF":"ON",true);
+    mqtt_.publish(topic,!leds_.lightingOutputEnabled()||mode==ArgbController::Mode::Off?"OFF":"ON",true);
     snprintf(topic,sizeof(topic),"%s/light/%u/brightness",baseTopic_,idx);
     snprintf(payload,sizeof(payload),"%u",leds_.getBrightness(ch));mqtt_.publish(topic,payload,true);
     snprintf(topic,sizeof(topic),"%s/light/%u/effect",baseTopic_,idx);
@@ -496,7 +496,7 @@ void MqttBridge::publishStatus(uint8_t ch) {
     const auto& group=leds_.group(idx);
     const uint8_t mask=leds_.groupActiveMask(idx);
     snprintf(topic,sizeof(topic),"%s/group/%u/state",baseTopic_,idx);
-    mqtt_.publish(topic,mask&&leds_.lightingEnabled()?"ON":"OFF",true);
+    mqtt_.publish(topic,mask&&leds_.lightingOutputEnabled()?"ON":"OFF",true);
     snprintf(topic,sizeof(topic),"%s/group/%u/effect",baseTopic_,idx);
     mqtt_.publish(topic,mask?argbeffects::patternName(group.scene.pattern):"Off",true);
     snprintf(topic,sizeof(topic),"%s/group/%u/brightness",baseTopic_,idx);
@@ -794,7 +794,7 @@ void MqttBridge::update(uint32_t nowMs) {
     }
     if (nowMs - lastAssistPublishMs_ >= 2000U) {
         lastAssistPublishMs_ = nowMs;
-        char topic[96], payload[128];
+        char topic[96], payload[192];
         snprintf(topic,sizeof(topic),"%s/all/argb/state",baseTopic_);
         mqtt_.publish(topic,leds_.lightingEnabled()?"ON":"OFF",true);
         unsigned warningMask=0,activeMask=0,fanMask=0;
@@ -804,14 +804,14 @@ void MqttBridge::update(uint32_t nowMs) {
             if(pinmap::fanEnabled(ch)&&fans_.getPercent(ch))fanMask|=1U<<ch;
         }
         snprintf(topic,sizeof(topic),"%s/all/argb/attributes",baseTopic_);
-        snprintf(payload,sizeof(payload),"{\"scene_mask\":%u,\"warning_mask\":%u}",activeMask,warningMask);
+        snprintf(payload,sizeof(payload),"{\"scene_mask\":%u,\"warning_mask\":%u,\"pc_standby\":%s,\"output_enabled\":%s}",activeMask,warningMask,leds_.pcStandby()?"true":"false",leds_.lightingOutputEnabled()?"true":"false");
         mqtt_.publish(topic,payload,true);
         snprintf(topic,sizeof(topic),"%s/all/fans/state",baseTopic_);
         mqtt_.publish(topic,cooling_.masterFansEnabled()?"ON":"OFF",true);
         snprintf(topic,sizeof(topic),"%s/all/fans/attributes",baseTopic_);
-        snprintf(payload,sizeof(payload),"{\"active_pwm_mask\":%u,\"all_stopped\":%s,\"safety_override\":%s,\"dc_ready\":%s}",
-            fanMask,fanMask?"false":"true",!cooling_.masterFansEnabled()&&fanMask?"true":"false",
-            fans_.dcHardwareAvailable()?"true":"false");
+        snprintf(payload,sizeof(payload),"{\"active_pwm_mask\":%u,\"all_stopped\":%s,\"safety_override\":%s,\"dc_ready\":%s,\"pc_standby\":%s}",
+            fanMask,fanMask?"false":"true",!cooling_.fanOutputRequestedEnabled()&&fanMask?"true":"false",
+            fans_.dcHardwareAvailable()?"true":"false",cooling_.pcStandby()?"true":"false");
         mqtt_.publish(topic,payload,true);
         if (profiles_) {
             snprintf(topic,sizeof(topic),"%s/profile/state",baseTopic_);

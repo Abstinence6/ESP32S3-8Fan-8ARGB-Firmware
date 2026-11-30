@@ -59,7 +59,7 @@ uint32_t ArgbController::audioChecksum(const AudioStore& record) {
     return crc;
 }
 bool ArgbController::begin() {
-    lightingEnabled_=true;
+    lightingEnabled_=true;pcStandby_=false;
     if (!storage_.begin("argb-v4", false)) return false;
     Config config = {};
     bool valid = storage_.getBytesLength("config") == sizeof(config) &&
@@ -349,6 +349,11 @@ void ArgbController::setLightingEnabled(bool enabled) {
     lightingEnabled_=enabled;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
 }
+void ArgbController::setPcStandby(bool paused) {
+    if(pcStandby_==paused)return;
+    pcStandby_=paused;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
+}
 void ArgbController::markDirty(uint8_t ch) {
     if (pinmap::argbEnabled(ch)) dirty_[ch] = true;
 }
@@ -377,7 +382,7 @@ ArgbController::Rgb ArgbController::effectiveColor(uint8_t ch, uint16_t pixel) c
         if (safetyWarnings_[ch] == 2) return Rgb(255, 0, 0);    // thermal
         return Rgb(255, 0, 120);                                // TACH / stall
     }
-    if (!lightingEnabled_) return Rgb();
+    if (!lightingOutputEnabled()) return Rgb();
     if (ch == identifyChannel_) return identifyOn_ ? Rgb(255,255,255) : Rgb();
     const uint16_t index = pixel * 3U;
     if(fadeDuration_[ch]) {
@@ -394,7 +399,7 @@ uint8_t ArgbController::effectiveBrightness(uint8_t ch, uint16_t pixel) const {
     // Even an intentionally-off zone can warn. Limit indicator brightness,
     // and apply the SAME global power budget as the underlying RGB scene.
     if (safetyWarnings_[ch] && warningOn_ && pixel < 3U) return 64;
-    if (!lightingEnabled_) return 0;
+    if (!lightingOutputEnabled()) return 0;
     if (ch == identifyChannel_) return 64; // still subject to global power budget
     return fadeDuration_[ch]?255:brightness_[ch];
 }

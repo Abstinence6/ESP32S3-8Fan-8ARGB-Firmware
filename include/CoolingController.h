@@ -61,6 +61,9 @@ public:
     bool setMasterFansEnabled(bool enabled,uint32_t nowMs);
     bool masterFansEnabled() const {return masterFansEnabled_;}
     bool masterFansStopped() const {return masterFansStopped_;}
+    void setPcStandby(bool paused,bool trustedOff,uint8_t localMask,uint32_t nowMs);
+    bool pcStandby() const {return pcStandby_;}
+    bool fanOutputRequestedEnabled() const {return masterFansEnabled_&&!pcStandby_;}
     // Full eight-channel RAM-only transaction; no Preferences/NVS writes.
     bool runtimeBegin(uint32_t nowMs);
     bool runtimeStage(uint8_t ch, const CurvePoint* points, uint32_t nowMs);
@@ -209,6 +212,8 @@ private:
     bool initialized_ = false;
     bool masterFansEnabled_ = true;
     bool masterFansStopped_ = false;
+    bool pcStandby_ = false, pcStandbyTrustedOff_ = false;
+    uint8_t pcStandbyLocalMask_ = 0;
     StoredFan saved_[board::kChannelCount] = {};
     CurvePoint runtimeCurves_[board::kChannelCount][kCurvePoints] = {};
     CurvePoint runtimeStaging_[board::kChannelCount][kCurvePoints] = {};

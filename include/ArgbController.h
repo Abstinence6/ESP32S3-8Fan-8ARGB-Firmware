@@ -20,6 +20,9 @@ public:
     // Master blackout is an output gate, not an effect or group mutation.
     void setLightingEnabled(bool enabled);
     bool lightingEnabled() const {return lightingEnabled_;}
+    void setPcStandby(bool paused);
+    bool pcStandby() const {return pcStandby_;}
+    bool lightingOutputEnabled() const {return lightingEnabled_&&!pcStandby_;}
     bool setRainbow(uint8_t channel);
     bool setEffect(uint8_t channel, const argbeffects::Scene& config);
     bool startEffect(uint8_t channel);
@@ -188,6 +191,7 @@ private:
     uint8_t safetyWarnings_[board::kChannelCount] = {};
     bool warningOn_ = false;
     bool lightingEnabled_ = true;
+    bool pcStandby_ = false;
     uint8_t identifyChannel_ = board::kChannelCount;
     uint32_t identifyStartMs_ = 0;
     bool identifyOn_ = false;

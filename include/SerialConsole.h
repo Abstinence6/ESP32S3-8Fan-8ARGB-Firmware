@@ -7,6 +7,7 @@
 class MqttBridge;
 #include "NetworkRgbBridge.h"
 #include "PcPowerController.h"
+#include "PcStandbyPolicy.h"
 #include "HardwareTemperature.h"
 #include "TemperatureArgbSettings.h"
 #include "TemperaturePaletteSettings.h"
@@ -23,6 +24,8 @@ public:
 private:
     enum class RxState : uint8_t { Text, Sync, Channel, CountLo, CountHi, Pixels, CrcLo, CrcHi, Discard };
     void handleLine(char* line);
+    void updateStandby(uint32_t now);
+    void printStandby(uint32_t now);
     void handleByte(uint8_t value);
     void resetBinary();
     static uint16_t crcByte(uint16_t crc, uint8_t value);
@@ -42,6 +45,7 @@ private:
     NetworkRgbBridge* wifi_;
     MqttBridge* mqtt_;
     PcPowerController* pc_;
+    PcStandbyPolicy standby_;
     HardwareTemperature* hw_;
     TemperatureArgbSettings* temperatureArgb_;
     TemperaturePaletteSettings* temperaturePalette_;

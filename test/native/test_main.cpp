@@ -80,6 +80,29 @@ int main() {
     assert(fans.getPercent(2) == 100);
     assert(Serial.out.find("LEDCOUNTS 30 30 30 30 30 30 30 30") != std::string::npos);
 
+    // Shutdown policy is opt-in, and distinguishes hardware OFF from mere silence.
+    {
+        PcStandbyPolicy p;assert(p.begin(0));
+        assert(p.config().mode==PcStandbyPolicy::Disabled);
+        PcStandbyPolicy::Config cfg;cfg.mode=PcStandbyPolicy::Both;cfg.timeout=15;cfg.cooldown=30;
+        assert(p.configure(cfg,0));
+        p.update(15000,false);assert(!p.off());
+        p.update(15001,true);assert(p.argbPaused()&&!p.fansPaused());
+        p.update(45001,true);assert(p.fansPaused()&&p.trustedOff());
+        p.noteActivity(45002);p.update(45002,true);assert(!p.off());
+        p.update(60002,true);assert(p.off());
+        p.update(60003,false);assert(!p.off());
+        cfg.mode=PcStandbyPolicy::Port;assert(p.configure(cfg,70000));
+        p.update(85000,false);p.update(115000,false);
+        assert(p.fansPaused()&&!p.trustedOff());
+        PcStandbyPolicy restored;assert(restored.begin(120000));
+        assert(restored.config().mode==PcStandbyPolicy::Port);
+        cfg.mode=0;assert(restored.configure(cfg,120000));
+        // Separate ARGB pause must never overwrite the HA master.
+        leds.setLightingEnabled(false);leds.setPcStandby(true);leds.setPcStandby(false);
+        assert(!leds.lightingOutputEnabled());leds.setLightingEnabled(true);
+    }
+
     // Malformed CRC and partial frame timeout must be discarded without modifying pixels.
     leds.setOff(3);
     std::string badCrc = pixelPacket;

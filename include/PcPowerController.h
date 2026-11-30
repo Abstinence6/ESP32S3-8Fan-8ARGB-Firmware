@@ -14,6 +14,12 @@ public:
     State state() const { return state_; }
     bool busy() const { return pressing_; }
     bool enabled() const { return enabled_; }
+    // Longer low qualification for shutdown than for the HA PC status.
+    // A high sample immediately revokes OFF, even before ON debounce.
+    bool standbyOff(uint32_t nowMs) const {
+        return enabled_&&candidateKnown_&&!candidateHigh_&&state_==State::Off&&
+            nowMs-candidateSince_>=5000U;
+    }
     const char* stateText() const;
 private:
     void release();

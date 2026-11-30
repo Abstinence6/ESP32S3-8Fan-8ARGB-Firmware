@@ -17,10 +17,40 @@ SerialConsole::SerialConsole(Stream& serial, FanController& fans, ArgbController
     : serial_(serial), fans_(fans), leds_(leds), cooling_(cooling), wifi_(wifi), mqtt_(mqtt), pc_(pc), hw_(hw), temperatureArgb_(temperatureArgb), temperaturePalette_(temperaturePalette), profiles_(profiles), airflow_(airflow) {}
 
 void SerialConsole::begin() {
+    if(!standby_.begin(millis()))serial_.println(F("WARN: PC standby NVS unavailable or corrupt; disabled"));
     serial_.println(F("8Fan/8ARGB ready | protocol v8 | type HELP"));
 }
 
+void SerialConsole::updateStandby(uint32_t now) {
+    if(pc_)pc_->update(now);
+    standby_.update(now,pc_&&pc_->standbyOff(now));
+    uint8_t localMask=0;
+    if(hw_)for(uint8_t ch=0;ch<board::kChannelCount;++ch)
+        if(hw_->mode(ch)!=HardwareTemperature::Mode::PcOnly)localMask|=1U<<ch;
+    leds_.setPcStandby(standby_.argbPaused());
+    cooling_.setPcStandby(standby_.fansPaused(),standby_.trustedOff(),localMask,now);
+}
+void SerialConsole::printStandby(uint32_t now) {
+    const auto& cfg=standby_.config();
+    serial_.print(F("PCSTBY MODE="));serial_.print(cfg.mode);
+    serial_.print(F(" TIMEOUT="));serial_.print(cfg.timeout);
+    serial_.print(F(" COOLDOWN="));serial_.print(cfg.cooldown);
+    serial_.print(F(" TARGETS="));serial_.print(cfg.targets);
+    serial_.print(F(" READY="));serial_.print(standby_.ready()?1:0);
+    serial_.print(F(" PLED="));serial_.print(pc_?pc_->stateText():"disabled");
+    serial_.print(F(" PORT="));serial_.print(standby_.quiet()?"quiet":"active");
+    serial_.print(F(" OFF="));serial_.print(standby_.off()?1:0);
+    serial_.print(F(" ARGB="));serial_.print(standby_.argbPaused()?1:0);
+    serial_.print(F(" FAN="));serial_.print(standby_.fansPaused()?1:0);
+    unsigned active=0;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)
+        if(pinmap::fanEnabled(ch)&&fans_.getPercent(ch))active|=1U<<ch;
+    serial_.print(F(" PWM_MASK="));serial_.println(active);
+    (void)now;
+}
 void SerialConsole::poll() {
+    // Evaluate the physical signal before accepting any command.
+    updateStandby(millis());
     // Corrupt/partial packets cannot lock out normal fan and temperature commands.
     if (rx_ != RxState::Text &&
         (millis() - rgbLastByteMs_ > 300U ||
@@ -32,6 +62,7 @@ void SerialConsole::poll() {
     }
     if (selfTestActive_ && static_cast<uint32_t>(millis() - selfTestStartMs_) >= 5000U)
         finishSelfTest();
+    updateStandby(millis());
 }
 
 uint16_t SerialConsole::crcByte(uint16_t crc, uint8_t value) {
@@ -87,8 +118,10 @@ void SerialConsole::handleByte(uint8_t byte) {
             break;
         case RxState::CrcHi:
             rgbReceivedCrc_ |= static_cast<uint16_t>(byte) << 8U;
-            if (rgbReceivedCrc_ == rgbCrc_)
+            if (rgbReceivedCrc_ == rgbCrc_) {
+                standby_.noteActivity(millis());
                 leds_.setPixels(rgbChannel_ - 1, rgbBuffer_, rgbCount_);
+            }
             // CRC mismatch: reject frame completely; never display partial data.
             resetBinary();
             break;
@@ -157,6 +190,9 @@ void SerialConsole::handleLine(char* line) {
     char* save = nullptr;
     char* command = strtok_r(line, " \t", &save);
     if (!command) return;
+    // Even an unknown complete command is evidence of port activity.
+    // Noise can delay sleep but cannot make a running PC appear silent.
+    standby_.noteActivity(millis());
     for (char* c = command; *c; ++c)
         *c = static_cast<char>(toupper(static_cast<unsigned char>(*c)));
 
@@ -487,6 +523,24 @@ void SerialConsole::handleLine(char* line) {
         printHelp();
         return;
     }
+    if(!strcmp(command,"PCSTBY?")) {
+        if(!noMore())return error();
+        updateStandby(millis());printStandby(millis());return;
+    }
+    if(!strcmp(command,"PCSTBY")) {
+        const char* op=next();
+        PcStandbyPolicy::Config cfg;
+        if(!op||strcmp(op,"SET")||!parseByte(next(),3,cfg.mode)||
+           !parseU16(next(),300,cfg.timeout)||!parseU16(next(),600,cfg.cooldown)||
+           !parseByte(next(),3,cfg.targets)||!noMore())return error();
+        if((cfg.mode==PcStandbyPolicy::Pled||cfg.mode==PcStandbyPolicy::Both)&&(!pc_||!pc_->enabled())) {
+            serial_.println(F("ERR PCSTBY PLED GPIO not applied"));return;
+        }
+        if(cooling_.calibrationActive()||!standby_.configure(cfg,millis())) {
+            serial_.println(F("ERR PCSTBY settings or NVS"));return;
+        }
+        updateStandby(millis());serial_.println(F("OK PCSTBY"));return;
+    }
     if (strcmp(command, "PC") == 0) {
         char* op = next();
         if (!op || !noMore()) return error();
@@ -539,7 +593,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
         serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXLAYOUT="));serial_.print(argbeffects::kMaxLayout);
         serial_.print(F(" IDENTIFY=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FXMAX="));serial_.print(argbeffects::kPatternCount);
-        serial_.print(F(" FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1 HA_GROUP=1 HA_MASTER=1"));
+        serial_.print(F(" FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1 HA_GROUP=1 HA_MASTER=1 PCSTBY=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
@@ -1691,6 +1745,7 @@ void SerialConsole::handleLine(char* line) {
 void SerialConsole::printHelp() {
     serial_.println(F("Channels: 1..8, temperatures: deci-Celsius, e.g. 455 = 45.5 C"));
     serial_.println(F("PING | STATUS | HEALTH [ch] | SELFTEST [CANCEL] | HELP | LEDS | PC STATUS|ON|OFF|FORCE"));
+    serial_.println(F("PCSTBY? | PCSTBY SET <mode:0..3> <silence:15..300s> <cooldown:30..600s> <targets:1..3>"));
     serial_.println(F("GPIO? | GPIO BEGIN | GPIO PWM|TACH|ARGB <ch> <pin|0> | GPIO PC <power|0> <sense|0> | GPIO COMMIT|CANCEL|FACTORY"));
     serial_.println(F("TPAL? <ch> | TPAL SET <ch> <count> <temp> <r> <g> <b> ... (4..8 points)"));
     serial_.println(F("TARGB? <ch> | TARGB BEGIN <ch> | SOURCE <hex> | GROUP <hex> | RANGE <low> <high> <bright> | COMMIT | CANCEL"));
