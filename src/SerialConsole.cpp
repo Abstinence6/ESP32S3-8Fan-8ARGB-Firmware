@@ -49,7 +49,9 @@ void SerialConsole::printStandby(uint32_t now) {
     (void)now;
 }
 void SerialConsole::poll() {
-    // Evaluate the physical signal before accepting any command.
+    // Observe pending bytes before testing inactivity, including fragmented
+    // binary frames. Invalid traffic may keep outputs awake, never force OFF.
+    if(serial_.available()>0)standby_.noteActivity(millis());
     updateStandby(millis());
     // Corrupt/partial packets cannot lock out normal fan and temperature commands.
     if (rx_ != RxState::Text &&
@@ -118,10 +120,8 @@ void SerialConsole::handleByte(uint8_t byte) {
             break;
         case RxState::CrcHi:
             rgbReceivedCrc_ |= static_cast<uint16_t>(byte) << 8U;
-            if (rgbReceivedCrc_ == rgbCrc_) {
-                standby_.noteActivity(millis());
+            if (rgbReceivedCrc_ == rgbCrc_)
                 leds_.setPixels(rgbChannel_ - 1, rgbBuffer_, rgbCount_);
-            }
             // CRC mismatch: reject frame completely; never display partial data.
             resetBinary();
             break;
@@ -190,9 +190,6 @@ void SerialConsole::handleLine(char* line) {
     char* save = nullptr;
     char* command = strtok_r(line, " \t", &save);
     if (!command) return;
-    // Even an unknown complete command is evidence of port activity.
-    // Noise can delay sleep but cannot make a running PC appear silent.
-    standby_.noteActivity(millis());
     for (char* c = command; *c; ++c)
         *c = static_cast<char>(toupper(static_cast<unsigned char>(*c)));
 

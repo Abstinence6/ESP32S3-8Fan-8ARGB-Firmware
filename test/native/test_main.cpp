@@ -98,6 +98,18 @@ int main() {
         PcStandbyPolicy restored;assert(restored.begin(120000));
         assert(restored.config().mode==PcStandbyPolicy::Port);
         cfg.mode=0;assert(restored.configure(cfg,120000));
+        cfg.mode=PcStandbyPolicy::Port;
+        Preferences::failNextWrite();
+        assert(!restored.configure(cfg,120000));
+        assert(restored.config().mode==0);
+        const uint32_t wrapStart=0xfffff000U;
+        assert(restored.configure(cfg,wrapStart));
+        restored.update(wrapStart+14999U,false);assert(!restored.off());
+        restored.update(wrapStart+15000U,false);assert(restored.off()&&!restored.fansPaused());
+        restored.update(wrapStart+45000U,false);assert(restored.fansPaused());
+        restored.noteActivity(wrapStart+45001U);restored.update(wrapStart+45001U,false);
+        assert(!restored.off());
+        cfg.mode=0;assert(restored.configure(cfg,120000));
         // Separate ARGB pause must never overwrite the HA master.
         leds.setLightingEnabled(false);leds.setPcStandby(true);leds.setPcStandby(false);
         assert(!leds.lightingOutputEnabled());leds.setLightingEnabled(true);

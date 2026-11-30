@@ -3,7 +3,7 @@
 #include <Preferences.h>
 #include <string.h>
 
-// No network probe. Observe incoming complete text or CRC-valid RGB frames.
+// No network probe. Observe incoming host-port bytes (text or binary).
 class PcStandbyPolicy {
 public:
     enum Mode : uint8_t { Disabled=0, Pled=1, Port=2, Both=3 };
