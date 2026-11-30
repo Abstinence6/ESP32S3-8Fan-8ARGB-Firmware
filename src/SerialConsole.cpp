@@ -330,6 +330,8 @@ void SerialConsole::handleLine(char* line) {
             }
             serial_.println("");
         }
+        serial_.print(F("GPIO PC "));
+        serial_.print(pins.pcPower); serial_.print(F(" ")); serial_.println(pins.pcSense);
         serial_.print(F("GPIO_END REBOOT="));
         serial_.println(pinmap::settings().rebootNeeded() ? 1 : 0);
         return;
@@ -364,6 +366,14 @@ void SerialConsole::handleLine(char* line) {
             serial_.println(pinmap::settings().factory(now) ?
                             F("OK GPIO_FACTORY REBOOT_REQUIRED") :
                             F("ERR GPIO factory storage"));
+            return;
+        }
+        if (!strcmp(op, "PC")) {
+            uint8_t power = 0, sense = 0;
+            if (!parseByte(next(), 48, power) || !parseByte(next(), 48, sense) || !noMore())
+                return error();
+            serial_.println(pinmap::settings().setPcPins(power, sense, now) ?
+                            F("OK GPIO_PIN") : F("ERR GPIO transaction"));
             return;
         }
         if (!strcmp(op, "PWM") || !strcmp(op, "TACH") || !strcmp(op, "ARGB")) {
@@ -491,8 +501,12 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F("FW VERSION=13 SERIAL=8 DC_READY="));
         serial_.print(board::kDcSupplyPwmValidated ? 1 : 0);
         serial_.print(F(" PC_POWER=")); serial_.print(pc_ && pc_->enabled() ? 1 : 0);
-        serial_.print(F(" PC_PWR_GPIO=")); serial_.print(PC_POWER_ENABLED ? board::kPcPowerPin : -1);
-        serial_.print(F(" PC_SENSE_GPIO=")); serial_.print(PC_POWER_ENABLED ? board::kPcSensePin : -1);
+        const auto& pins = pinmap::settings().applied();
+        serial_.print(F(" PC_PWR_GPIO=")); serial_.print(pins.pcPower ? int(pins.pcPower) : -1);
+        serial_.print(F(" PC_SENSE_GPIO=")); serial_.print(pins.pcSense ? int(pins.pcSense) : -1);
+        serial_.print(F(" GPIO_ROLE_NVS=1"));
+        serial_.print(F(" PC_DEFAULT_PWR=")); serial_.print(pinmap::defaults().pcPower);
+        serial_.print(F(" PC_DEFAULT_SENSE=")); serial_.print(pinmap::defaults().pcSense);
         serial_.print(F(" DS18B20="));
         serial_.print(hw_ && hw_->ds18b20Enabled() ? 1 : 0);
         serial_.print(F(" NTC_NVS=")); serial_.print(hw_ ? 1 : 0);
@@ -507,13 +521,17 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
         serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
+        serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
         serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_API="));serial_.print(FANARGB_LAN_OTA?2:0);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
-        serial_.print(F(" CHMASK=")); serial_.println(board::enabledChannelMask());
+        serial_.print(F(" FANMASK=")); serial_.print(pinmap::fanMask());
+        serial_.print(F(" ARGBMASK=")); serial_.print(pinmap::argbMask());
+        // Legacy clients conservatively show the intersection only.
+        serial_.print(F(" CHMASK=")); serial_.println(pinmap::fanMask() & pinmap::argbMask());
         return;
     }
     if (strcmp(command, "FANPWM?") == 0) {
@@ -1557,12 +1575,12 @@ void SerialConsole::handleLine(char* line) {
             if (cooling_.calibrationActive()) { serial_.println(F("ERR calibration busy")); return; }
             // Preflight every channel before changing any: ALLFAN is atomic.
             for (uint8_t i = 0; i < board::kChannelCount; ++i) {
-                if (board::channelEnabled(i) && !cooling_.canSetManual(i, percent)) {
+                if (pinmap::fanEnabled(i) && !cooling_.canSetManual(i, percent)) {
                     serial_.println(F("ERR fan control blocked")); return;
                 }
             }
             for (uint8_t i = 0; i < board::kChannelCount; ++i)
-                if (board::channelEnabled(i)) cooling_.setManual(i, percent);
+                if (pinmap::fanEnabled(i)) cooling_.setManual(i, percent);
         } else if (!cooling_.setManual(ch - 1, percent)) {
             serial_.println(F("ERR fan control blocked")); return;
         }
@@ -1618,7 +1636,7 @@ void SerialConsole::handleLine(char* line) {
 void SerialConsole::printHelp() {
     serial_.println(F("Channels: 1..8, temperatures: deci-Celsius, e.g. 455 = 45.5 C"));
     serial_.println(F("PING | STATUS | HEALTH [ch] | SELFTEST [CANCEL] | HELP | LEDS | PC STATUS|ON|OFF|FORCE"));
-    serial_.println(F("GPIO? | GPIO BEGIN | GPIO PWM|TACH|ARGB <ch> <pin> | GPIO COMMIT|CANCEL|FACTORY"));
+    serial_.println(F("GPIO? | GPIO BEGIN | GPIO PWM|TACH|ARGB <ch> <pin|0> | GPIO PC <power|0> <sense|0> | GPIO COMMIT|CANCEL|FACTORY"));
     serial_.println(F("TPAL? <ch> | TPAL SET <ch> <count> <temp> <r> <g> <b> ... (4..8 points)"));
     serial_.println(F("TARGB? <ch> | TARGB BEGIN <ch> | SOURCE <hex> | GROUP <hex> | RANGE <low> <high> <bright> | COMMIT | CANCEL"));
     serial_.println(F("VERSION? | HTEMP? | HTLIST? | HTSCAN | HTMAP? <ch> | HTMAP <ch> AUTO|ROMHEX"));
@@ -1713,7 +1731,7 @@ void SerialConsole::printHealth(uint8_t ch) {
     serial_.print(F(" FAILSAFE=")); serial_.print(cooling_.failSafeReason(ch, now));
     serial_.print(F(" FAULT=")); serial_.print(cooling_.faulted(ch) ? 1 : 0);
     serial_.print(F(" DC_READY=")); serial_.print(fans_.dcHardwareAvailable() ? 1 : 0);
-    serial_.print(F(" AVAILABLE=")); serial_.print(board::channelEnabled(ch) ? 1 : 0);
+    serial_.print(F(" AVAILABLE=")); serial_.print(pinmap::fanEnabled(ch) ? 1 : 0);
     serial_.print(F(" MODE=")); serial_.println(modeLabel);
 }
 
@@ -1736,7 +1754,7 @@ void SerialConsole::printStatus() {
         serial_.print(F(" FAULT=")); serial_.print(cooling_.faulted(i) ? 1 : 0);
         serial_.print(F(" TYPE=")); serial_.print(static_cast<unsigned>(cooling_.fanType(i)));
         serial_.print(F(" RPM_OK=")); serial_.print(fans_.hasRpmFeedback(i) ? 1 : 0);
-        serial_.print(F(" AVAILABLE=")); serial_.print(board::channelEnabled(i) ? 1 : 0);
+        serial_.print(F(" AVAILABLE=")); serial_.print(pinmap::fanEnabled(i) ? 1 : 0);
         serial_.print(F(" FAILSAFE=")); serial_.print(cooling_.failSafeReason(i, now));
         serial_.println("");
     }

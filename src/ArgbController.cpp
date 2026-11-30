@@ -77,7 +77,7 @@ bool ArgbController::begin() {
     for (uint8_t i = 0; i < board::kChannelCount; ++i) {
         // Never call NeoPixel::setPin/begin/show for Octal PSRAM GPIO37.
         // A default-constructed strip retains zero pixels on disabled channel 2.
-        if (board::channelEnabled(i)) {
+        if (pinmap::argbEnabled(i)) {
             strips_[i].updateType(NEO_GRB + NEO_KHZ800);
             strips_[i].updateLength(valid ? config.counts[i] : board::kArgbLedCounts[i]);
             strips_[i].setPin(pinmap::argbPin(i));
@@ -88,7 +88,7 @@ bool ArgbController::begin() {
         savedBrightness_[i] = board::kInitialArgbBrightness;
         modes_[i] = Mode::Off;
         reversed_[i] = valid && config.reversed[i] != 0;
-        if (board::channelEnabled(i)) {
+        if (pinmap::argbEnabled(i)) {
             strips_[i].clear();
             strips_[i].show();
         }
@@ -222,7 +222,7 @@ bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uin
     uint8_t mask=0;
     for(uint8_t i=0;i<g.count;++i) {
         const uint8_t ch=g.channels[i]-1;
-        if(!board::channelEnabled(ch)||(groupOwner_[ch]&&groupOwner_[ch]!=slot)) return false;
+        if(!pinmap::argbEnabled(ch)||(groupOwner_[ch]&&groupOwner_[ch]!=slot)) return false;
         mask|=1U<<ch;
     }
     const uint32_t now=millis();
@@ -260,7 +260,7 @@ bool ArgbController::saveGroup(uint8_t slot,bool boot) {
         if(!argbeffects::validGroup(g)) return false;
         for(uint8_t i=0;i<g.count;++i) {
             const uint8_t ch=g.channels[i]-1;
-            if(!board::channelEnabled(ch)||(used&(1U<<ch))) return false;
+            if(!pinmap::argbEnabled(ch)||(used&(1U<<ch))) return false;
             used|=1U<<ch;
         }
     }
@@ -313,15 +313,15 @@ void ArgbController::transitionAll(uint16_t duration) {transitionMask(255,durati
 void ArgbController::transitionMask(uint8_t mask,uint16_t duration) {
     const uint32_t now=millis();
     for(uint8_t ch=0;ch<board::kChannelCount;++ch)
-        if(board::channelEnabled(ch)&&(mask&(1U<<ch))) {
+        if(pinmap::argbEnabled(ch)&&(mask&(1U<<ch))) {
             startFade(ch,duration,now);fadeArmed_[ch]=duration!=0;
         }
 }
 void ArgbController::markDirty(uint8_t ch) {
-    if (board::channelEnabled(ch)) dirty_[ch] = true;
+    if (pinmap::argbEnabled(ch)) dirty_[ch] = true;
 }
 bool ArgbController::identify(uint8_t ch, uint32_t nowMs) {
-    if (!board::channelEnabled(ch) || !pixelCount(ch)) return false;
+    if (!pinmap::argbEnabled(ch) || !pixelCount(ch)) return false;
     if (identifyChannel_ < board::kChannelCount) markDirty(identifyChannel_);
     identifyChannel_ = ch;
     identifyStartMs_ = nowMs;
@@ -330,7 +330,7 @@ bool ArgbController::identify(uint8_t ch, uint32_t nowMs) {
     return true;
 }
 void ArgbController::setSafetyWarning(uint8_t ch, uint8_t code) {
-    if (!board::channelEnabled(ch) || code > 3 || safetyWarnings_[ch] == code) return;
+    if (!pinmap::argbEnabled(ch) || code > 3 || safetyWarnings_[ch] == code) return;
     safetyWarnings_[ch] = code;
     markDirty(ch);
 }
@@ -418,7 +418,7 @@ void ArgbController::render() {
     }
     for (uint8_t n = 0; n < board::kChannelCount; ++n) {
         const uint8_t ch = (renderCursor_ + n) % board::kChannelCount;
-        if (!board::channelEnabled(ch) || !dirty_[ch]) continue;
+        if (!pinmap::argbEnabled(ch) || !dirty_[ch]) continue;
         dirty_[ch] = false;
         renderCursor_ = (ch + 1) % board::kChannelCount;
         const uint16_t count = strips_[ch].numPixels();
@@ -448,13 +448,13 @@ void ArgbController::drawSolid(uint8_t ch) {
 }
 bool ArgbController::solidColor(uint8_t ch, uint8_t& r,
                                 uint8_t& g, uint8_t& b) const {
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     r = colors_[ch].r; g = colors_[ch].g; b = colors_[ch].b;
     return true;
 }
 
 bool ArgbController::setSolid(uint8_t ch, uint8_t r, uint8_t g, uint8_t b) {
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     if (modes_[ch] == Mode::External || modes_[ch] == Mode::Effect ||
         modes_[ch] == Mode::Reactive || modes_[ch] == Mode::Audio)
         brightness_[ch] = savedBrightness_[ch];
@@ -465,7 +465,7 @@ bool ArgbController::setSolid(uint8_t ch, uint8_t r, uint8_t g, uint8_t b) {
     return true;
 }
 bool ArgbController::setOff(uint8_t ch) {
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     if (modes_[ch] == Mode::External || modes_[ch] == Mode::Effect ||
         modes_[ch] == Mode::Reactive || modes_[ch] == Mode::Audio)
         brightness_[ch] = savedBrightness_[ch];
@@ -477,7 +477,7 @@ bool ArgbController::setOff(uint8_t ch) {
     return true;
 }
 bool ArgbController::setRainbow(uint8_t ch) {
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     if (modes_[ch] == Mode::External || modes_[ch] == Mode::Effect ||
         modes_[ch] == Mode::Reactive || modes_[ch] == Mode::Audio)
         brightness_[ch] = savedBrightness_[ch];
@@ -486,7 +486,7 @@ bool ArgbController::setRainbow(uint8_t ch) {
     return true;
 }
 bool ArgbController::setEffect(uint8_t ch, const argbeffects::Scene& config) {
-    if (!board::channelEnabled(ch) || !argbeffects::valid(config)) return false;
+    if (!pinmap::argbEnabled(ch) || !argbeffects::valid(config)) return false;
     detachGroup(ch);
     effects_[ch] = config;
     modes_[ch] = Mode::Effect;
@@ -499,8 +499,8 @@ bool ArgbController::startEffect(uint8_t ch) {
     return ch < board::kChannelCount && setEffect(ch, effects_[ch]);
 }
 bool ArgbController::setEffectBoot(uint8_t ch, bool enabled) {
-    if (!board::channelEnabled(ch)) return false;
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     bootEffects_[ch] = enabled;
     return true;
 }
@@ -533,7 +533,7 @@ bool ArgbController::saveEffects() {
     return true;
 }
 bool ArgbController::setAudio(uint8_t ch, const argbaudio::Config& cfg) {
-    if (!board::channelEnabled(ch) || !argbaudio::valid(cfg)) return false;
+    if (!pinmap::argbEnabled(ch) || !argbaudio::valid(cfg)) return false;
     detachGroup(ch);
     audio_[ch]=cfg;
     modes_[ch]=Mode::Audio;
@@ -545,7 +545,7 @@ bool ArgbController::startAudio(uint8_t ch) {
     return ch<board::kChannelCount && setAudio(ch,audio_[ch]);
 }
 bool ArgbController::setAudioBoot(uint8_t ch, bool enabled) {
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     if (ch>=board::kChannelCount) return false;
     bootAudio_[ch]=enabled;
     return true;
@@ -616,7 +616,7 @@ void ArgbController::drawReactive(uint8_t ch, uint32_t nowMs) {
     markDirty(ch);
 }
 bool ArgbController::setReactive(uint8_t ch, const argbreaction::Config& cfg) {
-    if (!board::channelEnabled(ch) || !argbreaction::valid(cfg)) return false;
+    if (!pinmap::argbEnabled(ch) || !argbreaction::valid(cfg)) return false;
     detachGroup(ch);
     reactive_[ch] = cfg;
     modes_[ch] = Mode::Reactive;
@@ -628,8 +628,8 @@ bool ArgbController::startReactive(uint8_t ch) {
     return ch < board::kChannelCount && setReactive(ch, reactive_[ch]);
 }
 bool ArgbController::setReactiveBoot(uint8_t ch, bool enabled) {
-    if (!board::channelEnabled(ch)) return false;
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     bootReactive_[ch] = enabled;
     return true;
 }
@@ -668,7 +668,7 @@ bool ArgbController::saveReactive() {
     return true;
 }
 bool ArgbController::setPixels(uint8_t ch, const uint8_t* rgb, uint16_t count) {
-    if (!board::channelEnabled(ch) || !rgb || !count ||
+    if (!pinmap::argbEnabled(ch) || !rgb || !count ||
         count > board::kMaxArgbPixelsPerFrame || count > strips_[ch].numPixels()) return false;
     if (modes_[ch] != Mode::External) brightness_[ch]=255;
     fadeArmed_[ch]=false;fadeDuration_[ch]=0;
@@ -682,12 +682,12 @@ bool ArgbController::setPixels(uint8_t ch, const uint8_t* rgb, uint16_t count) {
     return true;
 }
 bool ArgbController::configureStrip(uint8_t ch, uint16_t count, bool reversed) {
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     return configureStripAndBudget(ch, count, reversed, powerLimitMa_);
 }
 bool ArgbController::configureStripAndBudget(uint8_t ch, uint16_t count,
                                              bool reversed, uint16_t budgetMa) {
-    if (!board::channelEnabled(ch) || count == 0 ||
+    if (!pinmap::argbEnabled(ch) || count == 0 ||
         count > board::kMaxArgbPixelsPerFrame ||
         budgetMa < 100 || budgetMa > 20000) return false;
     uint32_t idleBaselineMa = count;
@@ -706,7 +706,7 @@ bool ArgbController::configureStripAndBudget(uint8_t ch, uint16_t count,
     for (uint8_t i = 0; i < board::kChannelCount; ++i) {
         // An inactive N16R8 ARGB2 has zero runtime pixels, but the
         // persisted NVS geometry schema requires nonzero slot counts.
-        config.counts[i] = !board::channelEnabled(i) ? board::kArgbLedCounts[i] :
+        config.counts[i] = !pinmap::argbEnabled(i) ? board::kArgbLedCounts[i] :
             (i == ch) ? count : strips_[i].numPixels();
         config.reversed[i] = (i == ch) ? reversed : reversed_[i];
     }
@@ -734,8 +734,8 @@ bool ArgbController::setPowerBudget(uint16_t ma) {
 bool ArgbController::isReversed(uint8_t ch) const { return ch < board::kChannelCount && reversed_[ch]; }
 uint16_t ArgbController::pixelCount(uint8_t ch) const { return ch < board::kChannelCount ? strips_[ch].numPixels() : 0; }
 bool ArgbController::setBrightness(uint8_t ch, uint8_t value) {
-    if (!board::channelEnabled(ch)) return false;
-    if (!board::channelEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
+    if (!pinmap::argbEnabled(ch)) return false;
     if (savedBrightness_[ch] != value) {
         BrightnessConfig updated = {};
         updated.magic = kBrightnessMagic;

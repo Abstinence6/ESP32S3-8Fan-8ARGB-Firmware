@@ -8,6 +8,7 @@ public:
     enum class State : uint8_t { Unknown, Off, On };
     enum class Action : uint8_t { On, Off, ForceOff };
     bool begin();
+    bool begin(uint8_t powerPin, uint8_t sensePin);
     void update(uint32_t nowMs);
     bool request(Action action, uint32_t nowMs);
     State state() const { return state_; }
@@ -16,6 +17,8 @@ public:
     const char* stateText() const;
 private:
     void release();
+    uint8_t powerPin_ = 0;
+    uint8_t sensePin_ = 0;
     bool enabled_ = false;
     bool pressing_ = false;
     bool candidateHigh_ = false;

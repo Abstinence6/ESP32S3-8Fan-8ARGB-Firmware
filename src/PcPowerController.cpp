@@ -1,5 +1,5 @@
 #include "PcPowerController.h"
-#include "BoardConfig.h"
+#include "PinMapSettings.h"
 
 const char* PcPowerController::stateText() const {
     if (!enabled_) return "disabled";
@@ -8,30 +8,39 @@ const char* PcPowerController::stateText() const {
 }
 
 void PcPowerController::release() {
-#if PC_POWER_ENABLED
-    digitalWrite(board::kPcPowerPin, HIGH); // open drain: HIGH == high impedance
-#endif
+    if (powerPin_) digitalWrite(powerPin_, HIGH); // open drain: high impedance
 }
 
 bool PcPowerController::begin() {
 #if PC_POWER_ENABLED
+    return begin(board::kPcPowerPin, board::kPcSensePin);
+#else
+    return begin(0, 0);
+#endif
+}
+
+bool PcPowerController::begin(uint8_t powerPin, uint8_t sensePin) {
+    if (enabled_) return false; // never reassign a live output
+    if (!powerPin && !sensePin) return true;
+    if (!powerPin || !sensePin || powerPin == sensePin ||
+        !pinmap::allowedPcPin(powerPin, false) || !pinmap::allowedPcPin(sensePin, true)) return false;
+    powerPin_ = powerPin;
+    sensePin_ = sensePin;
     // Write HIGH before enabling the open-drain output: never pulse on boot.
     release();
-    pinMode(board::kPcPowerPin, OUTPUT_OPEN_DRAIN);
+    pinMode(powerPin_, OUTPUT_OPEN_DRAIN);
     release();
-    pinMode(board::kPcSensePin, INPUT);
+    pinMode(sensePin_, INPUT);
     enabled_ = true;
     candidateKnown_ = false;
     state_ = State::Unknown;
     update(millis());
-#endif
     return true;
 }
 
 void PcPowerController::update(uint32_t nowMs) {
-#if PC_POWER_ENABLED
     if (!enabled_) return;
-    const bool high = digitalRead(board::kPcSensePin) == HIGH;
+    const bool high = digitalRead(sensePin_) == HIGH;
     if (!candidateKnown_ || high != candidateHigh_) {
         candidateHigh_ = high;
         candidateSince_ = nowMs;
@@ -46,13 +55,9 @@ void PcPowerController::update(uint32_t nowMs) {
         lastRelease_ = nowMs;
         hadRelease_ = true;
     }
-#else
-    (void)nowMs;
-#endif
 }
 
 bool PcPowerController::request(Action action, uint32_t nowMs) {
-#if PC_POWER_ENABLED
     update(nowMs);
     if (!enabled_ || pressing_ || state_ == State::Unknown ||
         (hadRelease_ && nowMs - lastRelease_ < 1000U)) return false;
@@ -61,10 +66,6 @@ bool PcPowerController::request(Action action, uint32_t nowMs) {
     pressDuration_ = action == Action::ForceOff ? 6000U : 300U;
     pressStarted_ = nowMs;
     pressing_ = true;
-    digitalWrite(board::kPcPowerPin, LOW); // open drain sinks PWR_SW only
+    digitalWrite(powerPin_, LOW);
     return true;
-#else
-    (void)action; (void)nowMs;
-    return false;
-#endif
 }

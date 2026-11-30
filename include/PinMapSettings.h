@@ -16,6 +16,9 @@ struct Pins {
     uint8_t pwm[board::kChannelCount] = {};
     uint8_t tach[board::kChannelCount] = {};
     uint8_t argb[board::kChannelCount] = {};
+    // Zero means unassigned (not GPIO0). Both PC pins must be set together.
+    uint8_t pcPower = 0;
+    uint8_t pcSense = 0;
 };
 
 inline Pins defaults() {
@@ -25,6 +28,10 @@ inline Pins defaults() {
         result.tach[i] = board::kFanTachPins[i];
         result.argb[i] = board::kArgbDataPins[i];
     }
+#if PC_POWER_ENABLED
+    result.pcPower = board::kPcPowerPin;
+    result.pcSense = board::kPcSensePin;
+#endif
     return result;
 }
 
@@ -63,10 +70,34 @@ inline bool allowed(uint8_t pin, uint8_t slot) {
     return true;
 }
 
+// New auxiliary roles exclude boot straps, USB, flash/PSRAM and UART.
+// GPIO33/34 are grandfathered only for explicitly compiled legacy PC pins.
+inline bool allowedPcPin(uint8_t pin, bool sense) {
+    if (pin == 0) return true;
+#if PC_POWER_ENABLED
+    if (pin == (sense ? board::kPcSensePin : board::kPcPowerPin)) return true;
+#else
+    (void)sense;
+#endif
+    if (!((pin >= 1 && pin <= 18 && pin != 3) || pin == 21 ||
+          (pin >= 38 && pin <= 42) || pin == 47 || pin == 48)) return false;
+#if HARDWARE_TEMP_ENABLED
+    if (pin == board::kHardwareTempPin) return false;
+#endif
+    return true;
+}
 inline bool validate(const Pins& pins) {
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if ((pins.pwm[ch] == 0) != (pins.tach[ch] == 0)) return false;
+    if ((pins.pcPower == 0) != (pins.pcSense == 0) ||
+        (pins.pcPower && pins.pcPower == pins.pcSense) ||
+        !allowedPcPin(pins.pcPower, false) || !allowedPcPin(pins.pcSense, true))
+        return false;
     for (uint8_t a = 0; a < 3 * board::kChannelCount; ++a) {
         const uint8_t candidate = at(pins, a);
+        if (!candidate) continue;
         if (!allowed(candidate, a)) return false;
+        if (candidate == pins.pcPower || candidate == pins.pcSense) return false;
         for (uint8_t b = 0; b < a; ++b)
             if (candidate == at(pins, b)) return false;
     }
@@ -86,9 +117,16 @@ public:
         Record record = {};
         if (storedLength != sizeof(record) ||
             storage_.getBytes("pins", &record, sizeof(record)) != sizeof(record) ||
-            record.magic != kMagic || record.version != 1 ||
-            record.crc != checksum(record) || !validate(record.pins))
+            record.magic != kMagic || (record.version != 1 && record.version != 2) ||
+            record.crc != checksum(record))
             return false; // Corrupt NVS must not enable incorrect GPIO outputs.
+        // Version 1 used three reserved bytes. Preserve the record size and
+        // legacy compiled PC assignment without rewriting NVS at boot.
+        if (record.version == 1) {
+            record.pins.pcPower = defaults().pcPower;
+            record.pins.pcSense = defaults().pcSense;
+        }
+        if (!validate(record.pins)) return false;
         applied_ = record.pins;
         saved_ = record.pins;
         return true;
@@ -98,6 +136,8 @@ public:
     // Runtime auxiliary input reservation; check both active and next-boot maps.
     bool auxPinFree(uint8_t gpio) const {
         if (gpio == 0) return true;
+        if (gpio == applied_.pcPower || gpio == applied_.pcSense ||
+            gpio == saved_.pcPower || gpio == saved_.pcSense) return false;
         for (uint8_t i = 0; i < 3 * board::kChannelCount; ++i)
             if (at(applied_, i) == gpio || at(saved_, i) == gpio) return false;
         return true;
@@ -133,8 +173,17 @@ public:
         // validates all 24 roles as a single atomic map.
         return true;
     }
+    bool setPcPins(uint8_t power, uint8_t sense, uint32_t nowMs) {
+        if (!active(nowMs) || power > 48 || sense > 48) return false;
+        staging_.pcPower = power;
+        staging_.pcSense = sense;
+        return true;
+    }
     bool commit(uint32_t nowMs) {
         if (!active(nowMs) || !validate(staging_)) return false;
+        if ((staging_.pcPower && (staging_.pcPower == reservedAuxPin_ || staging_.pcPower == reservedDsPin_)) ||
+            (staging_.pcSense && (staging_.pcSense == reservedAuxPin_ || staging_.pcSense == reservedDsPin_)))
+            return false;
         for (uint8_t i = 0; i < 3 * board::kChannelCount; ++i) {
             const uint8_t pin = at(staging_, i);
             if ((reservedAuxPin_ != 0 && pin == reservedAuxPin_) ||
@@ -143,8 +192,16 @@ public:
         if (memcmp(&staging_, &saved_, sizeof(Pins)) != 0) {
             Record record = {};
             record.magic = kMagic;
-            record.version = 1;
+            // Keep the legacy record format for ordinary complete maps
+            // (including factory restore) so an intentional downgrade can
+            // work only after all repurposed roles are removed.
+            bool extended = staging_.pcPower != defaults().pcPower ||
+                            staging_.pcSense != defaults().pcSense;
+            for (uint8_t i = 0; i < 3 * board::kChannelCount; ++i)
+                extended = extended || at(staging_, i) == 0;
+            record.version = extended ? 2 : 1;
             record.pins = staging_;
+            if (!extended) record.pins.pcPower = record.pins.pcSense = 0;
             record.crc = checksum(record);
             if (storage_.putBytes("pins", &record, sizeof(record)) != sizeof(record))
                 return false;
@@ -174,9 +231,11 @@ private:
         uint32_t magic = 0;
         uint8_t version = 0;
         Pins pins = {};
-        uint8_t reserved[3] = {};
+        uint8_t reserved[1] = {};
         uint32_t crc = 0;
     };
+    static_assert(sizeof(Record) == 36 && offsetof(Record, crc) == 32,
+                  "Preserve PIN1 record size and CRC offset");
     static uint32_t checksum(const Record& record) {
         uint32_t hash = 2166136261UL;
         const auto* bytes = reinterpret_cast<const uint8_t*>(&record);
@@ -203,5 +262,23 @@ inline Settings& settings() {
 inline uint8_t pwmPin(uint8_t channel) { return settings().applied().pwm[channel]; }
 inline uint8_t tachPin(uint8_t channel) { return settings().applied().tach[channel]; }
 inline uint8_t argbPin(uint8_t channel) { return settings().applied().argb[channel]; }
+inline bool fanEnabled(uint8_t ch) {
+    return board::channelEnabled(ch) && pwmPin(ch) != 0 && tachPin(ch) != 0;
+}
+inline bool argbEnabled(uint8_t ch) {
+    return board::channelEnabled(ch) && argbPin(ch) != 0;
+}
+inline uint8_t fanMask() {
+    uint8_t mask = 0;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (fanEnabled(ch)) mask |= 1U << ch;
+    return mask;
+}
+inline uint8_t argbMask() {
+    uint8_t mask = 0;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (argbEnabled(ch)) mask |= 1U << ch;
+    return mask;
+}
 
 } // namespace pinmap

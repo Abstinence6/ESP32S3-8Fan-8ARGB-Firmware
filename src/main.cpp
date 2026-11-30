@@ -45,8 +45,8 @@ HardwareTemperature* const localSensors = nullptr;
 #endif
 TemperatureArgbSettings temperatureArgbSettings;
 TemperaturePaletteSettings temperaturePaletteSettings;
-MqttBridge mqtt(cooling, fans, leds, wifiRgb, PC_POWER_ENABLED ? &pcPower : nullptr, &offlineProfiles, &airflowAssistant);
-SerialConsole console(controlStream, fans, leds, cooling, &wifiRgb, &mqtt, PC_POWER_ENABLED ? &pcPower : nullptr, localSensors, &temperatureArgbSettings, &temperaturePaletteSettings, &offlineProfiles, &airflowAssistant);
+MqttBridge mqtt(cooling, fans, leds, wifiRgb, &pcPower, &offlineProfiles, &airflowAssistant);
+SerialConsole console(controlStream, fans, leds, cooling, &wifiRgb, &mqtt, &pcPower, localSensors, &temperatureArgbSettings, &temperaturePaletteSettings, &offlineProfiles, &airflowAssistant);
 
 void setup() {
 #if !ARDUINO_USB_CDC_ON_BOOT
@@ -79,7 +79,8 @@ void setup() {
     }
     if (!offlineProfiles.begin()) Serial.println(F("WARN: offline profile NVS unavailable"));
     if (!airflowAssistant.begin()) Serial.println(F("WARN: airflow NVS unavailable"));
-    pcPower.begin();
+    if (!pcPower.begin(pinmap::settings().applied().pcPower, pinmap::settings().applied().pcSense))
+        Serial.println(F("WARN: PC power GPIO unavailable"));
 #if FANARGB_LOCAL_SENSORS_ENABLED
     if (!hardwareTemp.begin()) Serial.println(F("WARN: hardware sensor NVS/GPIO unavailable"));
 #endif

@@ -34,7 +34,7 @@ bool FanController::begin() {
     for (uint8_t i = 0; i < board::kChannelCount; ++i) {
         configured_[i] = static_cast<Type>(board::kDefaultFanType);
         tachObserved_[i] = false;
-        if (!board::channelEnabled(i)) {
+        if (!pinmap::fanEnabled(i)) {
             configured_[i] = Type::Unknown;
             percent_[i] = 0;
             continue; // Never attach GPIO35 or set up a fan PWM on N16R8.
@@ -45,7 +45,7 @@ bool FanController::begin() {
         if (!setPercent(i, board::kInitialFanPercent)) return false;
     }
     for (uint8_t i = 0; i < board::kChannelCount; ++i) {
-        if (!board::channelEnabled(i)) continue; // Never touch GPIO36.
+        if (!pinmap::fanEnabled(i)) continue; // Never touch GPIO36.
         pinMode(pinmap::tachPin(i), INPUT_PULLUP);
         attachInterruptArg(digitalPinToInterrupt(pinmap::tachPin(i)), tachInterrupt,
                            reinterpret_cast<void*>(static_cast<uintptr_t>(i)), FALLING);
@@ -86,7 +86,7 @@ bool FanController::pwmFrequencySupported(uint32_t hz) {
 bool FanController::configurePwmFrequency(uint32_t hz) {
     bool ok = true;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
-        if (!board::channelEnabled(ch)) continue;
+        if (!pinmap::fanEnabled(ch)) continue;
         // Reconfigure all enabled channels, including both halves of each
         // shared timer. Keep their existing GPIO attachments and 8-bit duty.
         if (ledcSetup(ch, hz, board::kFanPwmResolutionBits) <= 0.0) ok = false;
@@ -97,7 +97,7 @@ bool FanController::configurePwmFrequency(uint32_t hz) {
 void FanController::latchPwmFault() {
     pwmHealthy_ = false;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
-        if (board::channelEnabled(ch)) setPercent(ch, 100);
+        if (pinmap::fanEnabled(ch)) setPercent(ch, 100);
 }
 
 bool FanController::setPwmFrequency(uint32_t hz) {
@@ -107,7 +107,7 @@ bool FanController::setPwmFrequency(uint32_t hz) {
     uint8_t previous[board::kChannelCount];
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         previous[ch] = percent_[ch];
-        if (board::channelEnabled(ch)) setPercent(ch, 100);
+        if (pinmap::fanEnabled(ch)) setPercent(ch, 100);
     }
     const bool applied = configurePwmFrequency(hz);
     const bool restored = !applied && configurePwmFrequency(pwmFrequencyHz_);
@@ -118,7 +118,7 @@ bool FanController::setPwmFrequency(uint32_t hz) {
     if (applied) pwmFrequencyHz_ = hz;
     pwmHealthy_ = true;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
-        if (!board::channelEnabled(ch)) continue;
+        if (!pinmap::fanEnabled(ch)) continue;
         setPercent(ch, previous[ch]);
         // Do not feed a mixed-frequency TACH sampling window to PID/stall logic.
         previousPulses_[ch] = tachPulseCount(ch);
@@ -134,7 +134,7 @@ bool FanController::dcHardwareAvailable() const {
 }
 
 bool FanController::canControl(uint8_t channel, uint8_t percent) const {
-    if (!board::channelEnabled(channel) || percent > 100) return false;
+    if (!pinmap::fanEnabled(channel) || percent > 100) return false;
     const Type type = configured_[channel];
     if (type != Type::TwoPin && type != Type::ThreePin)
         return false;
@@ -144,7 +144,7 @@ bool FanController::canControl(uint8_t channel, uint8_t percent) const {
 }
 
 bool FanController::setType(uint8_t channel, Type requested) {
-    if (!board::channelEnabled(channel) ||
+    if (!pinmap::fanEnabled(channel) ||
         (requested != Type::TwoPin && requested != Type::ThreePin)) return false;
     // A selection only specifies whether the fan has a TACH wire. No auto-detection.
     const Type old = configured_[channel];
@@ -168,7 +168,7 @@ FanController::Type FanController::detectedType(uint8_t) const {
 }
 
 bool FanController::hasRpmFeedback(uint8_t channel) const {
-    return board::channelEnabled(channel) &&
+    return pinmap::fanEnabled(channel) &&
         configured_[channel] == Type::ThreePin;
 }
 
@@ -189,7 +189,7 @@ uint32_t FanController::tachPulseCount(uint8_t channel) const {
 }
 
 bool FanController::setPercent(uint8_t channel, uint8_t percent) {
-    if (!board::channelEnabled(channel) || percent > 100) return false;
+    if (!pinmap::fanEnabled(channel) || percent > 100) return false;
     const bool permitted = canControl(channel, percent);
     // Fail safe: never apply a partial duty in DC mode without rated hardware.
     const uint8_t applied = permitted ? percent : 100;

@@ -1,5 +1,6 @@
 #include "LanOta.h"
 #if FANARGB_LAN_OTA
+#include "PinMapSettings.h"
 #include <esp_system.h>
 #include <mbedtls/md.h>
 #include <stdio.h>
@@ -76,7 +77,7 @@ bool safeToStart(FanController& fans, CoolingController& cooling, PcPowerControl
     if (cooling.calibrationActive() || pc.busy() ||
         pc.state()==PcPowerController::State::On || !fans.pwmFrequency()) return false;
     for (uint8_t ch=0; ch<board::kChannelCount; ++ch)
-        if (board::channelEnabled(ch) &&
+        if (pinmap::fanEnabled(ch) &&
             (!fans.setPercent(ch,100) || fans.getPercent(ch)!=100)) return false;
     return true;
 }

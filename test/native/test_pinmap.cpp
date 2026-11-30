@@ -53,6 +53,29 @@ int main() {
     assert(restored.begin());
     assert(restored.applied().pwm[0] == board::kFanPwmPins[0]);
 
+    // Release FAN8 as a pair; leave its ARGB independent. A PC mapping
+    // cannot claim an active fan/ARGB pin or an active sensor.
+    assert(restored.start(400));
+    assert(restored.set(0, 7, 0, 400));
+    assert(!restored.commit(400)); // half-disabled FAN
+    assert(restored.set(1, 7, 0, 400));
+    assert(restored.setPcPins(board::kFanPwmPins[7], board::kFanTachPins[7], 400));
+    assert(restored.commit(400));
+    assert(restored.applied().pcPower == 0);
+    assert(restored.saved().argb[7] == board::kArgbDataPins[7]);
+    pinmap::Settings reassigned;
+    assert(reassigned.begin());
+    assert(reassigned.applied().pwm[7] == 0 && reassigned.applied().tach[7] == 0);
+    assert(!reassigned.auxPinFree(board::kFanPwmPins[7]));
+    assert(reassigned.start(500));
+    assert(reassigned.setPcPins(board::kArgbDataPins[7], board::kFanTachPins[7], 500));
+    assert(!reassigned.commit(500)); // active ARGB
+    assert(reassigned.setPcPins(0, board::kFanTachPins[7], 500));
+    assert(!reassigned.commit(500));
+    assert(reassigned.setPcPins(35, board::kFanTachPins[7], 500));
+    assert(!reassigned.commit(500)); // flash/PSRAM
+    reassigned.cancel();
+    assert(reassigned.factory(600));
     // CRC/size failure is not allowed to select an unverified power GPIO.
     Preferences storage;
     assert(storage.begin("pinmap-v1", false));

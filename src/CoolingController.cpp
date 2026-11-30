@@ -1,4 +1,5 @@
 #include "CoolingController.h"
+#include "PinMapSettings.h"
 
 #include <stddef.h>
 #include <stdio.h>
@@ -202,7 +203,7 @@ bool CoolingController::begin() {
     savedPwmFrequencyHz_ = pwmRecordValid_ ? pwm.hz : board::kFanPwmFrequencyHz;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         if (!readFan(ch, saved_[ch])) makeDefault(saved_[ch]);
-        if (!board::channelEnabled(ch)) {
+        if (!pinmap::fanEnabled(ch)) {
             fanMode_[ch] = Mode::Auto;
             continue; // No FAN2 PWM/TACH access on Octal-PSRAM N16R8.
         }
@@ -255,7 +256,7 @@ bool CoolingController::invalidateFrequencyCalibration(uint8_t ch) {
     if (fanMode_[ch] == Mode::FixedRpm) {
         fanMode_[ch] = Mode::Auto;
         fixedRpm_[ch] = 0;
-        if (board::channelEnabled(ch)) fans_.setPercent(ch, 100);
+        if (pinmap::fanEnabled(ch)) fans_.setPercent(ch, 100);
     }
     return true;
 }
@@ -276,7 +277,7 @@ bool CoolingController::writePwmFrequency(uint32_t hz) {
 void CoolingController::enforceFrequencyChangeSafety() {
     const uint32_t now = millis();
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
-        if (!board::channelEnabled(ch)) continue;
+        if (!pinmap::fanEnabled(ch)) continue;
         const bool spinup = spinupUntilMs_[ch] &&
             static_cast<int32_t>(spinupUntilMs_[ch] - now) > 0;
         if (!freshPair(ch, now) || overTemperature(ch) || faultLatched_[ch] || spinup)
@@ -447,7 +448,7 @@ bool CoolingController::writeFallbackPwm(const uint8_t* values) {
 }
 
 bool CoolingController::setFallbackPwm(uint8_t ch, uint8_t pwm) {
-    if (!initialized_ || calibrationActive() || !board::channelEnabled(ch) || pwm > 100)
+    if (!initialized_ || calibrationActive() || !pinmap::fanEnabled(ch) || pwm > 100)
         return false;
     // Preferences may be stored even on an interlocked board. Actual power
     // continues to pass through the existing thermal and hardware guards.
@@ -512,7 +513,7 @@ bool CoolingController::setFixedRpm(uint8_t ch, uint16_t rpm) {
     return true;
 }
 bool CoolingController::setAuto(uint8_t ch) {
-    if (!board::channelEnabled(ch) || activeCalibration_ == ch) return false;
+    if (!pinmap::fanEnabled(ch) || activeCalibration_ == ch) return false;
     fanMode_[ch] = Mode::Auto;
     integral_[ch] = 0;
     if (!freshPair(ch, millis())) fans_.setPercent(ch, sensorFallbackDuty(ch, millis()));
@@ -530,7 +531,7 @@ bool CoolingController::setManualMask(uint8_t mask, uint8_t pwm) {
 }
 bool CoolingController::setAutoMask(uint8_t mask) {
     if (!mask || activeCalibration_ >= 0 ||
-        (mask & ~board::enabledChannelMask())) return false;
+        (mask & ~pinmap::fanMask())) return false;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
         if (mask & (1U << ch)) setAuto(ch);
     return true;
@@ -868,7 +869,7 @@ void CoolingController::update(uint32_t nowMs) {
     if (nowMs - lastControlMs_ < kControlIntervalMs) return;
     lastControlMs_ = nowMs;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
-        if (!board::channelEnabled(ch) || activeCalibration_ == ch) continue;
+        if (!pinmap::fanEnabled(ch) || activeCalibration_ == ch) continue;
         if (!freshPair(ch, nowMs)) {
             fans_.setPercent(ch, sensorFallbackDuty(ch, nowMs)); // bounded reserve in every mode
             if (gotTemp_[ch] && !timeoutRecorded_[ch]) {

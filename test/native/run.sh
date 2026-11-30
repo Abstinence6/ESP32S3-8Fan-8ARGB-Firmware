@@ -102,6 +102,13 @@ g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   test/native/mock/Arduino.cpp test/native/test_pinmap.cpp -o "$out"
 "$out"
 
+# Runtime reassignment: no PWM/TACH/ARGB hardware is attached to freed pins.
+g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
+  test/native/mock/Arduino.cpp src/FanController.cpp src/ArgbController.cpp \
+  src/CoolingController.cpp src/PcPowerController.cpp src/HardwareTemperature.cpp \
+  test/native/test_gpio_roles.cpp -o "$out"
+"$out"
+
 # Per-channel custom 4..8 temperature palette persists across firmware restarts.
 g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   test/native/mock/Arduino.cpp test/native/test_temp_palette.cpp -o "$out"

@@ -35,5 +35,12 @@ int main() {
     assert(power.busy() && mock::digitalLevels[33] == LOW);
     power.update(9300);
     assert(!power.busy() && mock::digitalLevels[33] == HIGH);
+    PcPowerController dynamic;
+    assert(!dynamic.begin(0, 14));
+    assert(!dynamic.begin(19, 14));
+    mock::digitalLevels[13] = LOW;
+    assert(dynamic.begin(14, 13));
+    assert(mock::digitalLevels[14] == HIGH);
+    assert(!dynamic.request(PcPowerController::Action::On, mock::currentMs));
     std::cout << "PASS: PC PWR_SW safe boot, state gating, pulses and force-off\n";
 }
