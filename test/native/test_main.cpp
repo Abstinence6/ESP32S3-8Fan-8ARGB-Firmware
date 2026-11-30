@@ -247,5 +247,28 @@ int main() {
     assert(Serial.out.find("OK TYPE_SAVED") != std::string::npos);
     assert(Serial.out.find("TYPE=3 RPM_OK=1") != std::string::npos);
 
+    Serial.out.clear();
+    Serial.send("VERSION?\n");
+    console.poll();
+    assert(Serial.out.find("FXLAYOUT=18")!=std::string::npos);
+    const std::string geometry=" 100 200 400 200 100 200 100 200 100 200 100 200 100 200 100 200";
+    const std::string spatialSet="FXGROUP SET 1 11 0 0 0 1 0 0 0 255 0 0 3 64 0 2 1 2 0 0 0 0 0 0 0 0";
+    Serial.out.clear();
+    Serial.send(spatialSet+"\n"); // incomplete geometry must not start anything
+    console.poll();
+    assert(Serial.out.find("ERR arguments")!=std::string::npos);
+    assert(leds.groupActiveMask(1)==0);
+    Serial.out.clear();
+    Serial.send(spatialSet+geometry+"\nFXGROUP? 1\n");
+    console.poll();
+    assert(Serial.out.find("OK FXGROUP")!=std::string::npos);
+    assert(Serial.out.find("XY=100,200,400,200,100,200")!=std::string::npos);
+    assert(leds.groupActiveMask(1)==3);
+    assert(leds.group(1).xy[1][0]==400);
+    Serial.out.clear();
+    Serial.send(spatialSet+" 0 200 400 200 100 200 100 200 100 200 100 200 100 200 100 200\n");
+    console.poll();
+    assert(Serial.out.find("ERR FXGROUP")!=std::string::npos);
+    assert(leds.group(1).xy[0][0]==100); // invalid write leaves old active scene
     std::cout << "PASS: PWM, RPM, ARGB, serial, curves, NVS, calibration, fan types\n";
 }

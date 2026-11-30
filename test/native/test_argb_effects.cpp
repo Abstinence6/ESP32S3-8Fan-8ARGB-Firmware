@@ -1,4 +1,5 @@
 #include <cassert>
+#include <cstddef>
 #include <iostream>
 #include "Arduino.h"
 #include "Preferences.h"
@@ -175,5 +176,31 @@ int main() {
     assert(restored.groupActiveMask(1)==2);
     assert(restored.stopGroup(1));
     assert(restored.groupActiveMask(1)==0);
+    // Recreate the original v1 NVS ABI and ensure explicit migration keeps
+    // the old effect, channel order, rotation, and boot preference.
+    struct OldStore {
+        uint32_t magic=0x47525031UL;
+        argbeffects::LegacyGroup groups[8]={};
+        uint8_t boot=0;
+        uint32_t crc=0;
+    } old={};
+    old.groups[2].count=1;old.groups[2].channels[0]=4;
+    old.groups[2].rotation[3]=135;old.groups[2].scene.pattern=7;
+    old.boot=1U<<2;
+    old.crc=2166136261UL;
+    const auto* raw=reinterpret_cast<const uint8_t*>(&old);
+    for(size_t i=0;i<offsetof(OldStore,crc);++i){old.crc^=raw[i];old.crc*=16777619UL;}
+    assert(prefs.putBytes("groups",&old,sizeof(old))==sizeof(old));
+    const size_t oldWrites=Preferences::writeCount();
+    ArgbController migrated;
+    assert(migrated.begin());
+    assert(Preferences::writeCount()==oldWrites);
+    assert(migrated.groupActiveMask(3)==8 && migrated.groupBoot(3));
+    assert(migrated.group(3).rotation[3]==135 && migrated.group(3).scene.pattern==7);
+    assert(migrated.saveGroup(3,true));
+    assert(Preferences::writeCount()==oldWrites+1);
+    ArgbController migratedAgain;
+    assert(migratedAgain.begin());
+    assert(migratedAgain.groupActiveMask(3)==8 && migratedAgain.group(3).rotation[3]==135);
     std::cout << "PASS: native ARGB effects, groups, rotation, NVS and safety overlay\n";
 }
