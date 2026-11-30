@@ -13,13 +13,14 @@ class MqttBridge;
 #include "TemperaturePaletteSettings.h"
 #include "OfflineProfiles.h"
 #include "AirflowAssistant.h"
+#include "PortableMetadata.h"
 
 class SerialConsole {
 public:
     SerialConsole(Stream& serial, FanController& fans, ArgbController& leds, CoolingController& cooling, NetworkRgbBridge* wifi = nullptr, MqttBridge* mqtt = nullptr, PcPowerController* pc = nullptr, HardwareTemperature* hw = nullptr, TemperatureArgbSettings* temperatureArgb = nullptr, TemperaturePaletteSettings* temperaturePalette = nullptr, OfflineProfiles* profiles = nullptr, AirflowAssistant* airflow = nullptr);
     void begin();
     void poll();
-    void resetInput() {size_=0;discardingLongLine_=false;resetBinary();}
+    void resetInput() {size_=0;discardingLongLine_=false;resetBinary();metadata_.cancel();}
 
 private:
     enum class RxState : uint8_t { Text, Sync, Channel, CountLo, CountHi, Pixels, CrcLo, CrcHi, Discard };
@@ -51,6 +52,7 @@ private:
     TemperaturePaletteSettings* temperaturePalette_;
     OfflineProfiles* profiles_;
     AirflowAssistant* airflow_;
+    PortableMetadata metadata_;
     bool selfTestActive_ = false;
     uint32_t selfTestStartMs_ = 0;
     uint32_t selfTestBasePulses_[board::kChannelCount] = {};

@@ -17,6 +17,7 @@ SerialConsole::SerialConsole(Stream& serial, FanController& fans, ArgbController
     : serial_(serial), fans_(fans), leds_(leds), cooling_(cooling), wifi_(wifi), mqtt_(mqtt), pc_(pc), hw_(hw), temperatureArgb_(temperatureArgb), temperaturePalette_(temperaturePalette), profiles_(profiles), airflow_(airflow) {}
 
 void SerialConsole::begin() {
+    if(!metadata_.begin())serial_.println(F("WARN: portable metadata NVS unavailable or corrupt"));
     if(!standby_.begin(millis()))serial_.println(F("WARN: PC standby NVS unavailable or corrupt; disabled"));
     serial_.println(F("8Fan/8ARGB ready | protocol v8 | type HELP"));
 }
@@ -196,6 +197,70 @@ void SerialConsole::handleLine(char* line) {
     auto next = [&save]() -> char* { return strtok_r(nullptr, " \t", &save); };
     auto noMore = [&next]() -> bool { return next() == nullptr; };
     auto error = [this]() { serial_.println(F("ERR arguments | type HELP")); };
+
+    // Bounded chunks keep the existing 240-byte ASCII receive buffer.
+    // Only this opaque snapshot is stored: no runtime control state changes.
+    if (!strcmp(command,"META?") || !strcmp(command,"META")) {
+        auto fail=[this](){serial_.println(F("ERR META invalid/conflict/NVS"));};
+        if (!metadata_.ready()) { fail();return; }
+        const uint32_t now=millis();
+        metadata_.expire(now);
+        if (!strcmp(command,"META?")) {
+            if (!noMore()) { fail();return; }
+            serial_.print(F("META STATE "));serial_.print(metadata_.size());
+            serial_.print(F(" "));serial_.println(metadata_.crc());return;
+        }
+        const char* op=next();
+        if (!op) { fail();return; }
+        uint32_t crc=0;
+        if (!strcmp(op,"BEGIN")) {
+            uint32_t base=0;uint16_t n=0;
+            if (!parseU32(next(),UINT32_MAX,base) ||
+                !parseU16(next(),PortableMetadata::Capacity,n) ||
+                !parseU32(next(),UINT32_MAX,crc) || !noMore() ||
+                !metadata_.start(base,n,crc,now)) { fail();return; }
+            serial_.print(F("META ACK "));serial_.print(crc);serial_.println(F(" 0"));return;
+        }
+        if (!parseU32(next(),UINT32_MAX,crc)) { fail();return; }
+        if (!strcmp(op,"CANCEL")) {
+            if (!noMore()) { fail();return; }
+            metadata_.cancel(crc);serial_.println(F("OK META_CANCEL"));return;
+        }
+        if (!strcmp(op,"COMMIT")) {
+            if (!noMore() || !metadata_.commit(crc,now)) { fail();return; }
+            serial_.print(F("OK META_SAVED "));serial_.println(crc);return;
+        }
+        uint16_t offset=0;
+        if (!parseU16(next(),PortableMetadata::Capacity,offset)) { fail();return; }
+        if (!strcmp(op,"READ")) {
+            if (!noMore() || crc!=metadata_.crc() || offset>=metadata_.size()) { fail();return; }
+            const uint16_t remain=metadata_.size()-offset;
+            const uint16_t count=remain<PortableMetadata::ChunkSize?remain:PortableMetadata::ChunkSize;
+            char hex[2*PortableMetadata::ChunkSize+1]={};
+            static const char digits[]="0123456789ABCDEF";
+            for(uint16_t i=0;i<count;++i) {
+                const uint8_t b=metadata_.data()[offset+i];
+                hex[2*i]=digits[b>>4U];hex[2*i+1]=digits[b&15U];
+            }
+            serial_.print(F("META DATA "));serial_.print(crc);serial_.print(F(" "));
+            serial_.print(offset);serial_.print(F(" "));serial_.println(hex);return;
+        }
+        if (!strcmp(op,"CHUNK")) {
+            const char* hex=next();
+            const size_t n=hex?strlen(hex):0;
+            if (!n || n%2 || n>2*PortableMetadata::ChunkSize || !noMore()) { fail();return; }
+            uint8_t bytes[PortableMetadata::ChunkSize];
+            for(size_t i=0;i<n/2;++i) {
+                const int hi=configwire::nibble(hex[2*i]),lo=configwire::nibble(hex[2*i+1]);
+                if(hi<0||lo<0) { fail();return; }
+                bytes[i]=static_cast<uint8_t>((hi<<4)|lo);
+            }
+            if(!metadata_.append(crc,offset,bytes,static_cast<uint16_t>(n/2),now)) { fail();return; }
+            serial_.print(F("META ACK "));serial_.print(crc);serial_.print(F(" "));
+            serial_.println(offset+n/2);return;
+        }
+        fail();return;
+    }
 
 #if FANARGB_LAN_OTA
     if(!strcmp(command,"WEB?")) {
@@ -591,6 +656,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXLAYOUT="));serial_.print(argbeffects::kMaxLayout);
         serial_.print(F(" IDENTIFY=1 LEDCAL=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FAN_FLOOR=1 FXMAX="));serial_.print(argbeffects::kPatternCount);
         serial_.print(F(" FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1 HA_GROUP=1 HA_MASTER=1 PCSTBY=1"));
+        serial_.print(F(" META_NVS=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
@@ -1781,6 +1847,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("TPAL? <ch> | TPAL SET <ch> <count> <temp> <r> <g> <b> ... (4..8 points)"));
     serial_.println(F("TARGB? <ch> | TARGB BEGIN <ch> | SOURCE <hex> | GROUP <hex> | RANGE <low> <high> <bright> | COMMIT | CANCEL"));
     serial_.println(F("VERSION? | HTEMP? | HTLIST? | HTSCAN | HTMAP? <ch> | HTMAP <ch> AUTO|ROMHEX"));
+    serial_.println(F("META? | META READ <crc> <offset> | META BEGIN <base> <size> <crc> | META CHUNK <crc> <offset> <hex> | META COMMIT <crc> | META CANCEL <crc>"));
     serial_.println(F("FANPWM? | FANPWM <Hz> (LEDC limits from FANPWM?; all fans; saves NVS, clears RPM calibration/PID)"));
     serial_.println(F("RESON? <ch> | RESON <ch> <low1> <high1> <low2> <high2> (0 0 disables a band)"));
     serial_.println(F("HTMODE? <ch> | HTMODE <ch> PC|LOCAL|BACKUP"));

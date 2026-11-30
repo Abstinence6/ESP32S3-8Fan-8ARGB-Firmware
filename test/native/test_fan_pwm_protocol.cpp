@@ -17,12 +17,28 @@ int main() {
     CoolingController cooling(fans, Serial);
     assert(cooling.begin());
     SerialConsole console(Serial, fans, leds, cooling);
+    console.begin();
     const auto command = [&console](const std::string& input) {
         Serial.out.clear();
         Serial.send(input + "\n");
         console.poll();
         return Serial.out;
     };
+    // Metadata is chunked, checksummed and separate from cooling state.
+    assert(command("VERSION?").find(" META_NVS=1") != std::string::npos);
+    const size_t beforeMeta = Preferences::writeCount();
+    assert(command("META?") == "META STATE 0 0\n");
+    assert(command("META BEGIN 0 9 3421780262") == "META ACK 3421780262 0\n");
+    assert(command("META CHUNK 3421780262 0 31323334") == "META ACK 3421780262 4\n");
+    assert(command("META CHUNK 3421780262 4 3536373839") == "META ACK 3421780262 9\n");
+    assert(Preferences::writeCount() == beforeMeta);
+    assert(command("META COMMIT 3421780262") == "OK META_SAVED 3421780262\n");
+    assert(Preferences::writeCount() == beforeMeta+1);
+    assert(command("META?") == "META STATE 9 3421780262\n");
+    assert(command("META READ 3421780262 0") == "META DATA 3421780262 0 313233343536373839\n");
+    assert(command("META BEGIN 0 9 3421780262").find("ERR META")==0);
+    assert(Preferences::writeCount() == beforeMeta+1);
+
     // Separate persistent reserve command, no artificial 70% lower bound.
     assert(command("VERSION?").find(" FALLBACK_CH=1") != std::string::npos);
     assert(command("FALLBACKCH 1 0") == "OK FALLBACKCH_SAVED\n");
