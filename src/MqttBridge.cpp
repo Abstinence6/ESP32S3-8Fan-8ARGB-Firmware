@@ -1,6 +1,7 @@
 #include "MqttBridge.h"
 #include "ConfigWire.h"
 #include "ArgbEffectCatalog.h"
+#include "PinMapSettings.h"
 #include <ctype.h>
 #include <stddef.h>
 #include <initializer_list>
