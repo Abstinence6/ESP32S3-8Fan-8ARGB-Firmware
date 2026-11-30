@@ -97,7 +97,7 @@ int main() {
                 argbeffects::sample(s,p,256,0,a);
                 argbeffects::sample(s,p,256,0,b);
                 assert(a[0]==b[0] && a[1]==b[1] && a[2]==b[2]);
-                argbeffects::sample(s,p,256,1600,c);
+                argbeffects::sample(s,p,256,1760,c);
                 animated|=a[0]!=c[0]||a[1]!=c[1]||a[2]!=c[2];
             }
             assert(animated);
