@@ -10,6 +10,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Browser layout and Python schema interoperability
+        run: node test/web/test_layout.mjs
       - name: Host-side firmware smoke tests
         run: bash test/native/run.sh
       - name: Python protocol and sensor unit tests

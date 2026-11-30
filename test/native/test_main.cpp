@@ -337,24 +337,29 @@ int main() {
     assert(Serial.out.find("MODE=30")!=std::string::npos);
     assert(leds.group(1).layout==24 && leds.group(1).scene.pattern==30);
     {
-        const char* key="0123456789abcdef0123456789abcdef";
+        const char* host="192.168.1.80:8080";
         webcontrol::Action action;
-        auto parse=[&](const std::string& s){return webcontrol::parseRequest(s.c_str(),s.size(),key,action);};
-        assert(parse("GET / HTTP/1.1\r\nHost: esp\r\n\r\n")==webcontrol::Request::Page);
-        assert(parse("GET /api/state HTTP/1.1\r\n\r\n")==webcontrol::Request::Unauthorized);
-        const std::string auth=std::string("Authorization: Bearer ")+key+"\r\n";
-        assert(parse("GET /api/state HTTP/1.1\r\n"+auth+"\r\n")==webcontrol::Request::State);
+        auto parse=[&](const std::string& s){return webcontrol::parseRequest(s.c_str(),s.size(),host,action);};
+        const std::string h=std::string("Host: ")+host+"\r\n";
+        const std::string local="X-FanARGB-Local: 1\r\n";
+        assert(parse("GET / HTTP/1.1\r\n"+h+"\r\n")==webcontrol::Request::Page);
+        assert(parse("GET /api/state HTTP/1.1\r\n"+h+"\r\n")==webcontrol::Request::State);
+        assert(parse("GET /api/state HTTP/1.1\r\nHost: attacker.example\r\n\r\n")==webcontrol::Request::Forbidden);
         const std::string body="group/1/effect/set=30";
-        const std::string post="POST /api/action HTTP/1.1\r\n"+auth+"Content-Length: "+std::to_string(body.size())+"\r\n\r\n";
+        const std::string post="POST /api/action HTTP/1.1\r\n"+h+local+"Content-Length: "+std::to_string(body.size())+"\r\n\r\n";
         assert(parse(post+body.substr(0,5))==webcontrol::Request::Pending);
         assert(parse(post+body)==webcontrol::Request::Action);
         assert(!strcmp(action.topic,"group/1/effect/set")&&!strcmp(action.payload,"30"));
+        assert(parse("POST /api/action HTTP/1.1\r\n"+h+"Content-Length: "+std::to_string(body.size())+"\r\n\r\n"+body)==webcontrol::Request::Forbidden);
+        const std::string meta="META CHUNK 3421780262 0 31323334";
+        assert(parse("POST /api/meta HTTP/1.1\r\n"+h+local+"Content-Length: "+std::to_string(meta.size())+"\r\n\r\n"+meta)==webcontrol::Request::Metadata);
+        assert(!strcmp(action.metadata,meta.c_str()));
         assert(!webcontrol::allowedTopic("pc/set"));
         assert(!webcontrol::allowedTopic("fan/1/temp/set"));
         assert(!webcontrol::allowedTopic("group/9/set"));
         assert(parse(post+body+"x")==webcontrol::Request::Invalid);
-        assert(parse("GET /api/state HTTP/1.1\r\n"+auth+auth+"\r\n")==webcontrol::Request::Invalid);
-        assert(parse("GET /api/state HTTP/1.1\r\n"+auth+"Transfer-Encoding: chunked\r\n\r\n")==webcontrol::Request::Invalid);
+        assert(parse("GET /api/state HTTP/1.1\r\n"+h+h+"\r\n")==webcontrol::Request::Invalid);
+        assert(parse("GET /api/state HTTP/1.1\r\n"+h+"Transfer-Encoding: chunked\r\n\r\n")==webcontrol::Request::Invalid);
     }
     std::cout << "PASS: PWM, RPM, ARGB, serial, curves, NVS, calibration, fan types\n";
 }

@@ -1,4 +1,5 @@
 #include "PortableMetadata.h"
+#include "MetadataWire.h"
 #include <cassert>
 #include <iostream>
 #include <string>
@@ -48,5 +49,27 @@ int main() {
     assert(corrupt.putBytes("snapshot",data(first),first.size())==first.size());
     PortableMetadata d;
     assert(!d.begin() && !d.ready() && !d.start(0,first.size(),c1,0));
+    // Separate console and web transfer owners share one NVS revision.
+    Preferences::reset();
+    PortableMetadata shared;
+    assert(shared.begin());
+    char response[metadatawire::ResponseCapacity];
+    const auto call=[&](const char* line,PortableMetadata::Owner owner) {
+        char cmd[240]={};strcpy(cmd,line);
+        return metadatawire::executeLine(shared,cmd,1,owner,response);
+    };
+    using Owner=PortableMetadata::Owner;
+    assert(call("META BEGIN 0 9 3421780262",Owner::Web));
+    assert(!call("META CHUNK 3421780262 0 313233343536373839",Owner::Console));
+    shared.cancelOwner(Owner::Console);
+    assert(call("META CHUNK 3421780262 0 313233343536373839",Owner::Web));
+    assert(!call("META COMMIT 3421780262",Owner::Console));
+    assert(call("META COMMIT 3421780262",Owner::Web));
+    assert(!strcmp(response,"OK META_SAVED 3421780262"));
+    assert(call("META READ 3421780262 0",Owner::Console));
+    assert(!strcmp(response,"META DATA 3421780262 0 313233343536373839"));
+    assert(!call("META BEGIN 0 9 3421780262",Owner::Console));
+    assert(!call("META BEGIN +3421780262 9 3421780262",Owner::Console));
+    assert(!call("META BEGIN 3421780262 4097 1",Owner::Console));
     std::cout<<"Portable metadata NVS tests passed\n";
 }

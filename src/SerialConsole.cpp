@@ -1,4 +1,5 @@
 #include "SerialConsole.h"
+#include "MetadataWire.h"
 #include "FirmwareBuild.h"
 #include "LanOta.h"
 #include "LanControl.h"
@@ -198,68 +199,11 @@ void SerialConsole::handleLine(char* line) {
     auto noMore = [&next]() -> bool { return next() == nullptr; };
     auto error = [this]() { serial_.println(F("ERR arguments | type HELP")); };
 
-    // Bounded chunks keep the existing 240-byte ASCII receive buffer.
-    // Only this opaque snapshot is stored: no runtime control state changes.
+    // Both transports execute the same metadata transaction parser.
     if (!strcmp(command,"META?") || !strcmp(command,"META")) {
-        auto fail=[this](){serial_.println(F("ERR META invalid/conflict/NVS"));};
-        if (!metadata_.ready()) { fail();return; }
-        const uint32_t now=millis();
-        metadata_.expire(now);
-        if (!strcmp(command,"META?")) {
-            if (!noMore()) { fail();return; }
-            serial_.print(F("META STATE "));serial_.print(metadata_.size());
-            serial_.print(F(" "));serial_.println(metadata_.crc());return;
-        }
-        const char* op=next();
-        if (!op) { fail();return; }
-        uint32_t crc=0;
-        if (!strcmp(op,"BEGIN")) {
-            uint32_t base=0;uint16_t n=0;
-            if (!parseU32(next(),UINT32_MAX,base) ||
-                !parseU16(next(),PortableMetadata::Capacity,n) ||
-                !parseU32(next(),UINT32_MAX,crc) || !noMore() ||
-                !metadata_.start(base,n,crc,now)) { fail();return; }
-            serial_.print(F("META ACK "));serial_.print(crc);serial_.println(F(" 0"));return;
-        }
-        if (!parseU32(next(),UINT32_MAX,crc)) { fail();return; }
-        if (!strcmp(op,"CANCEL")) {
-            if (!noMore()) { fail();return; }
-            metadata_.cancel(crc);serial_.println(F("OK META_CANCEL"));return;
-        }
-        if (!strcmp(op,"COMMIT")) {
-            if (!noMore() || !metadata_.commit(crc,now)) { fail();return; }
-            serial_.print(F("OK META_SAVED "));serial_.println(crc);return;
-        }
-        uint16_t offset=0;
-        if (!parseU16(next(),PortableMetadata::Capacity,offset)) { fail();return; }
-        if (!strcmp(op,"READ")) {
-            if (!noMore() || crc!=metadata_.crc() || offset>=metadata_.size()) { fail();return; }
-            const uint16_t remain=metadata_.size()-offset;
-            const uint16_t count=remain<PortableMetadata::ChunkSize?remain:PortableMetadata::ChunkSize;
-            char hex[2*PortableMetadata::ChunkSize+1]={};
-            static const char digits[]="0123456789ABCDEF";
-            for(uint16_t i=0;i<count;++i) {
-                const uint8_t b=metadata_.data()[offset+i];
-                hex[2*i]=digits[b>>4U];hex[2*i+1]=digits[b&15U];
-            }
-            serial_.print(F("META DATA "));serial_.print(crc);serial_.print(F(" "));
-            serial_.print(offset);serial_.print(F(" "));serial_.println(hex);return;
-        }
-        if (!strcmp(op,"CHUNK")) {
-            const char* hex=next();
-            const size_t n=hex?strlen(hex):0;
-            if (!n || n%2 || n>2*PortableMetadata::ChunkSize || !noMore()) { fail();return; }
-            uint8_t bytes[PortableMetadata::ChunkSize];
-            for(size_t i=0;i<n/2;++i) {
-                const int hi=configwire::nibble(hex[2*i]),lo=configwire::nibble(hex[2*i+1]);
-                if(hi<0||lo<0) { fail();return; }
-                bytes[i]=static_cast<uint8_t>((hi<<4)|lo);
-            }
-            if(!metadata_.append(crc,offset,bytes,static_cast<uint16_t>(n/2),now)) { fail();return; }
-            serial_.print(F("META ACK "));serial_.print(crc);serial_.print(F(" "));
-            serial_.println(offset+n/2);return;
-        }
-        fail();return;
+        char reply[metadatawire::ResponseCapacity];
+        metadatawire::execute(metadata_,command,save,millis(),PortableMetadata::Owner::Console,reply);
+        serial_.println(reply);return;
     }
 
 #if FANARGB_LAN_OTA
@@ -269,11 +213,10 @@ void SerialConsole::handleLine(char* line) {
     }
     if(!strcmp(command,"WEB")) {
         const char* op=next();
-        const char* key=op&&!strcmp(op,"KEY")?next():nullptr;
         if(lancontrol::transport().active()||cooling_.calibrationActive()||!op||!noMore()||
-           (strcmp(op,"OFF")&&strcmp(op,"KEY"))||
-           !webcontrol::service().setKey(!strcmp(op,"OFF")?"OFF":key))
-            serial_.println(F("ERR WEB USB-only, key or NVS"));
+           (strcmp(op,"OFF")&&strcmp(op,"ON"))||
+           !webcontrol::service().setEnabled(!strcmp(op,"ON")))
+            serial_.println(F("ERR WEB USB-only or NVS"));
         else serial_.println(F("OK WEB"));
         return;
     }
@@ -664,6 +607,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" RESONANCE=1 FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" WEB_CONTROL="));serial_.print(FANARGB_LAN_OTA);
+        serial_.print(F(" WEB_KEYLESS="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_API="));serial_.print(FANARGB_LAN_OTA?2:0);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
         serial_.print(F(" FANMASK=")); serial_.print(pinmap::fanMask());

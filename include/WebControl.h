@@ -3,14 +3,15 @@
 #if FANARGB_LAN_OTA
 #include "MqttBridge.h"
 #include "WebRequest.h"
+#include "PortableMetadata.h"
 namespace webcontrol {
 class Service {
 public:
     bool begin();
-    bool setKey(const char* value);
+    bool setEnabled(bool enabled);
     void status(Stream& out) const;
     void suspend();
-    void poll(FanController&,CoolingController&,ArgbController&,MqttBridge&,uint32_t now);
+    void poll(FanController&,CoolingController&,ArgbController&,MqttBridge&,PortableMetadata&,uint32_t now);
 private:
     void drop();
     void reply(const char* status,const char* content,const char* type);
@@ -19,7 +20,7 @@ private:
     WiFiServer server_{8080};
     WiFiClient client_;
     bool ready_=false,listening_=false;
-    char key_[33]={};
+    bool enabled_=false;
     uint8_t phase_=0;
     uint32_t started_=0;
     char request_[2048]={},response_[4096]={},headers_[640]={};

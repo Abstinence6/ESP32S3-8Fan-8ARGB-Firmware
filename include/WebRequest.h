@@ -5,13 +5,8 @@
 #include <strings.h>
 
 namespace webcontrol {
-enum class Request {Pending, Invalid, Unauthorized, Page, State, Action};
-struct Action {char topic[48]={};char payload[48]={};};
-inline bool validKey(const char* key) {
-    if(!key||strlen(key)!=32)return false;
-    for(size_t i=0;i<32;++i)if(!((key[i]>='0'&&key[i]<='9')||(key[i]>='a'&&key[i]<='f')))return false;
-    return true;
-}
+enum class Request {Pending, Invalid, Forbidden, Page, State, Action, Metadata};
+struct Action {char topic[48]={};char payload[48]={};char metadata[240]={};};
 inline bool allowedTopic(const char* p) {
     if(!p)return false;
     const bool fan=!strncmp(p,"fan/",4),light=!strncmp(p,"light/",6),group=!strncmp(p,"group/",6);
@@ -23,8 +18,11 @@ inline bool allowedTopic(const char* p) {
     return !strcmp(p,"set")||!strcmp(p,"effect/set")||!strcmp(p,"brightness/set")||
         (group&&!strcmp(p,"speed/set"))||(light&&!strcmp(p,"rgb/set"));
 }
-inline Request parseRequest(const char* data,size_t size,const char* key,Action& action) {
-    if(!data||size>2047||memchr(data,0,size))return Request::Invalid;
+// No credential. Host must be the board's numeric IPv4:8080. POST requires
+// a non-simple public header, not a secret, so cross-site forms and fetch
+// cannot write through a browser (no CORS/OPTIONS support).
+inline Request parseRequest(const char* data,size_t size,const char* expectedHost,Action& action) {
+    if(!data||!expectedHost||size>2047||memchr(data,0,size))return Request::Invalid;
     const char* end=strstr(data,"\r\n\r\n");
     if(!end)return Request::Pending;
     const char* line=strstr(data,"\r\n");
@@ -34,8 +32,10 @@ inline Request parseRequest(const char* data,size_t size,const char* key,Action&
     const bool page=same("GET / HTTP/1.1")||same("GET / HTTP/1.0");
     const bool state=same("GET /api/state HTTP/1.1")||same("GET /api/state HTTP/1.0");
     const bool post=same("POST /api/action HTTP/1.1")||same("POST /api/action HTTP/1.0");
-    if(!page&&!state&&!post)return Request::Invalid;
-    bool authSeen=false,authorized=false,hasLength=false;
+    const bool meta=same("POST /api/meta HTTP/1.1")||same("POST /api/meta HTTP/1.0");
+    if(!page&&!state&&!post&&!meta)return Request::Invalid;
+    const bool writing=post||meta;
+    bool hostSeen=false,hostValid=false,headerSeen=false,localHeader=false,hasLength=false;
     size_t bodyLength=0;
     for(const char* p=line+2;p<end;p=line+2) {
         line=strstr(p,"\r\n");
@@ -44,40 +44,45 @@ inline Request parseRequest(const char* data,size_t size,const char* key,Action&
         if(!colon||colon==p)return Request::Invalid;
         const char* value=colon+1;
         while(value<line&&(*value==' '||*value=='\t'))++value;
-        const size_t nameLength=colon-p,valueLength=line-value;
-        if(nameLength==13&&!strncasecmp(p,"Authorization",13)) {
-            if(authSeen)return Request::Invalid;
-            authSeen=true;
-            if(valueLength==39&&!memcmp(value,"Bearer ",7)&&validKey(key)) {
-                unsigned diff=0;
-                for(size_t i=0;i<32;++i)diff|=static_cast<unsigned char>(value[7+i]^key[i]);
-                authorized=diff==0;
-            }
+        const char* valueEnd=line;
+        while(valueEnd>value&&(valueEnd[-1]==' '||valueEnd[-1]=='\t'))--valueEnd;
+        const size_t nameLength=colon-p,valueLength=valueEnd-value;
+        if(nameLength==4&&!strncasecmp(p,"Host",4)) {
+            if(hostSeen)return Request::Invalid;
+            hostSeen=true;hostValid=valueLength==strlen(expectedHost)&&!memcmp(value,expectedHost,valueLength);
+        } else if(nameLength==15&&!strncasecmp(p,"X-FanARGB-Local",15)) {
+            if(headerSeen)return Request::Invalid;
+            headerSeen=true;localHeader=valueLength==1&&*value=='1';
         } else if(nameLength==14&&!strncasecmp(p,"Content-Length",14)) {
             if(hasLength||!valueLength||valueLength>3)return Request::Invalid;
             hasLength=true;
-            for(const char* c=value;c<line;++c) {
+            for(const char* c=value;c<valueEnd;++c) {
                 if(*c<'0'||*c>'9')return Request::Invalid;
                 bodyLength=bodyLength*10U+(*c-'0');
             }
-            if(bodyLength>95)return Request::Invalid;
+            if(bodyLength>(meta?239U:95U))return Request::Invalid;
         } else if(nameLength==17&&!strncasecmp(p,"Transfer-Encoding",17))return Request::Invalid;
     }
     const char* body=end+4;
     const size_t headerLength=body-data;
-    if(!post&&bodyLength)return Request::Invalid;
-    if(post&&(!hasLength||!bodyLength))return Request::Invalid;
+    if(!writing&&bodyLength)return Request::Invalid;
+    if(writing&&(!hasLength||!bodyLength))return Request::Invalid;
     if(size<headerLength+bodyLength)return Request::Pending;
-    if(size!=headerLength+bodyLength)return Request::Invalid; // no pipelining
+    if(size!=headerLength+bodyLength)return Request::Invalid;
+    if(!hostValid||(writing&&!localHeader))return Request::Forbidden;
     if(page)return Request::Page;
-    if(!authorized)return Request::Unauthorized;
     if(state)return Request::State;
+    for(size_t i=0;i<bodyLength;++i)if(body[i]<32||body[i]>126)return Request::Invalid;
+    action={};
+    if(meta) {
+        if(!((bodyLength==5&&!memcmp(body,"META?",5))||(bodyLength>5&&!memcmp(body,"META ",5))))return Request::Invalid;
+        memcpy(action.metadata,body,bodyLength);return Request::Metadata;
+    }
     const char* equals=static_cast<const char*>(memchr(body,'=',bodyLength));
     if(!equals)return Request::Invalid;
     const size_t topicLength=equals-body,payloadLength=bodyLength-topicLength-1;
     if(!topicLength||topicLength>=sizeof(action.topic)||!payloadLength||payloadLength>=sizeof(action.payload))return Request::Invalid;
-    for(size_t i=0;i<bodyLength;++i)if(body[i]<32||body[i]>126)return Request::Invalid;
-    action={};memcpy(action.topic,body,topicLength);memcpy(action.payload,equals+1,payloadLength);
+    memcpy(action.topic,body,topicLength);memcpy(action.payload,equals+1,payloadLength);
     return allowedTopic(action.topic)?Request::Action:Request::Invalid;
 }
 }

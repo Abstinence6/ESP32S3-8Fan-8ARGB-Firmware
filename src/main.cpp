@@ -121,7 +121,7 @@ void loop() {
     if (lanota::service().poll(fans,cooling,pcPower,millis())) {
         lancontrol::transport().suspend();
         webcontrol::service().suspend();
-        console.resetInput();
+        console.resetInput();console.metadata().cancel();
 #if defined(ARDUINO_ARCH_ESP32)
         if (watchdogArmed) esp_task_wdt_reset();
 #endif
@@ -131,7 +131,7 @@ void loop() {
     static bool wasLan=false;
     lancontrol::transport().poll(millis());
     const bool lan=lancontrol::transport().active();
-    if(lan!=wasLan) {console.resetInput();wasLan=lan;}
+    if(lan!=wasLan) {console.resetInput();console.cancelMetadataTransfer();wasLan=lan;}
     if(lan) controlStream.discardUsb();
 #endif
     console.poll();
@@ -152,7 +152,7 @@ void loop() {
     wifiRgb.update(now);
     mqtt.update(now);
 #if FANARGB_LAN_OTA
-    webcontrol::service().poll(fans,cooling,leds,mqtt,millis());
+    webcontrol::service().poll(fans,cooling,leds,mqtt,console.metadata(),millis());
 #endif
     // Native visual sensors are sampled AFTER cooling/safety. They must never
     // change PWM, PID or the thermal watchdog. Unavailable readings expire.

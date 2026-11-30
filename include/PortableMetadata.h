@@ -8,6 +8,7 @@
 // cooling, GPIO configuration, PWM, effects or protection decisions.
 class PortableMetadata {
 public:
+    enum class Owner : uint8_t { Console, Web };
     static constexpr uint16_t Capacity = 4096;
     static constexpr uint16_t ChunkSize = 96;
     static constexpr uint32_t TimeoutMs = 15000;
@@ -41,25 +42,26 @@ public:
     uint32_t crc() const { return saved_.crc; }
     const uint8_t* data() const { return saved_.data; }
     void cancel() { active_=false;received_=0; }
+    void cancelOwner(Owner owner) { if(active_ && owner_==owner)cancel(); }
     void expire(uint32_t now) {
         if (active_ && now-last_>TimeoutMs) cancel();
     }
-    bool start(uint32_t base,uint16_t size,uint32_t crc,uint32_t now) {
+    bool start(uint32_t base,uint16_t size,uint32_t crc,uint32_t now,Owner owner=Owner::Console) {
         expire(now);
         if (!ready_ || active_ || base!=saved_.crc || !size || size>Capacity || !crc) return false;
         staged_.magic=Magic;staged_.version=1;staged_.size=size;staged_.crc=crc;
-        received_=0;last_=now;active_=true;return true;
+        received_=0;last_=now;active_=true;owner_=owner;return true;
     }
-    bool append(uint32_t crc,uint16_t offset,const uint8_t* bytes,uint16_t n,uint32_t now) {
+    bool append(uint32_t crc,uint16_t offset,const uint8_t* bytes,uint16_t n,uint32_t now,Owner owner=Owner::Console) {
         expire(now);
-        if (!active_ || crc!=staged_.crc || offset!=received_ ||
+        if (!active_ || owner_!=owner || crc!=staged_.crc || offset!=received_ ||
             !bytes || !n || n>ChunkSize || n>staged_.size-received_) return false;
         memcpy(staged_.data+received_,bytes,n);
         received_+=n;last_=now;return true;
     }
-    bool commit(uint32_t crc,uint32_t now) {
+    bool commit(uint32_t crc,uint32_t now,Owner owner=Owner::Console) {
         expire(now);
-        if (!active_ || crc!=staged_.crc) return false;
+        if (!active_ || owner_!=owner || crc!=staged_.crc) return false;
         if (received_!=staged_.size || crc32(staged_.data,staged_.size)!=crc) {
             cancel();return false;
         }
@@ -73,7 +75,7 @@ public:
         }
         memcpy(&saved_,&staged_,n);cancel();return true;
     }
-    void cancel(uint32_t crc) { if (active_ && staged_.crc==crc) cancel(); }
+    void cancel(uint32_t crc,Owner owner=Owner::Console) { if (active_ && owner_==owner && staged_.crc==crc) cancel(); }
 private:
     static constexpr uint32_t Magic=0x3141544dU; // MTA1
     struct Record {
@@ -89,4 +91,5 @@ private:
     uint16_t received_=0;
     uint32_t last_=0;
     bool ready_=false,active_=false;
+    Owner owner_=Owner::Console;
 };
