@@ -63,6 +63,7 @@ public:
     bool isReversed(uint8_t channel) const;
     uint16_t pixelCount(uint8_t channel) const;
     bool setBrightness(uint8_t channel, uint8_t brightness);
+    bool setRuntimeBrightness(uint8_t channel,uint8_t brightness);
     bool setPowerBudget(uint16_t milliamps);
     uint16_t powerBudget() const { return powerLimitMa_; }
     uint32_t estimatedFullCurrent() const;

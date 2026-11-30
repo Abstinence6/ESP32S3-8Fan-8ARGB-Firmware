@@ -759,6 +759,12 @@ bool ArgbController::setPowerBudget(uint16_t ma) {
 }
 bool ArgbController::isReversed(uint8_t ch) const { return ch < board::kChannelCount && reversed_[ch]; }
 uint16_t ArgbController::pixelCount(uint8_t ch) const { return ch < board::kChannelCount ? strips_[ch].numPixels() : 0; }
+bool ArgbController::setRuntimeBrightness(uint8_t ch,uint8_t value) {
+    if(!pinmap::argbEnabled(ch)||groupOwner_[ch])return false;
+    if(modes_[ch]==Mode::External||modes_[ch]==Mode::Reactive||modes_[ch]==Mode::Audio)return false;
+    if(modes_[ch]==Mode::Effect)effects_[ch].brightness=value;
+    brightness_[ch]=value;markDirty(ch);return true;
+}
 bool ArgbController::setBrightness(uint8_t ch, uint8_t value) {
     if (!pinmap::argbEnabled(ch)) return false;
     if (!pinmap::argbEnabled(ch)) return false;

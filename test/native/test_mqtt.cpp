@@ -92,6 +92,29 @@ int main() {
     assert(lights.getMode(1)==ArgbController::Mode::Audio);
     assert(fans.getPercent(0)==100);
 
+    const size_t rgbWrites=Preferences::writeCount();
+    assert(integrated.applyCommand((base+"/light/2/effect/set").c_str(),"Interference",2200));
+    assert(lights.effect(1).pattern==30);
+    assert(integrated.applyCommand((base+"/light/2/brightness/set").c_str(),"123",2200));
+    assert(lights.getBrightness(1)==123 && lights.effect(1).brightness==123);
+    assert(!integrated.applyCommand((base+"/light/2/brightness/set").c_str(),"256",2200));
+    assert(!integrated.applyCommand((base+"/group/1/set").c_str(),"ON",2200));
+    argbeffects::Group group;
+    group.count=2;group.channels[0]=1;group.channels[1]=2;
+    assert(lights.setGroup(1,group));
+    assert(integrated.applyCommand((base+"/group/1/effect/set").c_str(),"Dual comet",2200));
+    assert(lights.group(1).scene.pattern==19);
+    assert(integrated.applyCommand((base+"/group/1/brightness/set").c_str(),"92",2200));
+    assert(integrated.applyCommand((base+"/group/1/speed/set").c_str(),"10",2200));
+    assert(lights.group(1).scene.brightness==92&&lights.group(1).scene.speed==10);
+    assert(!integrated.applyCommand((base+"/light/1/brightness/set").c_str(),"42",2200));
+    assert(!integrated.applyCommand((base+"/group/1/speed/set").c_str(),"0",2200));
+    assert(integrated.applyCommand((base+"/group/1/set").c_str(),"OFF",2200));
+    assert(!integrated.applyCommand((base+"/group/1/speed/set").c_str(),"3",2200));
+    assert(integrated.applyCommand((base+"/group/1/set").c_str(),"ON",2200));
+    assert(lights.groupActiveMask(1)==3);
+    assert(Preferences::writeCount()==rgbWrites&&fans.getPercent(0)==100);
+
     // Stage multiple MQTT changes without mutating NVS or the active broker.
     const size_t beforeTxWrites = Preferences::writeCount();
     assert(afterReboot.txBegin());

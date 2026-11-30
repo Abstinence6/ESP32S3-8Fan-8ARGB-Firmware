@@ -1,5 +1,6 @@
 #include "MqttBridge.h"
 #include "ConfigWire.h"
+#include "ArgbEffectCatalog.h"
 #include <ctype.h>
 #include <stddef.h>
 #include <initializer_list>
@@ -84,7 +85,7 @@ bool MqttBridge::begin() {
 #if defined(ARDUINO_ARCH_ESP32)
     snprintf(baseTopic_, sizeof(baseTopic_), "esp32fan/%08lx",
              static_cast<unsigned long>(ESP.getEfuseMac() & 0xFFFFFFFFULL));
-    mqtt_.setBufferSize(1024);
+    mqtt_.setBufferSize(1536);
     mqtt_.setKeepAlive(15);
     mqtt_.setSocketTimeout(1); // never leave cooling unserved for a long broker stall
     mqtt_.setCallback([this](char* t, uint8_t* p, unsigned n) { receive(t, p, n); });
@@ -363,6 +364,33 @@ bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t n
         return leds_.setReactiveInput(static_cast<uint8_t>(25U+(*p-'1')),
                                       value, nowMs);
     }
+    if (!strncmp(p,"group/",6)) {
+        p+=6;
+        if(*p<'1'||*p>'8'||p[1]!='/')return false;
+        const uint8_t slot=*p-'0';
+        suffix=p+2;
+        if(!strcmp(suffix,"set")) {
+            if(!strcmp(payload,"OFF"))return leds_.stopGroup(slot);
+            if(!strcmp(payload,"ON"))return leds_.setGroup(slot,leds_.group(slot),350);
+            return false;
+        }
+        auto g=leds_.group(slot);
+        if(!argbeffects::validGroup(g))return false;
+        unsigned value=0;
+        if(!strcmp(suffix,"effect/set")) {
+            if(!strcmp(payload,"Off"))return leds_.stopGroup(slot);
+            uint8_t pattern=argbeffects::patternId(payload);
+            if(!pattern&&parseUInt(payload,argbeffects::kPatternCount,value))pattern=value;
+            if(!pattern)return false;
+            g.scene.pattern=pattern;
+        } else {
+            if(!leds_.fullGroupActive(slot))return false;
+            if(!strcmp(suffix,"brightness/set")&&parseUInt(payload,255,value))g.scene.brightness=value;
+            else if(!strcmp(suffix,"speed/set")&&parseUInt(payload,10,value)&&value>=1)g.scene.speed=value;
+            else return false;
+        }
+        return leds_.setGroup(slot,g,350); // RAM only
+    }
     if (!strncmp(p, "light/", 6)) {
         p += 6;
         if (*p < '1' || *p > '8' || p[1] != '/') return false;
@@ -380,7 +408,18 @@ bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t n
             if (!strcmp(payload,"EFFECT")) return leds_.startEffect(number);
             if (!strcmp(payload,"REACTIVE")) return leds_.startReactive(number);
             if (!strcmp(payload,"AUDIO")) return leds_.startAudio(number);
+            unsigned value=0;
+            uint8_t pattern=argbeffects::patternId(payload);
+            if(!pattern&&parseUInt(payload,argbeffects::kPatternCount,value))pattern=value;
+            if(pattern) {
+                auto scene=leds_.effect(number);scene.pattern=pattern;
+                return leds_.setEffect(number,scene);
+            }
             return false;
+        }
+        if(!strcmp(suffix,"brightness/set")) {
+            unsigned value=0;
+            return parseUInt(payload,255,value)&&leds_.setRuntimeBrightness(number,value);
         }
         if (!strcmp(suffix, "rgb/set")) {
             unsigned r = 0, g = 0, b = 0; char tail = 0;
@@ -433,6 +472,31 @@ void MqttBridge::publishStatus(uint8_t ch) {
         mode == ArgbController::Mode::Reactive ? "REACTIVE" :
         mode == ArgbController::Mode::Audio ? "AUDIO" : "UNKNOWN";
     mqtt_.publish(topic, modeText, true);
+    snprintf(topic,sizeof(topic),"%s/light/%u/state",baseTopic_,idx);
+    mqtt_.publish(topic,mode==ArgbController::Mode::Off?"OFF":"ON",true);
+    snprintf(topic,sizeof(topic),"%s/light/%u/brightness",baseTopic_,idx);
+    snprintf(payload,sizeof(payload),"%u",leds_.getBrightness(ch));mqtt_.publish(topic,payload,true);
+    snprintf(topic,sizeof(topic),"%s/light/%u/effect",baseTopic_,idx);
+    const char* effect=mode==ArgbController::Mode::Effect&&!leds_.groupOwner(ch)?
+        argbeffects::patternName(leds_.effect(ch).pattern):modeText;
+    mqtt_.publish(topic,effect,true);
+    snprintf(topic,sizeof(topic),"%s/light/%u/rgb",baseTopic_,idx);
+    uint8_t r=0,g=0,b=0;
+    if(leds_.solidColor(ch,r,g,b)) {
+        snprintf(payload,sizeof(payload),"%u,%u,%u",r,g,b);mqtt_.publish(topic,payload,true);
+    }
+    const auto& group=leds_.group(idx);
+    const uint8_t mask=leds_.groupActiveMask(idx);
+    snprintf(topic,sizeof(topic),"%s/group/%u/state",baseTopic_,idx);
+    mqtt_.publish(topic,mask?"ON":"OFF",true);
+    snprintf(topic,sizeof(topic),"%s/group/%u/effect",baseTopic_,idx);
+    mqtt_.publish(topic,mask?argbeffects::patternName(group.scene.pattern):"Off",true);
+    snprintf(topic,sizeof(topic),"%s/group/%u/brightness",baseTopic_,idx);
+    snprintf(payload,sizeof(payload),"%u",group.scene.brightness);mqtt_.publish(topic,payload,true);
+    snprintf(topic,sizeof(topic),"%s/group/%u/speed",baseTopic_,idx);
+    snprintf(payload,sizeof(payload),"%u",group.scene.speed);mqtt_.publish(topic,payload,true);
+    snprintf(topic,sizeof(topic),"%s/group/%u/mask",baseTopic_,idx);
+    snprintf(payload,sizeof(payload),"%u",mask);mqtt_.publish(topic,payload,true);
 #else
     (void)ch;
 #endif
@@ -440,7 +504,7 @@ void MqttBridge::publishStatus(uint8_t ch) {
 
 void MqttBridge::removeDiscovery(uint8_t channel) {
 #if defined(ARDUINO_ARCH_ESP32)
-    if (!connected() || channel > 10U) return;
+    if (!connected() || channel > 18U) return;
     const char* id = strchr(baseTopic_, '/');
     id = id ? id + 1 : "esp32s3";
     char topic[120];
@@ -471,6 +535,13 @@ void MqttBridge::removeDiscovery(uint8_t channel) {
             snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_airflow_%s/config", id, name);
             mqtt_.publish(topic, "", true);
         }
+    } else {
+        const unsigned slot=channel-10U;
+        snprintf(topic,sizeof(topic),"homeassistant/switch/%s_g%u/config",id,slot);mqtt_.publish(topic,"",true);
+        snprintf(topic,sizeof(topic),"homeassistant/select/%s_g%u_effect/config",id,slot);mqtt_.publish(topic,"",true);
+        for(const char* field:{"brightness","speed"}) {
+            snprintf(topic,sizeof(topic),"homeassistant/number/%s_g%u_%s/config",id,slot,field);mqtt_.publish(topic,"",true);
+        }
     }
 #else
     (void)channel;
@@ -478,7 +549,9 @@ void MqttBridge::removeDiscovery(uint8_t channel) {
 }
 void MqttBridge::publishDiscovery() {
 #if defined(ARDUINO_ARCH_ESP32)
-    char topic[120], payload[900];
+    char topic[120], payload[1400];
+    static constexpr char options[]="[\"Off\",\"Gradient\",\"Wave\",\"Breathe\",\"Chase\",\"Comet\",\"Scanner\",\"Rainbow drift\",\"Plasma\",\"Fire\",\"Sparkle\",\"Rain\",\"Gradient flow\",\"Ripple\",\"Starfield\",\"Color wipe\",\"Lava\",\"Aurora\",\"Noise\",\"Dual comet\",\"Collision\",\"Pulse train\",\"Color bands\",\"Theater chase\",\"Twinkle fade\",\"Fireflies\",\"Meteor shower\",\"Ocean\",\"Neon trail\",\"Color shift\",\"Interference\"]";
+    static constexpr char lightOptions[]="[\"RAINBOW\",\"REACTIVE\",\"AUDIO\",\"EFFECT\",\"Gradient\",\"Wave\",\"Breathe\",\"Chase\",\"Comet\",\"Scanner\",\"Rainbow drift\",\"Plasma\",\"Fire\",\"Sparkle\",\"Rain\",\"Gradient flow\",\"Ripple\",\"Starfield\",\"Color wipe\",\"Lava\",\"Aurora\",\"Noise\",\"Dual comet\",\"Collision\",\"Pulse train\",\"Color bands\",\"Theater chase\",\"Twinkle fade\",\"Fireflies\",\"Meteor shower\",\"Ocean\",\"Neon trail\",\"Color shift\",\"Interference\"]";
     const char* id = strchr(baseTopic_, '/');
     id = id ? id + 1 : "esp32s3";
     if (discoveryStep_ == board::kChannelCount) {
@@ -540,6 +613,38 @@ void MqttBridge::publishDiscovery() {
         }
         return;
     }
+    if(discoveryStep_>=11U&&discoveryStep_<=18U) {
+        const unsigned slot=discoveryStep_++-10U;
+        snprintf(topic,sizeof(topic),"homeassistant/switch/%s_g%u/config",id,slot);
+        snprintf(payload,sizeof(payload),
+            "{\"name\":\"ARGB Group %u\",\"unique_id\":\"%s_g%u\","
+            "\"command_topic\":\"%s/group/%u/set\",\"state_topic\":\"%s/group/%u/state\","
+            "\"availability_topic\":\"%s/availability\",\"retain\":false,"
+            "\"device\":{\"identifiers\":[\"%s\"]}}",
+            slot,id,slot,baseTopic_,slot,baseTopic_,slot,baseTopic_,id);
+        mqtt_.publish(topic,payload,true);
+        snprintf(topic,sizeof(topic),"homeassistant/select/%s_g%u_effect/config",id,slot);
+        snprintf(payload,sizeof(payload),
+            "{\"name\":\"ARGB Group %u Effect\",\"unique_id\":\"%s_g%u_effect\","
+            "\"command_topic\":\"%s/group/%u/effect/set\",\"state_topic\":\"%s/group/%u/effect\","
+            "\"options\":%s,\"retain\":false,\"availability_topic\":\"%s/availability\","
+            "\"device\":{\"identifiers\":[\"%s\"]}}",
+            slot,id,slot,baseTopic_,slot,baseTopic_,slot,options,baseTopic_,id);
+        mqtt_.publish(topic,payload,true);
+        for(const char* field:{"brightness","speed"}) {
+            const bool bright=!strcmp(field,"brightness");
+            snprintf(topic,sizeof(topic),"homeassistant/number/%s_g%u_%s/config",id,slot,field);
+            snprintf(payload,sizeof(payload),
+                "{\"name\":\"ARGB Group %u %s\",\"unique_id\":\"%s_g%u_%s\","
+                "\"command_topic\":\"%s/group/%u/%s/set\",\"state_topic\":\"%s/group/%u/%s\","
+                "\"min\":%u,\"max\":%u,\"step\":1,\"mode\":\"slider\",\"retain\":false,"
+                "\"availability_topic\":\"%s/availability\",\"device\":{\"identifiers\":[\"%s\"]}}",
+                slot,field,id,slot,field,baseTopic_,slot,field,baseTopic_,slot,field,
+                bright?0U:1U,bright?255U:10U,baseTopic_,id);
+            mqtt_.publish(topic,payload,true);
+        }
+        return;
+    }
     if (discoveryStep_ >= board::kChannelCount) return;
     const unsigned i = ++discoveryStep_;
     {
@@ -564,14 +669,18 @@ void MqttBridge::publishDiscovery() {
             i, id, i, baseTopic_, i, baseTopic_, baseTopic_, id);
         mqtt_.publish(topic, payload, true);
         snprintf(topic, sizeof(topic), "homeassistant/light/%s_l%u/config", id, i);
-        snprintf(payload, sizeof(payload),
+        snprintf(payload,sizeof(payload),
             "{\"name\":\"ARGB %u\",\"unique_id\":\"%s_l%u\","
-            "\"command_topic\":\"%s/light/%u/set\","
-            "\"rgb_command_topic\":\"%s/light/%u/rgb/set\","
-            "\"availability_topic\":\"%s/availability\","
-            "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\"}}",
-            i, id, i, baseTopic_, i, baseTopic_, i, baseTopic_, baseTopic_, id);
-        mqtt_.publish(topic, payload, true);
+            "\"command_topic\":\"%s/light/%u/set\",\"state_topic\":\"%s/light/%u/state\","
+            "\"rgb_command_topic\":\"%s/light/%u/rgb/set\",\"rgb_state_topic\":\"%s/light/%u/rgb\","
+            "\"brightness_command_topic\":\"%s/light/%u/brightness/set\","
+            "\"brightness_state_topic\":\"%s/light/%u/brightness\",\"brightness_scale\":255,"
+            "\"effect_command_topic\":\"%s/light/%u/effect/set\",\"effect_state_topic\":\"%s/light/%u/effect\","
+            "\"effect_list\":%s,\"retain\":false,\"availability_topic\":\"%s/availability\","
+            "\"device\":{\"identifiers\":[\"%s\"]}}",
+            i,id,i,baseTopic_,i,baseTopic_,i,baseTopic_,i,baseTopic_,i,
+            baseTopic_,i,baseTopic_,i,baseTopic_,i,baseTopic_,i,lightOptions,baseTopic_,id);
+        mqtt_.publish(topic,payload,true);
         snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_f%u_temp/config", id, i);
         snprintf(payload, sizeof(payload),
             "{\"name\":\"Fan %u Temperature\",\"unique_id\":\"%s_f%u_temp\","
@@ -615,7 +724,8 @@ void MqttBridge::update(uint32_t nowMs) {
         char topic[96];
         for (const char* wildcard : {"fan/+/set", "fan/+/power/set", "fan/+/mode/set",
                                      "fan/+/temp/set", "fan/+/temp2/set", "light/+/set",
-                                     "light/+/rgb/set", "light/+/effect/set",
+                                     "light/+/rgb/set", "light/+/effect/set", "light/+/brightness/set",
+                                     "group/+/set", "group/+/effect/set", "group/+/brightness/set", "group/+/speed/set",
                                      "reactive/+/set"}) {
             snprintf(topic, sizeof(topic), "%s/%s", baseTopic_, wildcard);
             mqtt_.subscribe(topic);
@@ -638,11 +748,11 @@ void MqttBridge::update(uint32_t nowMs) {
     mqtt_.loop();
     // Limit HA discovery traffic: three retained configs per 300 ms visit.
     if (nowMs - lastDiscoveryMs_ >= 300U) {
-        if (!discoveryEnabled_ && discoveryCleanupStep_ <= 10U) {
+        if (!discoveryEnabled_ && discoveryCleanupStep_ <= 18U) {
             lastDiscoveryMs_ = nowMs;
             removeDiscovery(discoveryCleanupStep_++);
         } else if (discoveryEnabled_ &&
-            discoveryStep_ < 11U) {
+            discoveryStep_ < 19U) {
             lastDiscoveryMs_ = nowMs;
             publishDiscovery();
         }
