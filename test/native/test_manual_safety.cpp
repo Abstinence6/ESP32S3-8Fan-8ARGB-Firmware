@@ -52,5 +52,27 @@ int main() {
     assert(cooling.setManual(0, 10));
     assert(fans.getPercent(0) == 100);
     assert(cooling.setFallbackPwm(100));
+    // Independent 0..100 preferences; a configured low reserve never bypasses
+    // the existing emergency guards, even when the PC is disconnected.
+    assert(cooling.setFallbackPwm(0, 0));
+    assert(cooling.setFallbackPwm(1, 37));
+    assert(cooling.setFallbackPwm(7, 100));
+    assert(cooling.fallbackPwm(0) == 0);
+    assert(cooling.fallbackPwm(1) == 37);
+    assert(cooling.fallbackPwm(2) == 100);
+    assert(!cooling.setFallbackPwm(8, 50));
+    assert(!cooling.setFallbackPwm(0, 101));
+    Preferences::failNextWrite();
+    assert(!cooling.setFallbackPwm(1, 42));
+    assert(cooling.fallbackPwm(1) == 37);
+    assert(cooling.setManual(0, 0));
+    assert(fans.getPercent(0) == 100);
+    FanController rebootFans;
+    assert(rebootFans.begin());
+    CoolingController reboot(rebootFans, Serial);
+    assert(reboot.begin());
+    assert(reboot.fallbackPwm(0) == 0);
+    assert(reboot.fallbackPwm(1) == 37);
+    assert(reboot.fallbackPwm(2) == 100);
     std::cout << "PASS: manual commands cannot bypass sensor, thermal or startup safety\n";
 }

@@ -502,7 +502,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(temperaturePalette_ ? 1 : 0);
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
-        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
+        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
@@ -1476,6 +1476,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" PPR=")); serial_.print(cooling_.pulsesPerRevolution(ch));
         serial_.print(F(" CRIT=")); serial_.print(cooling_.criticalTemperature(ch));
         serial_.print(F(" STALL=")); serial_.print(cooling_.stallThreshold(ch));
+        serial_.print(F(" FALLBACK=")); serial_.print(cooling_.fallbackPwm(ch));
         serial_.print(F(" PID=")); serial_.print(cooling_.closedLoop(ch) ? 1 : 0);
         serial_.print(F(" DUAL=")); serial_.print(cooling_.dualSensor(ch) ? 1 : 0);
         serial_.print(F(" CALIBRATED=")); serial_.print(cooling_.hasCalibration(ch) ? 1 : 0);
@@ -1504,6 +1505,15 @@ void SerialConsole::handleLine(char* line) {
     if (strcmp(command, "CLEARHISTORY") == 0) {
         if (!noMore() || !cooling_.clearHistory()) return error();
         serial_.println(F("OK")); return;
+    }
+    if (!strcmp(command, "FALLBACKCH")) {
+        uint8_t ch = 0, pwm = 0;
+        if (!parseByte(next(), board::kChannelCount, ch) || !ch ||
+            !parseByte(next(), 100, pwm) || !noMore() ||
+            !cooling_.setFallbackPwm(ch - 1, pwm)) {
+            serial_.println(F("ERR FALLBACKCH")); return;
+        }
+        serial_.println(F("OK FALLBACKCH_SAVED")); return;
     }
     if (!strcmp(command, "FALLBACK?")) {
         if (!noMore()) return error();
@@ -1629,7 +1639,8 @@ void SerialConsole::printHelp() {
     serial_.println(F("PPR <ch> 1..12 | CRIT <ch> 40..120 | STALL <ch> 0..3000"));
     serial_.println(F("FANCFG <ch> <ppr> <criticalC> <stallRpm> (one NVS record)"));
     serial_.println(F("TYPE? <ch> | TYPE <ch> 2|3 (no auto detection)"));
-    serial_.println(F("CONFIG <ch> | FAULTS | CLEARFAULT <ch> | CLEARHISTORY"));
+    serial_.println(F("CONFIG <ch> | FALLBACKCH <ch> <0..100>"));
+    serial_.println(F("FAULTS | CLEARFAULT <ch> | CLEARHISTORY"));
     serial_.println(F("LED <ch> <R> <G> <B> | ALLLED <R> <G> <B>"));
     serial_.println(F("OFF <ch> | ALLOFF | RAINBOW <ch> | BRIGHT <ch> <0..255> | IDENTIFY <ch>"));
     serial_.println(F("WIFI CONFIG? | WIFI SETHEX <ssidHex> <pskHex|KEEP|-> | WIFI OFF"));

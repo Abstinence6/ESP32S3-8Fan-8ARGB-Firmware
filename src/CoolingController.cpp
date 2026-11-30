@@ -168,14 +168,31 @@ bool CoolingController::writeFan(uint8_t ch, StoredFan& value) {
 bool CoolingController::begin() {
     initialized_ = false;
     if (!storage_.begin("cooling-v1", false)) return false;
-    // Separate versioned record; never change the existing fan NVS layout.
-    uint8_t reserve[3] = {};
-    fallbackPwm_ = 100;
-    if (storage_.getBytesLength("fallback-v1") == sizeof(reserve) &&
-        storage_.getBytes("fallback-v1", reserve, sizeof(reserve)) == sizeof(reserve) &&
-        reserve[0] == 1 && reserve[1] >= 70 && reserve[1] <= 100 &&
-        reserve[2] == static_cast<uint8_t>(reserve[1] ^ 0xffU))
-        fallbackPwm_ = reserve[1];
+    // A separate versioned record avoids changing the existing fan NVS ABI.
+    // Corrupt records fail closed to 100%. Only an absent v2 record can use
+    // the legacy common reserve; the first successful change persists v2.
+    memset(fallbackPwm_, 100, sizeof(fallbackPwm_));
+    uint8_t reserve[1 + 2 * board::kChannelCount] = {};
+    const size_t reserveLength = storage_.getBytesLength("fallback-v2");
+    if (reserveLength == sizeof(reserve) &&
+        storage_.getBytes("fallback-v2", reserve, sizeof(reserve)) == sizeof(reserve) &&
+        reserve[0] == 2) {
+        bool valid = true;
+        for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+            const uint8_t value = reserve[1 + ch];
+            if (value > 100 ||
+                reserve[1 + board::kChannelCount + ch] != static_cast<uint8_t>(value ^ 0xffU))
+                valid = false;
+        }
+        if (valid) memcpy(fallbackPwm_, reserve + 1, sizeof(fallbackPwm_));
+    } else if (!reserveLength) {
+        uint8_t legacy[3] = {};
+        if (storage_.getBytesLength("fallback-v1") == sizeof(legacy) &&
+            storage_.getBytes("fallback-v1", legacy, sizeof(legacy)) == sizeof(legacy) &&
+            legacy[0] == 1 && legacy[1] >= 70 && legacy[1] <= 100 &&
+            legacy[2] == static_cast<uint8_t>(legacy[1] ^ 0xffU))
+            memset(fallbackPwm_, legacy[1], sizeof(fallbackPwm_));
+    }
     StoredPwmFrequency pwm = {};
     pwmRecordValid_ = storage_.getBytesLength("pwm-hz") == sizeof(pwm) &&
         storage_.getBytes("pwm-hz", &pwm, sizeof(pwm)) == sizeof(pwm) &&
@@ -405,14 +422,48 @@ bool CoolingController::canSetManual(uint8_t ch, uint8_t pwm) const {
            fans_.canControl(ch, pwm);
 }
 
+uint8_t CoolingController::fallbackPwm(uint8_t ch) const {
+    return initialized_ && ch < board::kChannelCount ? fallbackPwm_[ch] : 100;
+}
+
+uint8_t CoolingController::fallbackPwm() const {
+    const uint8_t common = fallbackPwm(0);
+    for (uint8_t ch = 1; ch < board::kChannelCount; ++ch)
+        if (fallbackPwm(ch) != common) return 100;
+    return common;
+}
+
+bool CoolingController::writeFallbackPwm(const uint8_t* values) {
+    if (memcmp(values, fallbackPwm_, sizeof(fallbackPwm_)) == 0) return true;
+    uint8_t record[1 + 2 * board::kChannelCount] = {};
+    record[0] = 2;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        record[1 + ch] = values[ch];
+        record[1 + board::kChannelCount + ch] = static_cast<uint8_t>(values[ch] ^ 0xffU);
+    }
+    if (storage_.putBytes("fallback-v2", record, sizeof(record)) != sizeof(record)) return false;
+    memcpy(fallbackPwm_, values, sizeof(fallbackPwm_));
+    return true;
+}
+
+bool CoolingController::setFallbackPwm(uint8_t ch, uint8_t pwm) {
+    if (!initialized_ || calibrationActive() || !board::channelEnabled(ch) || pwm > 100)
+        return false;
+    // Preferences may be stored even on an interlocked board. Actual power
+    // continues to pass through the existing thermal and hardware guards.
+    uint8_t values[board::kChannelCount];
+    memcpy(values, fallbackPwm_, sizeof(values));
+    values[ch] = pwm;
+    return writeFallbackPwm(values);
+}
+
 bool CoolingController::setFallbackPwm(uint8_t pwm) {
+    // Keep the legacy wire command's historical validation for old clients.
     if (!initialized_ || calibrationActive() || pwm < 70 || pwm > 100) return false;
     if (pwm < 100 && !fans_.dcHardwareAvailable()) return false;
-    if (pwm == fallbackPwm_) return true;
-    const uint8_t record[3] = {1, pwm, static_cast<uint8_t>(pwm ^ 0xffU)};
-    if (storage_.putBytes("fallback-v1", record, sizeof(record)) != sizeof(record)) return false;
-    fallbackPwm_ = pwm;
-    return true;
+    uint8_t values[board::kChannelCount];
+    memset(values, pwm, sizeof(values));
+    return writeFallbackPwm(values);
 }
 
 uint8_t CoolingController::sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const {
@@ -420,7 +471,7 @@ uint8_t CoolingController::sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const 
     // valid cool readings. No stale sample is considered a fresh reading.
     // Never reduce the already applied cooling, and never relax startup,
     // overheat, stall or hardware interlock conditions.
-    if (fallbackPwm_ == 100 || !fans_.dcHardwareAvailable() || faultLatched_[ch] ||
+    if (fallbackPwm_[ch] == 100 || !fans_.dcHardwareAvailable() || faultLatched_[ch] ||
         (spinupUntilMs_[ch] && static_cast<int32_t>(spinupUntilMs_[ch] - nowMs) > 0) ||
         !gotTemp_[ch] || nowMs - lastTempMs_[ch] > kFallbackMaxAgeMs ||
         static_cast<uint32_t>(lastTemp_[ch]) + 100U >= saved_[ch].criticalC * 10U ||
@@ -428,7 +479,7 @@ uint8_t CoolingController::sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const 
          nowMs - lastTemp2Ms_[ch] > kFallbackMaxAgeMs ||
          static_cast<uint32_t>(lastTemp2_[ch]) + 100U >= saved_[ch].criticalC * 10U)))
         return 100;
-    uint8_t duty = fallbackPwm_;
+    uint8_t duty = fallbackPwm_[ch];
     if (fans_.getPercent(ch) > duty) duty = fans_.getPercent(ch);
     if (saved_[ch].minStart > duty) duty = saved_[ch].minStart;
     return duty;

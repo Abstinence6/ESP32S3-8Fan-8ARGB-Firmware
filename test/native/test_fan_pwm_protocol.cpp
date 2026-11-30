@@ -23,6 +23,18 @@ int main() {
         console.poll();
         return Serial.out;
     };
+    // Separate persistent reserve command, no artificial 70% lower bound.
+    assert(command("VERSION?").find(" FALLBACK_CH=1") != std::string::npos);
+    assert(command("FALLBACKCH 1 0") == "OK FALLBACKCH_SAVED\n");
+    assert(command("FALLBACKCH 2 35") == "OK FALLBACKCH_SAVED\n");
+    assert(command("CONFIG 1").find(" FALLBACK=0 ") != std::string::npos);
+    assert(command("CONFIG 2").find(" FALLBACK=35 ") != std::string::npos);
+    assert(command("CONFIG 3").find(" FALLBACK=100 ") != std::string::npos);
+    for (const char* input : {"FALLBACKCH 0 20", "FALLBACKCH 9 20", "FALLBACKCH 1 101",
+                             "FALLBACKCH 1 -1", "FALLBACKCH 1 20 extra"}) {
+        assert(command(input).find("ERR ") == 0);
+    }
+    assert(command("CONFIG 1").find(" FALLBACK=0 ") != std::string::npos);
     const std::string defaults = std::to_string(board::kFanPwmFrequencyHz);
     const std::string limits = " MIN=153 MAX=156555 DEFAULT=" + defaults + "\n";
 

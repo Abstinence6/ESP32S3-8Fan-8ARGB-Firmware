@@ -7,7 +7,8 @@
 #include "PidGainsSettings.h"
 
 // Persistent cooling control for eight independent fans. The temperature stream
-// comes from the desktop agent. Missing telemetry always means MAX fan speed.
+// comes from the desktop agent. Missing telemetry uses the configured short-term
+// reserve where safe; emergency conditions always restore MAX fan speed.
 class CoolingController {
 public:
     static constexpr uint8_t kCurvePoints = 5;
@@ -71,7 +72,10 @@ public:
     uint8_t minStartPwm(uint8_t ch) const;
     uint8_t minRunPwm(uint8_t ch) const;
     uint8_t appliedPwm(uint8_t ch) const;
-    uint8_t fallbackPwm() const { return fallbackPwm_; }
+    uint8_t fallbackPwm(uint8_t ch) const;
+    bool setFallbackPwm(uint8_t ch, uint8_t pwm);
+    // Legacy controller-wide command (not advertised to the desktop UI).
+    uint8_t fallbackPwm() const;
     bool setFallbackPwm(uint8_t pwm);
     uint16_t temperature(uint8_t ch, bool secondary = false) const;
     bool temperatureFresh(uint8_t ch, uint32_t nowMs, bool secondary = false) const;
@@ -177,6 +181,7 @@ private:
     bool overTemperature(uint8_t ch) const;
     bool freshPair(uint8_t ch, uint32_t nowMs) const;
     uint8_t sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const;
+    bool writeFallbackPwm(const uint8_t* values);
 
     CoolingAssistSettings* assist_ = nullptr;
     PidGainsSettings* pidGains_ = nullptr;
@@ -187,7 +192,7 @@ private:
     FanController& fans_;
     Stream& events_;
     Preferences storage_;
-    uint8_t fallbackPwm_ = 100;
+    uint8_t fallbackPwm_[board::kChannelCount] = {};
     uint32_t savedPwmFrequencyHz_ = board::kFanPwmFrequencyHz;
     bool pwmRecordValid_ = false;
     bool initialized_ = false;
