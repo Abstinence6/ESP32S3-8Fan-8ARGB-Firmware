@@ -50,7 +50,13 @@ MqttBridge mqtt(cooling, fans, leds, wifiRgb, &pcPower, &offlineProfiles, &airfl
 SerialConsole console(controlStream, fans, leds, cooling, &wifiRgb, &mqtt, &pcPower, localSensors, &temperatureArgbSettings, &temperaturePaletteSettings, &offlineProfiles, &airflowAssistant);
 
 void setup() {
-#if !ARDUINO_USB_CDC_ON_BOOT
+#if ARDUINO_USB_CDC_ON_BOOT && ARDUINO_USB_MODE
+    // Arduino 2.0.17 HWCDC defaults to 256-byte RX/TX queues. The
+    // desktop's initial readback alone sends 330 bytes, and responses
+    // can exceed 256 bytes while the host is busy. Configure before begin.
+    Serial.setRxBufferSize(4096);
+    Serial.setTxBufferSize(4096);
+#elif !ARDUINO_USB_CDC_ON_BOOT
     // 921600 baud plus blocking NeoPixel::show() needs a large UART RX ring.
     Serial.setRxBufferSize(4096);
 #endif
