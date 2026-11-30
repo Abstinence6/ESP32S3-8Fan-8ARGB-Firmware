@@ -462,18 +462,18 @@ void SerialConsole::handleLine(char* line) {
         return;
     }
     if (strcmp(command, "PC") == 0) {
-        if (!pc_) { serial_.println(F("ERR PC unavailable")); return; }
         char* op = next();
         if (!op || !noMore()) return error();
         for (char* p = op; *p; ++p)
             *p = static_cast<char>(toupper(static_cast<unsigned char>(*p)));
         if (!strcmp(op, "STATUS")) {
             serial_.print(F("PC "));
-            serial_.print(pc_->stateText());
+            serial_.print(pc_ ? pc_->stateText() : "disabled");
             serial_.print(F(" BUSY="));
-            serial_.println(pc_->busy() ? 1 : 0);
+            serial_.println(pc_ && pc_->busy() ? 1 : 0);
             return;
         }
+        if (!pc_) { serial_.println(F("ERR PC unavailable")); return; }
         PcPowerController::Action action;
         if (!strcmp(op, "ON")) action = PcPowerController::Action::On;
         else if (!strcmp(op, "OFF")) action = PcPowerController::Action::Off;
@@ -490,6 +490,9 @@ void SerialConsole::handleLine(char* line) {
         if (!noMore()) return error();
         serial_.print(F("FW VERSION=13 SERIAL=8 DC_READY="));
         serial_.print(board::kDcSupplyPwmValidated ? 1 : 0);
+        serial_.print(F(" PC_POWER=")); serial_.print(pc_ && pc_->enabled() ? 1 : 0);
+        serial_.print(F(" PC_PWR_GPIO=")); serial_.print(PC_POWER_ENABLED ? board::kPcPowerPin : -1);
+        serial_.print(F(" PC_SENSE_GPIO=")); serial_.print(PC_POWER_ENABLED ? board::kPcSensePin : -1);
         serial_.print(F(" DS18B20="));
         serial_.print(hw_ && hw_->ds18b20Enabled() ? 1 : 0);
         serial_.print(F(" NTC_NVS=")); serial_.print(hw_ ? 1 : 0);
