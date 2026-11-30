@@ -14,10 +14,11 @@ static constexpr uint8_t kChannelCount = 8;
 
 // Native USB CDC/JTAG keeps application Serial off UART0. ROM/bootloader
 // output can still drive GPIO43 at reset; external circuitry must tolerate it.
-#ifndef FANARGB_NATIVE_USB_BUILD
-#define FANARGB_NATIVE_USB_BUILD 0
+#if defined(FANARGB_NATIVE_USB_BUILD) && FANARGB_NATIVE_USB_BUILD
+static constexpr bool kNativeUsbUartPins = true;
+#else
+static constexpr bool kNativeUsbUartPins = false;
 #endif
-static constexpr bool kNativeUsbUartPins = FANARGB_NATIVE_USB_BUILD != 0;
 
 // On WROOM-1-N16R8, GPIO35/36/37 are permanently wired to Octal PSRAM.
 // The original PCB map routes all three to logical channel 2. They stay
