@@ -40,6 +40,12 @@ int main() {
     assert(cooling.begin());
     SerialConsole console(Serial, fans, leds, cooling);
     console.begin();
+    Serial.out.clear();
+    Serial.send("LEDCAL 3 1\nLEDCAL 3 0\nLEDCAL 3 2\n");console.poll();
+    assert(Serial.out.find("OK LEDCAL CH=3 ON=1")!=std::string::npos);
+    assert(Serial.out.find("OK LEDCAL CH=3 ON=0")!=std::string::npos);
+    assert(Serial.out.find("ERR arguments")!=std::string::npos);
+    Serial.out.clear();
     Serial.send("FAN 1 45\nLED 3 255 0 0\nBRIGHT 3 80\nRAINBOW 2\nSTATUS\n");
     console.poll();
     assert(fans.getPercent(0) == 100); // no fresh PC temperature: fail-safe stays active

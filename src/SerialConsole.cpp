@@ -589,7 +589,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
         serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXLAYOUT="));serial_.print(argbeffects::kMaxLayout);
-        serial_.print(F(" IDENTIFY=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FXMAX="));serial_.print(argbeffects::kPatternCount);
+        serial_.print(F(" IDENTIFY=1 LEDCAL=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FXMAX="));serial_.print(argbeffects::kPatternCount);
         serial_.print(F(" FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1 HA_GROUP=1 HA_MASTER=1 PCSTBY=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
@@ -1707,6 +1707,18 @@ void SerialConsole::handleLine(char* line) {
         serial_.println(F("OK"));
         return;
     }
+    if (strcmp(command, "LEDCAL") == 0) {
+        uint8_t ch = 0, enabled = 0;
+        if (!parseByte(next(), board::kChannelCount, ch) || !ch ||
+            !parseByte(next(), 1, enabled) || !noMore()) return error();
+        if (!leds_.setFirstPixelCalibration(ch-1, enabled != 0, millis())) {
+            serial_.println(F("ERR LEDCAL unavailable channel or lighting disabled"));
+            return;
+        }
+        serial_.print(F("OK LEDCAL CH=")); serial_.print(ch);
+        serial_.print(F(" ON=")); serial_.println(enabled);
+        return;
+    }
     if (strcmp(command, "IDENTIFY") == 0) {
         uint8_t ch = 0;
         if (!parseByte(next(), board::kChannelCount, ch) || !ch || !noMore()) return error();
@@ -1772,6 +1784,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("FAULTS | CLEARFAULT <ch> | CLEARHISTORY"));
     serial_.println(F("LED <ch> <R> <G> <B> | ALLLED <R> <G> <B>"));
     serial_.println(F("OFF <ch> | ALLOFF | RAINBOW <ch> | BRIGHT <ch> <0..255> | IDENTIFY <ch>"));
+    serial_.println(F("LEDCAL <ch> <0|1> | first physical LED white, 60s timeout"));
     serial_.println(F("WIFI CONFIG? | WIFI SETHEX <ssidHex> <pskHex|KEEP|-> | WIFI OFF"));
     serial_.println(F("STRIPCFG? <ch> | STRIP <ch> 1..170 | REVERSE <ch> 0|1 | RGBBUDGET <100..20000> | ARGBSTATUS | ARGBSTATE?"));
     serial_.println(F("FX? <ch> | FX SET <ch> <pattern:1..18> <R1 G1 B1> <R2 G2 B2> <speed:1..10> <bright> <dir:0|1>"));

@@ -363,7 +363,23 @@ bool ArgbController::identify(uint8_t ch, uint32_t nowMs) {
     identifyChannel_ = ch;
     identifyStartMs_ = nowMs;
     identifyOn_ = true;
+    identifyFirstPixel_ = false;
     markDirty(ch);
+    return true;
+}
+bool ArgbController::setFirstPixelCalibration(uint8_t ch, bool enabled, uint32_t nowMs) {
+    if (!pinmap::argbEnabled(ch) || !pixelCount(ch)) return false;
+    if (!enabled) {
+        // Idempotent stop; a delayed STOP for another channel cannot cancel a new test.
+        if (identifyChannel_ == ch && identifyFirstPixel_) {
+            identifyChannel_ = board::kChannelCount;
+            identifyOn_ = identifyFirstPixel_ = false;
+            markDirty(ch);
+        }
+        return true;
+    }
+    if (!lightingOutputEnabled() || !identify(ch, nowMs)) return false;
+    identifyFirstPixel_ = true;
     return true;
 }
 void ArgbController::setSafetyWarning(uint8_t ch, uint8_t code) {
@@ -383,7 +399,12 @@ ArgbController::Rgb ArgbController::effectiveColor(uint8_t ch, uint16_t pixel) c
         return Rgb(255, 0, 120);                                // TACH / stall
     }
     if (!lightingOutputEnabled()) return Rgb();
-    if (ch == identifyChannel_) return identifyOn_ ? Rgb(255,255,255) : Rgb();
+    if (ch == identifyChannel_) {
+        // render() reverses logical indices; select physical DIN pixel zero
+        // even when the configured strip direction is reversed.
+        const bool first = reversed_[ch] ? pixel + 1U == pixelCount(ch) : pixel == 0;
+        return identifyOn_ && (!identifyFirstPixel_ || first) ? Rgb(255,255,255) : Rgb();
+    }
     const uint16_t index = pixel * 3U;
     if(fadeDuration_[ch]) {
         uint8_t rgb[3];
@@ -808,12 +829,12 @@ void ArgbController::update(uint32_t nowMs) {
     if (identifyChannel_ < board::kChannelCount) {
         const uint8_t ch = identifyChannel_;
         const uint32_t elapsed = nowMs - identifyStartMs_;
-        if (elapsed >= 1500U) {
+        if (elapsed >= (identifyFirstPixel_ ? 60000U : 1500U)) {
             identifyChannel_ = board::kChannelCount;
-            identifyOn_ = false;
+            identifyOn_ = identifyFirstPixel_ = false;
             markDirty(ch);
         } else {
-            const bool on = (elapsed / 250U) % 2U == 0;
+            const bool on = identifyFirstPixel_ || (elapsed / 250U) % 2U == 0;
             if (on != identifyOn_) {
                 identifyOn_ = on;
                 markDirty(ch);

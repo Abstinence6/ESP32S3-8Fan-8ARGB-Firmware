@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <vector>
+#include <map>
 
 typedef uint16_t neoPixelType;
 static constexpr neoPixelType NEO_GRB = 1;
@@ -15,7 +16,8 @@ public:
     void begin() {}
     void setBrightness(uint8_t brightness) { brightness_ = brightness; }
     void clear() { for (auto& pixel : data_) pixel = 0; }
-    void show() { ++shows_; }
+    void show() { ++shows_; shown_[pin_]=data_; }
+    static const std::vector<uint32_t>& shown(uint16_t pin) { return shown_.at(pin); }
     void fill(uint32_t color) { for (auto& pixel : data_) pixel = color; }
     uint16_t numPixels() const { return static_cast<uint16_t>(data_.size()); }
     void setPixelColor(uint16_t pos, uint32_t color) { if (pos < data_.size()) data_[pos] = color; }
@@ -29,4 +31,5 @@ private:
     uint8_t brightness_ = 0;
     unsigned shows_ = 0;
     std::vector<uint32_t> data_;
+    inline static std::map<uint16_t,std::vector<uint32_t>> shown_;
 };
