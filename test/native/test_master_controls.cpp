@@ -90,6 +90,27 @@ int main() {
         assert(cooling.mode(0)==CoolingController::Mode::Manual);
         assert(command("/all/fans/set","OFF"));
         assert(!cooling.startCalibration(0,mock::currentMs));
+        // Independent PC gate: a trusted PLED shutdown can survive expired
+        // host telemetry, but silence alone never waives sensor safety.
+        assert(command("/all/fans/set","ON"));
+        mock::currentMs+=CoolingController::kSensorTimeoutMs+250U;
+        cooling.setPcStandby(true,false,0,mock::currentMs);allDuty(100);
+        cooling.setPcStandby(true,true,0,mock::currentMs);allDuty(0);
+        assert(cooling.masterFansEnabled()&&cooling.pcStandby());
+        assert(command("/all/fans/set","ON"));allDuty(0);
+        cooling.setPcStandby(true,true,1,mock::currentMs);allDuty(100);
+        cooling.setHardwareTemperature(0,350,mock::currentMs,false);
+        cooling.update(mock::currentMs+250);allDuty(0);
+        cooling.setHardwareTemperature(0,950,mock::currentMs+250,false);
+        cooling.update(mock::currentMs+500);allDuty(100);
+        cooling.setHardwareTemperature(0,350,mock::currentMs+500,false);
+        cooling.update(mock::currentMs+750);allDuty(0);
+        cooling.setPcStandby(false,false,1,mock::currentMs+750);allDuty(100);
+        assert(cooling.masterFansEnabled()&&!cooling.pcStandby());
+        assert(leds.lightingEnabled());
+        leds.setPcStandby(true);assert(!leds.lightingOutputEnabled());
+        assert(command("/all/argb/set","OFF"));leds.setPcStandby(false);
+        assert(!leds.lightingOutputEnabled());
         CoolingController restarted(fans,Serial);assert(restarted.begin());
         assert(restarted.masterFansEnabled()&&!restarted.masterFansStopped());allDuty(100);
     }
