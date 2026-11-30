@@ -11,7 +11,8 @@ constexpr uint32_t kExternalTimeoutMs = 3000;
 constexpr uint32_t kEffectMagic = 0x46584331UL; // FXC1
 constexpr uint32_t kReactiveMagic = 0x52584631UL; // RXF1
 constexpr uint32_t kAudioMagic = 0x41554431UL; // AUD1
-constexpr uint32_t kGroupMagic=0x47525031UL;
+constexpr uint32_t kLegacyGroupMagic=0x47525031UL;
+constexpr uint32_t kGroupMagic=0x47525032UL;
 }
 
 uint32_t ArgbController::checksum(const Config& config) {
@@ -176,8 +177,27 @@ bool ArgbController::begin() {
             if (bootAudio_[ch]) startAudio(ch);
         }
     GroupStore saved={};
-    if(storage_.getBytesLength("groups")==sizeof(saved)&&storage_.getBytes("groups",&saved,sizeof(saved))==sizeof(saved)&&
-       saved.magic==kGroupMagic&&saved.crc==groupChecksum(saved)) {
+    const size_t groupBytes=storage_.getBytesLength("groups");
+    bool groupValid=groupBytes==sizeof(saved)&&storage_.getBytes("groups",&saved,sizeof(saved))==sizeof(saved)&&
+       saved.magic==kGroupMagic&&saved.crc==groupChecksum(saved);
+    if(!groupValid && groupBytes==sizeof(LegacyGroupStore)) {
+        LegacyGroupStore old={};
+        if(storage_.getBytes("groups",&old,sizeof(old))==sizeof(old)&&
+           old.magic==kLegacyGroupMagic&&old.crc==legacyGroupChecksum(old)) {
+            saved.magic=kGroupMagic; saved.boot=old.boot;
+            for(uint8_t i=0;i<board::kChannelCount;++i) {
+                const auto& a=old.groups[i];auto& b=saved.groups[i];
+                if(a.layout>7)continue;
+                b.scene=a.scene;b.count=a.count;b.layout=a.layout;b.gap=a.gap;b.reverseMask=a.reverseMask;
+                memcpy(b.channels,a.channels,sizeof(b.channels));
+                memcpy(b.rotation,a.rotation,sizeof(b.rotation));
+            }
+            // No flash writes at startup. First explicit SAVE writes v2.
+            // Leave CRC zero so a first SAVE cannot be mistaken for a no-op.
+            saved.crc=0;groupValid=true;
+        }
+    }
+    if(groupValid) {
         savedGroups_=saved;
         for(uint8_t i=0;i<board::kChannelCount;++i) {
             if(!argbeffects::validGroup(saved.groups[i])) continue;
@@ -192,6 +212,12 @@ uint32_t ArgbController::groupChecksum(const GroupStore& record) {
     uint32_t hash=2166136261UL;
     const auto* p=reinterpret_cast<const uint8_t*>(&record);
     for(size_t i=0;i<offsetof(GroupStore,crc);++i) {hash^=p[i];hash*=16777619UL;}
+    return hash;
+}
+uint32_t ArgbController::legacyGroupChecksum(const LegacyGroupStore& record) {
+    uint32_t hash=2166136261UL;
+    const auto* p=reinterpret_cast<const uint8_t*>(&record);
+    for(size_t i=0;i<offsetof(LegacyGroupStore,crc);++i) {hash^=p[i];hash*=16777619UL;}
     return hash;
 }
 const argbeffects::Group& ArgbController::group(uint8_t slot) const {

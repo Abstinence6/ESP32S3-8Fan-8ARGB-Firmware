@@ -46,6 +46,42 @@ int main() {
         for(uint16_t i=1;i<24;++i)
             for(uint8_t k=0;k<3;++k) assert(ring[i*3+k]==ring[k]);
     }
+    // Spatial fields are independent of chain order and assign each LED
+    // a coordinate; channel rotation only remaps the physical addresses.
+    {
+        argbeffects::Group g;
+        g.count=2;g.channels[0]=1;g.channels[1]=2;
+        g.layout=static_cast<uint8_t>(argbeffects::Layout::SpatialX);
+        g.scene.pattern=1;g.scene.primary[0]=0;g.scene.secondary[0]=255;
+        for(uint8_t i=0;i<8;++i){g.xy[i][0]=100;g.xy[i][1]=200;}
+        g.xy[1][0]=400;
+        uint16_t counts[8]={12,12,12,12,12,12,12,12};
+        uint8_t a[36]={},b[36]={},c[36]={};
+        assert(argbeffects::validGroup(g));
+        argbeffects::renderGroup(g,counts,1,0,a);
+        argbeffects::renderGroup(g,counts,2,0,b);
+        assert(a[0]<b[0] && a[9]>a[27]);
+        g.channels[0]=2;g.channels[1]=1;
+        argbeffects::renderGroup(g,counts,1,0,c);
+        for(uint8_t i=0;i<36;++i)assert(a[i]==c[i]);
+        g.rotation[0]=90;
+        argbeffects::renderGroup(g,counts,1,0,c);
+        for(uint8_t i=0;i<12;++i)assert(c[i*3]==a[((i+3)%12)*3]);
+        g.xy[0][0]=200;
+        argbeffects::renderGroup(g,counts,1,0,c);
+        assert(c[0]>a[0]);
+        g.xy[0][0]=0;assert(!argbeffects::validGroup(g));g.xy[0][0]=200;
+        for(uint8_t layout=8;layout<=argbeffects::kMaxLayout;++layout) {
+            g.layout=layout;
+            assert(argbeffects::validGroup(g));
+            for(uint8_t pattern=1;pattern<=argbeffects::kPatternCount;++pattern) {
+                g.scene.pattern=pattern;
+                argbeffects::renderGroup(g,counts,1,1400,c);
+                if(layout<argbeffects::kFirstSpatialLayout)
+                    for(uint8_t i=1;i<12;++i)for(uint8_t k=0;k<3;++k)assert(c[i*3+k]==c[k]);
+            }
+        }
+    }
     ArgbController leds;
     assert(leds.begin());
     assert(leds.getMode(0) == ArgbController::Mode::Off);
@@ -116,11 +152,17 @@ int main() {
         fallback.update(6000U+pattern*40U);
         assert(fallback.estimatedLimitedCurrent()<=fallback.powerBudget());
     }
+    group.layout=static_cast<uint8_t>(argbeffects::Layout::SpatialRadial);
+    for(uint8_t i=0;i<8;++i){group.xy[i][0]=100+i*40;group.xy[i][1]=200;}
+    assert(fallback.setGroup(1,group,1200));
     assert(fallback.saveGroup(1,true));
     ArgbController restored;
     assert(restored.begin());
     assert(restored.groupActiveMask(1)==3);
     assert(restored.group(1).rotation[0]==90);
+    assert(restored.group(1).layout==group.layout);
+    assert(restored.group(1).xy[1][0]==140);
+    assert(restored.group(1).xy[1][1]==200);
     const size_t writes=Preferences::writeCount();
     auto game=argbeffects::defaults();game.pattern=5;game.brightness=100;
     assert(restored.setGameScene(1,game,7000));

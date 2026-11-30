@@ -519,7 +519,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(temperaturePalette_ ? 1 : 0);
         serial_.print(F(" PIDTUNE_NVS="));
         serial_.print(cooling_.pidTuningSupported() ? 1 : 0);
-        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 IDENTIFY=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
+        serial_.print(F(" RTCURVE=1 FX=1 FXGROUP=1 FXLAYOUT=18 IDENTIFY=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FXMAX=18 FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1"));
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
@@ -1316,6 +1316,13 @@ void SerialConsole::handleLine(char* line) {
         for(uint8_t i=0;i<g.count;++i) {if(i) serial_.print(",");serial_.print(g.channels[i]);}
         serial_.print(F(" ANGLES="));
         for(uint8_t i=0;i<8;++i) {if(i) serial_.print(",");serial_.print(g.rotation[i]);}
+        if(argbeffects::spatial(g.layout)) {
+            serial_.print(F(" XY="));
+            for(uint8_t i=0;i<8;++i) {
+                if(i)serial_.print(",");
+                serial_.print(g.xy[i][0]);serial_.print(",");serial_.print(g.xy[i][1]);
+            }
+        }
         serial_.println("");
         return;
     }
@@ -1331,7 +1338,7 @@ void SerialConsole::handleLine(char* line) {
             ok=leds_.saveGroup(slot,boot!=0);
         } else if(!strcmp(op,"SET")) {
             argbeffects::Group g={};uint16_t fade=0;
-            if(!parseByte(next(),7,g.layout)||!parseByte(next(),64,g.gap)||
+            if(!parseByte(next(),argbeffects::kMaxLayout,g.layout)||!parseByte(next(),64,g.gap)||
                !parseU16(next(),10000,fade)||!parseByte(next(),255,g.reverseMask)||
                !parseByte(next(),argbeffects::kPatternCount,g.scene.pattern)||
                !parseByte(next(),255,g.scene.primary[0])||!parseByte(next(),255,g.scene.primary[1])||
@@ -1341,6 +1348,11 @@ void SerialConsole::handleLine(char* line) {
                !parseByte(next(),1,g.scene.direction)||!parseByte(next(),8,g.count)||!g.count) return error();
             for(uint8_t i=0;i<g.count;++i) if(!parseByte(next(),8,g.channels[i])) return error();
             for(uint8_t i=0;i<8;++i) if(!parseU16(next(),359,g.rotation[i])) return error();
+            if(argbeffects::spatial(g.layout)) {
+                for(uint8_t i=0;i<8;++i)
+                    if(!parseU16(next(),argbeffects::kCaseWidth-40,g.xy[i][0])||
+                       !parseU16(next(),argbeffects::kCaseHeight-40,g.xy[i][1]))return error();
+            }
             if(!noMore()) return error();
             ok=leds_.setGroup(slot,g,fade);
         } else return error();

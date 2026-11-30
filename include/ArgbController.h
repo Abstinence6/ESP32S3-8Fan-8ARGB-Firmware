@@ -131,7 +131,14 @@ private:
         uint8_t boot=0;
         uint32_t crc=0;
     };
+    struct LegacyGroupStore {
+        uint32_t magic=0;
+        argbeffects::LegacyGroup groups[board::kChannelCount]={};
+        uint8_t boot=0;
+        uint32_t crc=0;
+    };
     static uint32_t groupChecksum(const GroupStore&);
+    static uint32_t legacyGroupChecksum(const LegacyGroupStore&);
     void detachGroup(uint8_t ch) {
         groupOwner_[ch]=0;
         if(!fadeArmed_[ch])fadeDuration_[ch]=0;

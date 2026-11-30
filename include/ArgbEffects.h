@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <math.h>
 namespace argbeffects {
 enum class Pattern : uint8_t { Gradient=1, Wave, Breathe, Chase, Comet, Scanner, RainbowDrift, Plasma, Fire, Sparkle, Rain, GradientFlow, Ripple, Starfield, ColorWipe, Lava, Aurora, Noise };
 constexpr uint8_t kPatternCount=18;
@@ -71,24 +72,78 @@ inline void render(const Scene& s,uint16_t count,uint32_t nowMs,uint8_t* dest) {
     if (!valid(s)||!dest||!count||count>170) return;
     for(uint16_t i=0;i<count;++i) sample(s,i,count,nowMs,dest+i*3U);
 }
-enum class Layout : uint8_t { Strip, Mirror, Offset, Sequential, Alternate, Opposite, CenterOut, EdgeIn };
+// IDs 0..7 are permanent. The new ring mappings ignore virtual gaps;
+// spatial mappings use one common 555 x 493 case coordinate system.
+enum class Layout : uint8_t { Strip, Mirror, Offset, Sequential, Alternate, Opposite, CenterOut, EdgeIn,
+    RingStep, RingAlternate, RingCenterOut, SpatialX, SpatialY, SpatialDiagonal,
+    SpatialAntiDiagonal, SpatialRadial, SpatialAngular, SpatialDiamond, SpatialGrid };
+constexpr uint8_t kMaxLayout=18, kFirstSpatialLayout=11;
+constexpr uint16_t kCaseWidth=555,kCaseHeight=493;
+constexpr float kRingRadius=24.0f;
+inline bool spatial(uint8_t layout) { return layout>=kFirstSpatialLayout && layout<=kMaxLayout; }
+// The old NVS ABI is intentionally kept separately for migration.
+struct LegacyGroup {
+    Scene scene={};
+    uint8_t count=0;
+    uint8_t channels[8]={};
+    uint8_t layout=0, gap=0, reverseMask=0;
+    uint16_t rotation[8]={};
+};
 struct Group {
     Scene scene={};
     uint8_t count=0;
     uint8_t channels[8]={}; // animation order, 1 based
     uint8_t layout=0, gap=0, reverseMask=0;
     uint16_t rotation[8]={}; // degrees indexed by physical channel
+    uint16_t xy[8][2]={}; // ring centers, case units, indexed by channel
 };
 inline bool validGroup(const Group& g) {
-    if(!valid(g.scene)||!g.count||g.count>8||g.layout>7||g.gap>64) return false;
+    if(!valid(g.scene)||!g.count||g.count>8||g.layout>kMaxLayout||g.gap>64) return false;
     uint8_t mask=0;
     for(uint8_t i=0;i<g.count;++i) {
         const uint8_t ch=g.channels[i];
         if(!ch||ch>8||(mask&(1U<<(ch-1)))) return false;
         mask|=1U<<(ch-1);
     }
-    for(uint8_t i=0;i<8;++i) if(g.rotation[i]>359) return false;
+    for(uint8_t i=0;i<8;++i) {
+        if(g.rotation[i]>359) return false;
+        if(spatial(g.layout) && (g.xy[i][0]<40||g.xy[i][0]>kCaseWidth-40||
+                                 g.xy[i][1]<40||g.xy[i][1]>kCaseHeight-40)) return false;
+    }
     return (g.reverseMask&static_cast<uint8_t>(~mask))==0;
+}
+// Geometry of one actual LED; zero is the top of the ring, clockwise.
+// Local index already incorporates channel rotation and group reversal.
+inline uint16_t spatialIndex(uint8_t layout,float x,float y) {
+    constexpr float halfW=kCaseWidth/2.0f,halfH=kCaseHeight/2.0f;
+    constexpr float tau=6.28318530718f;
+    const float dx=x-halfW,dy=y-halfH;
+    float u=0.0f;
+    switch(static_cast<Layout>(layout)) {
+        case Layout::SpatialX: u=x/kCaseWidth; break;
+        case Layout::SpatialY: u=y/kCaseHeight; break;
+        case Layout::SpatialDiagonal: u=(x+y)/(kCaseWidth+kCaseHeight); break;
+        case Layout::SpatialAntiDiagonal: u=(kCaseWidth-x+y)/(kCaseWidth+kCaseHeight); break;
+        case Layout::SpatialRadial: u=sqrtf(dx*dx+dy*dy)/sqrtf(halfW*halfW+halfH*halfH); break;
+        case Layout::SpatialAngular: u=atan2f(dx,-dy)/tau; if(u<0)u+=1.0f; break;
+        case Layout::SpatialDiamond: u=(fabsf(dx)/halfW+fabsf(dy)/halfH)/2.0f; break;
+        case Layout::SpatialGrid: {
+            // Continuous two-axis grid, not an alternating channel ID.
+            const float a=x*3.0f/kCaseWidth,b=y*3.0f/kCaseHeight;
+            u=(1.0f-fabsf(2.0f*(a-floorf(a))-1.0f))*
+              (1.0f-fabsf(2.0f*(b-floorf(b))-1.0f)); break;
+        }
+        default: break;
+    }
+    if(u<0)u=0; else if(u>1)u=1;
+    return static_cast<uint16_t>(u*255.0f+0.5f);
+}
+inline uint16_t ringIndex(uint8_t layout,uint8_t index,uint8_t count) {
+    if(count<=1)return 0;
+    const uint16_t p=static_cast<uint16_t>(index)*255U/(count-1U);
+    if(layout==static_cast<uint8_t>(Layout::RingAlternate))return index%2?255:0;
+    if(layout==static_cast<uint8_t>(Layout::RingCenterOut))return p>=128?2U*p-255U:255U-2U*p;
+    return p;
 }
 inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_t nowMs,uint8_t* dest) {
     if(!validGroup(g)||!counts||!dest||!ch||ch>8) return;
@@ -103,6 +158,28 @@ inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_
     if(index==8||total>kMaxVirtualPixels) return;
     const uint16_t n=counts[ch-1];
     const uint16_t shift=static_cast<uint32_t>(g.rotation[ch-1])*n/360U;
+    if(g.layout>=static_cast<uint8_t>(Layout::RingStep) && !spatial(g.layout)) {
+        uint8_t rgb[3]={};
+        sample(g.scene,ringIndex(g.layout,index,g.count),256,nowMs,rgb);
+        for(uint16_t i=0;i<n;++i)for(uint8_t k=0;k<3;++k)dest[i*3U+k]=rgb[k];
+        return;
+    }
+    if(spatial(g.layout)) {
+        constexpr float tau=6.28318530718f;
+        const bool reverse=(g.reverseMask&(1U<<(ch-1)))!=0;
+        const uint16_t start=reverse?n-shift-1U:shift;
+        const float a=tau*start/n,step=(reverse?-tau:tau)/n;
+        float sx=sinf(a),cy=cosf(a);
+        const float ds=sinf(step),dc=cosf(step);
+        for(uint16_t i=0;i<n;++i) {
+            const float x=g.xy[ch-1][0]+kRingRadius*sx;
+            const float y=g.xy[ch-1][1]-kRingRadius*cy;
+            sample(g.scene,spatialIndex(g.layout,x,y),256,nowMs,dest+i*3U);
+            const float nextS=sx*dc+cy*ds;
+            cy=cy*dc-sx*ds;sx=nextS;
+        }
+        return;
+    }
     for(uint16_t i=0;i<n;++i) {
         const uint16_t rotated=(i+shift)%n;
         const uint16_t local=(g.reverseMask&(1U<<(ch-1)))?n-rotated-1:rotated;
@@ -116,6 +193,7 @@ inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_
             case Layout::Opposite: p=index>=(g.count+1U)/2U?offset+n-local-1:offset+local; break;
             case Layout::CenterOut: p=static_cast<uint16_t>(p*2U>=total-1U?p*2U-(total-1U):(total-1U)-p*2U); break;
             case Layout::EdgeIn: p=total-1U-static_cast<uint16_t>(p*2U>=total-1U?p*2U-(total-1U):(total-1U)-p*2U); break;
+            default: return; // the additional layouts were handled above
         }
         sample(g.scene,p,length,nowMs,dest+i*3U);
     }
