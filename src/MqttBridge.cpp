@@ -310,6 +310,12 @@ bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t n
     const char* p = topic + prefix + 1;
     unsigned number = 0;
     const char* suffix = nullptr;
+    if(!strcmp(p,"all/argb/set")||!strcmp(p,"all/fans/set")) {
+        if(strcmp(payload,"ON")&&strcmp(payload,"OFF"))return false;
+        const bool enabled=!strcmp(payload,"ON");
+        if(!strcmp(p,"all/argb/set")){leds_.setLightingEnabled(enabled);return true;}
+        return cooling_.setMasterFansEnabled(enabled,nowMs);
+    }
     if (!strcmp(p, "pc/set") && pc_ && pc_->enabled()) {
         if (!strcmp(payload, "ON")) return pc_->request(PcPowerController::Action::On, nowMs);
         if (!strcmp(payload, "OFF")) return pc_->request(PcPowerController::Action::Off, nowMs);
@@ -474,7 +480,7 @@ void MqttBridge::publishStatus(uint8_t ch) {
         mode == ArgbController::Mode::Audio ? "AUDIO" : "UNKNOWN";
     mqtt_.publish(topic, modeText, true);
     snprintf(topic,sizeof(topic),"%s/light/%u/state",baseTopic_,idx);
-    mqtt_.publish(topic,mode==ArgbController::Mode::Off?"OFF":"ON",true);
+    mqtt_.publish(topic,!leds_.lightingEnabled()||mode==ArgbController::Mode::Off?"OFF":"ON",true);
     snprintf(topic,sizeof(topic),"%s/light/%u/brightness",baseTopic_,idx);
     snprintf(payload,sizeof(payload),"%u",leds_.getBrightness(ch));mqtt_.publish(topic,payload,true);
     snprintf(topic,sizeof(topic),"%s/light/%u/effect",baseTopic_,idx);
@@ -489,7 +495,7 @@ void MqttBridge::publishStatus(uint8_t ch) {
     const auto& group=leds_.group(idx);
     const uint8_t mask=leds_.groupActiveMask(idx);
     snprintf(topic,sizeof(topic),"%s/group/%u/state",baseTopic_,idx);
-    mqtt_.publish(topic,mask?"ON":"OFF",true);
+    mqtt_.publish(topic,mask&&leds_.lightingEnabled()?"ON":"OFF",true);
     snprintf(topic,sizeof(topic),"%s/group/%u/effect",baseTopic_,idx);
     mqtt_.publish(topic,mask?argbeffects::patternName(group.scene.pattern):"Off",true);
     snprintf(topic,sizeof(topic),"%s/group/%u/brightness",baseTopic_,idx);
@@ -505,7 +511,7 @@ void MqttBridge::publishStatus(uint8_t ch) {
 
 void MqttBridge::removeDiscovery(uint8_t channel) {
 #if defined(ARDUINO_ARCH_ESP32)
-    if (!connected() || channel > 18U) return;
+    if (!connected() || channel > 20U) return;
     const char* id = strchr(baseTopic_, '/');
     id = id ? id + 1 : "esp32s3";
     char topic[120];
@@ -536,6 +542,9 @@ void MqttBridge::removeDiscovery(uint8_t channel) {
             snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_airflow_%s/config", id, name);
             mqtt_.publish(topic, "", true);
         }
+    } else if(channel>=19U) {
+        snprintf(topic,sizeof(topic),"homeassistant/switch/%s_all_%s/config",id,channel==19U?"argb":"fans");
+        mqtt_.publish(topic,"",true);
     } else {
         const unsigned slot=channel-10U;
         snprintf(topic,sizeof(topic),"homeassistant/switch/%s_g%u/config",id,slot);mqtt_.publish(topic,"",true);
@@ -612,6 +621,21 @@ void MqttBridge::publishDiscovery() {
                 labels[i],id,names[i],baseTopic_,names[i],baseTopic_,id,id);
             mqtt_.publish(topic,payload,true);
         }
+        return;
+    }
+    if(discoveryStep_>=19U&&discoveryStep_<=20U) {
+        const bool argb=discoveryStep_++==19U;
+        const char* kind=argb?"argb":"fans";
+        snprintf(topic,sizeof(topic),"homeassistant/switch/%s_all_%s/config",id,kind);
+        snprintf(payload,sizeof(payload),
+            "{\"name\":\"%s\",\"unique_id\":\"%s_all_%s\","
+            "\"command_topic\":\"%s/all/%s/set\",\"state_topic\":\"%s/all/%s/state\","
+            "\"json_attributes_topic\":\"%s/all/%s/attributes\","
+            "\"availability_topic\":\"%s/availability\",\"retain\":false,\"icon\":\"mdi:%s\","
+            "\"device\":{\"identifiers\":[\"%s\"]}}",
+            argb?"All ARGB":"All Fans",id,kind,baseTopic_,kind,baseTopic_,kind,
+            baseTopic_,kind,baseTopic_,argb?"led-strip-variant":"fan",id);
+        mqtt_.publish(topic,payload,true);
         return;
     }
     if(discoveryStep_>=11U&&discoveryStep_<=18U) {
@@ -727,7 +751,7 @@ void MqttBridge::update(uint32_t nowMs) {
                                      "fan/+/temp/set", "fan/+/temp2/set", "light/+/set",
                                      "light/+/rgb/set", "light/+/effect/set", "light/+/brightness/set",
                                      "group/+/set", "group/+/effect/set", "group/+/brightness/set", "group/+/speed/set",
-                                     "reactive/+/set"}) {
+                                     "all/argb/set", "all/fans/set", "reactive/+/set"}) {
             snprintf(topic, sizeof(topic), "%s/%s", baseTopic_, wildcard);
             mqtt_.subscribe(topic);
         }
@@ -745,15 +769,16 @@ void MqttBridge::update(uint32_t nowMs) {
         if (!discoveryEnabled_) discoveryCleanupStep_ = 0;
         lastDiscoveryMs_ = nowMs;
         lastPublishMs_ = nowMs - 2000U;
+        lastAssistPublishMs_ = nowMs - 2000U;
     }
     mqtt_.loop();
     // Limit HA discovery traffic: three retained configs per 300 ms visit.
     if (nowMs - lastDiscoveryMs_ >= 300U) {
-        if (!discoveryEnabled_ && discoveryCleanupStep_ <= 18U) {
+        if (!discoveryEnabled_ && discoveryCleanupStep_ <= 20U) {
             lastDiscoveryMs_ = nowMs;
             removeDiscovery(discoveryCleanupStep_++);
         } else if (discoveryEnabled_ &&
-            discoveryStep_ < 19U) {
+            discoveryStep_ < 21U) {
             lastDiscoveryMs_ = nowMs;
             publishDiscovery();
         }
@@ -768,7 +793,25 @@ void MqttBridge::update(uint32_t nowMs) {
     }
     if (nowMs - lastAssistPublishMs_ >= 2000U) {
         lastAssistPublishMs_ = nowMs;
-        char topic[96], payload[32];
+        char topic[96], payload[128];
+        snprintf(topic,sizeof(topic),"%s/all/argb/state",baseTopic_);
+        mqtt_.publish(topic,leds_.lightingEnabled()?"ON":"OFF",true);
+        unsigned warningMask=0,activeMask=0,fanMask=0;
+        for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
+            if(pinmap::argbEnabled(ch)&&leds_.safetyWarning(ch))warningMask|=1U<<ch;
+            if(pinmap::argbEnabled(ch)&&leds_.getMode(ch)!=ArgbController::Mode::Off)activeMask|=1U<<ch;
+            if(pinmap::fanEnabled(ch)&&fans_.getPercent(ch))fanMask|=1U<<ch;
+        }
+        snprintf(topic,sizeof(topic),"%s/all/argb/attributes",baseTopic_);
+        snprintf(payload,sizeof(payload),"{\"scene_mask\":%u,\"warning_mask\":%u}",activeMask,warningMask);
+        mqtt_.publish(topic,payload,true);
+        snprintf(topic,sizeof(topic),"%s/all/fans/state",baseTopic_);
+        mqtt_.publish(topic,cooling_.masterFansEnabled()?"ON":"OFF",true);
+        snprintf(topic,sizeof(topic),"%s/all/fans/attributes",baseTopic_);
+        snprintf(payload,sizeof(payload),"{\"active_pwm_mask\":%u,\"all_stopped\":%s,\"safety_override\":%s,\"dc_ready\":%s}",
+            fanMask,fanMask?"false":"true",!cooling_.masterFansEnabled()&&fanMask?"true":"false",
+            fans_.dcHardwareAvailable()?"true":"false");
+        mqtt_.publish(topic,payload,true);
         if (profiles_) {
             snprintf(topic,sizeof(topic),"%s/profile/state",baseTopic_);
             snprintf(payload,sizeof(payload),"%s",profiles_->active()==0 ? "Base" :

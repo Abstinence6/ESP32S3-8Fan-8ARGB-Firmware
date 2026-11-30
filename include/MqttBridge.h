@@ -95,7 +95,7 @@ private:
     bool stagedTemperatures_ = false;
     bool transactionActive_ = false;
     uint32_t transactionStartMs_ = 0;
-    // 0..10: pending retained-entity deletion, 255: complete.
+    // 0..20: pending retained-entity deletion, 255: complete.
     uint8_t discoveryCleanupStep_ = 255;
 #if defined(ARDUINO_ARCH_ESP32)
     WiFiClient tcp_;

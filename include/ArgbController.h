@@ -17,6 +17,9 @@ public:
     bool begin();
     bool setSolid(uint8_t channel, uint8_t red, uint8_t green, uint8_t blue);
     bool setOff(uint8_t channel);
+    // Master blackout is an output gate, not an effect or group mutation.
+    void setLightingEnabled(bool enabled);
+    bool lightingEnabled() const {return lightingEnabled_;}
     bool setRainbow(uint8_t channel);
     bool setEffect(uint8_t channel, const argbeffects::Scene& config);
     bool startEffect(uint8_t channel);
@@ -184,6 +187,7 @@ private:
     Input inputs_[argbreaction::kMaxSource+1] = {};
     uint8_t safetyWarnings_[board::kChannelCount] = {};
     bool warningOn_ = false;
+    bool lightingEnabled_ = true;
     uint8_t identifyChannel_ = board::kChannelCount;
     uint32_t identifyStartMs_ = 0;
     bool identifyOn_ = false;

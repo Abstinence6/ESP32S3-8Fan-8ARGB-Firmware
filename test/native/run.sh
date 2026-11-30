@@ -72,6 +72,15 @@ g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   test/native/test_mqtt.cpp -o "$out"
 "$out"
 
+# Master HA switches: test qualified and locked DC builds independently.
+for validated in 0 1; do
+  g++ -std=c++17 -Wall -Wextra -Werror -DFAN_DC_PWM_VALIDATED="$validated" -Itest/native/mock -Iinclude \
+    test/native/mock/Arduino.cpp src/FanController.cpp src/ArgbController.cpp \
+    src/CoolingController.cpp src/NetworkRgbBridge.cpp src/MqttBridge.cpp src/PcPowerController.cpp \
+    test/native/test_master_controls.cpp -o "$out"
+  "$out"
+done
+
 # NVS v3->v4 migration and corrupt saved data.
 g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   test/native/mock/Arduino.cpp src/FanController.cpp src/CoolingController.cpp \

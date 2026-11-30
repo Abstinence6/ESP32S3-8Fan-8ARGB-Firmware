@@ -56,6 +56,11 @@ public:
     // Preflight every selected channel before any mutation. Mask bit 0 = fan 1.
     bool setManualMask(uint8_t mask, uint8_t pwm);
     bool setAutoMask(uint8_t mask);
+    // A volatile master stop request, independent of individual mode/duty.
+    // All fans stop only with fresh, cool telemetry and qualified DC hardware.
+    bool setMasterFansEnabled(bool enabled,uint32_t nowMs);
+    bool masterFansEnabled() const {return masterFansEnabled_;}
+    bool masterFansStopped() const {return masterFansStopped_;}
     // Full eight-channel RAM-only transaction; no Preferences/NVS writes.
     bool runtimeBegin(uint32_t nowMs);
     bool runtimeStage(uint8_t ch, const CurvePoint* points, uint32_t nowMs);
@@ -184,6 +189,7 @@ private:
     void updateStall(uint8_t ch, uint32_t nowMs);
     bool overTemperature(uint8_t ch) const;
     bool freshPair(uint8_t ch, uint32_t nowMs) const;
+    bool masterStopSafe(uint32_t nowMs) const;
     uint8_t sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const;
     bool writeFallbackPwm(const uint8_t* values);
 
@@ -201,6 +207,8 @@ private:
     uint32_t savedPwmFrequencyHz_ = board::kFanPwmFrequencyHz;
     bool pwmRecordValid_ = false;
     bool initialized_ = false;
+    bool masterFansEnabled_ = true;
+    bool masterFansStopped_ = false;
     StoredFan saved_[board::kChannelCount] = {};
     CurvePoint runtimeCurves_[board::kChannelCount][kCurvePoints] = {};
     CurvePoint runtimeStaging_[board::kChannelCount][kCurvePoints] = {};

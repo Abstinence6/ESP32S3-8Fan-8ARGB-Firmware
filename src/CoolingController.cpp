@@ -168,6 +168,8 @@ bool CoolingController::writeFan(uint8_t ch, StoredFan& value) {
 
 bool CoolingController::begin() {
     initialized_ = false;
+    masterFansEnabled_=true;
+    masterFansStopped_=false;
     if (!storage_.begin("cooling-v1", false)) return false;
     // A separate versioned record avoids changing the existing fan NVS ABI.
     // Corrupt records fail closed to 100%. Only an absent v2 record can use
@@ -516,6 +518,43 @@ bool CoolingController::setResonance(uint8_t ch,const resonance::Bands& bands) {
     resonance_[ch]=bands;integral_[ch]=0;lastError_[ch]=0;
     return true;
 }
+bool CoolingController::masterStopSafe(uint32_t nowMs) const {
+    if(!initialized_||calibrationActive()||!pinmap::fanMask()||!fans_.dcHardwareAvailable())return false;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
+        if(!pinmap::fanEnabled(ch))continue;
+        if(!fans_.canControl(ch,0)||!freshPair(ch,nowMs)||faultLatched_[ch]||
+           overTemperature(ch)||(spinupUntilMs_[ch]&&static_cast<int32_t>(spinupUntilMs_[ch]-nowMs)>0))
+            return false;
+        // Stop below 40 C, restart at 45 C, or earlier for a lower
+        // configured critical threshold. Use raw (not smoothed) sensors.
+        const uint16_t critical=static_cast<uint16_t>(saved_[ch].criticalC)*10U;
+        const uint16_t margin=masterFansStopped_?100U:150U;
+        if(critical<=margin)return false;
+        const uint16_t ceiling=masterFansStopped_?450U:400U;
+        const uint16_t limit=critical-margin<ceiling?critical-margin:ceiling;
+        if(lastTemp_[ch]>=limit||(saved_[ch].dualEnabled&&lastTemp2_[ch]>=limit))return false;
+    }
+    return true;
+}
+bool CoolingController::setMasterFansEnabled(bool enabled,uint32_t nowMs) {
+    if(!initialized_||!pinmap::fanMask())return false;
+    if(enabled) {
+        masterFansEnabled_=true;masterFansStopped_=false;
+        return true; // normal mode/curve will resume on the next control tick
+    }
+    if(calibrationActive()||!fans_.dcHardwareAvailable())return false;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)
+        if(pinmap::fanEnabled(ch)&&!fans_.canControl(ch,0))return false;
+    masterFansEnabled_=false;
+    masterFansStopped_=masterStopSafe(nowMs);
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
+        if(!pinmap::fanEnabled(ch))continue;
+        fans_.setPercent(ch,masterFansStopped_?0:100);
+        integral_[ch]=0;lastError_[ch]=0;
+        if(masterFansStopped_){desiredRpm_[ch]=0;stallSinceMs_[ch]=0;}
+    }
+    return true;
+}
 bool CoolingController::setManual(uint8_t ch, uint8_t pwm) {
     if (!canSetManual(ch, pwm)) return false;
     const uint32_t nowMs = millis();
@@ -525,8 +564,9 @@ bool CoolingController::setManual(uint8_t ch, uint8_t pwm) {
     const bool spinup = spinupUntilMs_[ch] &&
         static_cast<int32_t>(spinupUntilMs_[ch] - nowMs) > 0;
     const bool unsafe = overTemperature(ch) || faultLatched_[ch] || spinup;
-    const uint8_t applied = unsafe ? 100 :
-        !freshPair(ch, nowMs) ? sensorFallbackDuty(ch, nowMs) : pwm;
+    // Per-channel commands update the latent mode, not the master request.
+    const uint8_t applied = !masterFansEnabled_ ? (masterStopSafe(nowMs)?0:100) :
+        unsafe ? 100 : !freshPair(ch, nowMs) ? sensorFallbackDuty(ch, nowMs) : pwm;
     if (!fans_.setPercent(ch, applied)) return false;
     fanMode_[ch] = Mode::Manual;
     manualPwm_[ch] = pwm;
@@ -546,7 +586,7 @@ bool CoolingController::setAuto(uint8_t ch) {
     if (!pinmap::fanEnabled(ch) || activeCalibration_ == ch) return false;
     fanMode_[ch] = Mode::Auto;
     integral_[ch] = 0;
-    if (!freshPair(ch, millis())) fans_.setPercent(ch, sensorFallbackDuty(ch, millis()));
+    if (!freshPair(ch, millis())) fans_.setPercent(ch,masterFansEnabled_?sensorFallbackDuty(ch,millis()):100);
     return true;
 }
 bool CoolingController::setManualMask(uint8_t mask, uint8_t pwm) {
@@ -643,7 +683,7 @@ bool CoolingController::overTemperature(uint8_t ch) const {
 }
 
 bool CoolingController::startCalibration(uint8_t ch, uint32_t nowMs, bool smart) {
-    if (ch >= board::kChannelCount || calibrationActive() || faultLatched_[ch] ||
+    if (!masterFansEnabled_ || ch >= board::kChannelCount || calibrationActive() || faultLatched_[ch] ||
         !fans_.tachReliable(ch) || !fans_.canControl(ch, 50) ||
         !freshPair(ch, nowMs) || overTemperature(ch)) return false;
     previousCalibrationMode_ = fanMode_[ch];
@@ -898,10 +938,11 @@ void CoolingController::update(uint32_t nowMs) {
 
     if (nowMs - lastControlMs_ < kControlIntervalMs) return;
     lastControlMs_ = nowMs;
+    masterFansStopped_=!masterFansEnabled_&&masterStopSafe(nowMs);
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         if (!pinmap::fanEnabled(ch) || activeCalibration_ == ch) continue;
         if (!freshPair(ch, nowMs)) {
-            fans_.setPercent(ch, sensorFallbackDuty(ch, nowMs)); // bounded reserve in every mode
+            fans_.setPercent(ch,masterFansEnabled_?sensorFallbackDuty(ch,nowMs):100);
             if (gotTemp_[ch] && !timeoutRecorded_[ch]) {
                 recordFault(ch, Fault::SensorTimeout, nowMs);
                 timeoutRecorded_[ch] = true;
@@ -922,6 +963,15 @@ void CoolingController::update(uint32_t nowMs) {
         if (faultLatched_[ch]) { fans_.setPercent(ch, 100); continue; }
         if (spinupUntilMs_[ch] && static_cast<int32_t>(spinupUntilMs_[ch] - nowMs) > 0) {
             fans_.setPercent(ch, 100);
+            continue;
+        }
+        if(!masterFansEnabled_) {
+            // A global stop cannot silence one fan while another has unsafe
+            // telemetry: all enabled outputs fail ON if any guard fails.
+            fans_.setPercent(ch,masterFansStopped_?0:100);
+            integral_[ch]=0;lastError_[ch]=0;
+            if(masterFansStopped_)desiredRpm_[ch]=0;
+            updateStall(ch,nowMs);
             continue;
         }
         uint8_t targetPwm = 100;
