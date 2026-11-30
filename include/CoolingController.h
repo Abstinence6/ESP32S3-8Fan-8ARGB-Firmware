@@ -5,6 +5,7 @@
 #include "FanController.h"
 #include "CoolingAssistSettings.h"
 #include "PidGainsSettings.h"
+#include "ResonanceBands.h"
 
 // Persistent cooling control for eight independent fans. The temperature stream
 // comes from the desktop agent. Missing telemetry uses the configured short-term
@@ -28,6 +29,9 @@ public:
     bool setPwmFrequency(uint32_t hz);
     uint32_t pwmFrequency() const { return fans_.pwmFrequency(); }
     bool configureAssist(const CoolingAssistSettings::Config& config);
+    bool setResonance(uint8_t ch,const resonance::Bands& bands);
+    resonance::Bands resonanceBands(uint8_t ch) const;
+    bool resonanceReady(uint8_t ch) const;
     bool setPidGains(uint8_t ch, const PidGainsSettings::Gains& gains);
     const PidGainsSettings::Gains& pidGains(uint8_t ch) const;
     bool pidTuningSupported() const { return pidGains_ != nullptr; }
@@ -192,6 +196,7 @@ private:
     FanController& fans_;
     Stream& events_;
     Preferences storage_;
+    resonance::Bands resonance_[board::kChannelCount]={};
     uint8_t fallbackPwm_[board::kChannelCount] = {};
     uint32_t savedPwmFrequencyHz_ = board::kFanPwmFrequencyHz;
     bool pwmRecordValid_ = false;

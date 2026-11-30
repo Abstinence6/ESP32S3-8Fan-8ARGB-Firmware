@@ -528,7 +528,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
-        serial_.print(F(" FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
+        serial_.print(F(" RESONANCE=1 FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_API="));serial_.print(FANARGB_LAN_OTA?2:0);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
@@ -536,6 +536,28 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" ARGBMASK=")); serial_.print(pinmap::argbMask());
         // Legacy clients conservatively show the intersection only.
         serial_.print(F(" CHMASK=")); serial_.println(pinmap::fanMask() & pinmap::argbMask());
+        return;
+    }
+    if(!strcmp(command,"RESON?")||!strcmp(command,"RESON")) {
+        const bool query=!strcmp(command,"RESON?");
+        uint8_t ch=0;
+        if(!parseByte(next(),8,ch)||!ch||!pinmap::fanEnabled(ch-1))return error();
+        if(query) {
+            if(!noMore())return error();
+            const auto b=cooling_.resonanceBands(ch-1);
+            serial_.print(F("RESON CH="));serial_.print(ch);
+            serial_.print(F(" LOW1="));serial_.print(b.low1);
+            serial_.print(F(" HIGH1="));serial_.print(b.high1);
+            serial_.print(F(" LOW2="));serial_.print(b.low2);
+            serial_.print(F(" HIGH2="));serial_.print(b.high2);
+            serial_.print(F(" READY="));serial_.println(cooling_.resonanceReady(ch-1)?1:0);
+        } else {
+            resonance::Bands b;
+            if(!parseU16(next(),20000,b.low1)||!parseU16(next(),20000,b.high1)||
+               !parseU16(next(),20000,b.low2)||!parseU16(next(),20000,b.high2)||!noMore())return error();
+            if(!cooling_.setResonance(ch-1,b))serial_.println(F("ERR RESON configuration, calibration or NVS"));
+            else serial_.println(F("OK RESON"));
+        }
         return;
     }
     if (strcmp(command, "FANPWM?") == 0) {
@@ -1657,6 +1679,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("TARGB? <ch> | TARGB BEGIN <ch> | SOURCE <hex> | GROUP <hex> | RANGE <low> <high> <bright> | COMMIT | CANCEL"));
     serial_.println(F("VERSION? | HTEMP? | HTLIST? | HTSCAN | HTMAP? <ch> | HTMAP <ch> AUTO|ROMHEX"));
     serial_.println(F("FANPWM? | FANPWM <Hz> (LEDC limits from FANPWM?; all fans; saves NVS, clears RPM calibration/PID)"));
+    serial_.println(F("RESON? <ch> | RESON <ch> <low1> <high1> <low2> <high2> (0 0 disables a band)"));
     serial_.println(F("HTMODE? <ch> | HTMODE <ch> PC|LOCAL|BACKUP"));
     serial_.println(F("DS18B20? | DS18B20 <gpio|0>"));
     serial_.println(F("NTC? | NTC <gpio|0> <R25> <Beta> <Rpull> <mV>"));

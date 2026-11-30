@@ -312,7 +312,38 @@ static void bootStorageFailureStopsBeforeUnsafeCalibrationUse() {
     for (uint8_t ch = 0; ch < 8; ++ch) assertCalibrationCleared(retry, ch);
 }
 
+static void resonanceBandsPersistAndDoNotLowerDuty() {
+    resonance::Bands b={900,1100,1300,1400};
+    assert(resonance::valid(b));
+    assert(!resonance::valid({900,1100,1000,1200}));
+    assert(!resonance::valid({0,500,0,0}));
+    auto rpm=[](uint8_t p){return static_cast<uint16_t>(p*20U);};
+    assert(resonance::avoidRpm(b,1000)==1101);
+    assert(resonance::avoidDuty(b,50,rpm)==56);
+    assert(resonance::avoidDuty(b,0,rpm)==0);
+    assert(resonance::avoidDuty(b,100,rpm)==100);
+    assert(resonance::rampDuty(b,56,54,40,rpm)==44);
+    assert(resonance::rampDuty(b,40,50,60,rpm)==56);
+    assert(resonance::avoidDuty({900,20000,0,0},50,rpm)==100);
+    establishFrequency();
+    FanController fans;assert(fans.begin());
+    CoolingController cooling(fans,Serial);assert(cooling.begin());
+    assert(!cooling.resonanceReady(0)); // calibration and live TACH required
+    assert(cooling.setResonance(0,b));
+    const auto writes=Preferences::writeCount();
+    assert(cooling.setResonance(0,b));assert(Preferences::writeCount()==writes);
+    Preferences::failNextWrite();
+    assert(!cooling.setResonance(0,{500,600,0,0}));
+    assert(cooling.resonanceBands(0).low1==900);
+    CoolingController rebooted(fans,Serial);assert(rebooted.begin());
+    assert(rebooted.resonanceBands(0).high2==1400);
+    assert(!rebooted.resonanceReady(0));
+    assert(rebooted.setFanType(0,FanController::Type::TwoPin));
+    assert(!rebooted.setResonance(0,{500,600,0,0}));
+    assert(rebooted.setResonance(0,{})); // clearing always allowed
+}
 int main() {
+    resonanceBandsPersistAndDoNotLowerDuty();
     unknownFrequencyInvalidatesLegacyCalibration();
     changePersistsAndInvalidatesAllCalibrations();
     frequencyChangeHonorsImmediateSafety();

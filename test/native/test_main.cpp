@@ -253,6 +253,13 @@ int main() {
     console.poll();
     assert(Serial.out.find("FXLAYOUT=24")!=std::string::npos);
     assert(Serial.out.find("FXMAX=30")!=std::string::npos);
+    assert(Serial.out.find("RESONANCE=1")!=std::string::npos);
+    Serial.out.clear();
+    Serial.send("RESON 1 900 1100 0 0\nRESON? 1\n");
+    console.poll();
+    assert(Serial.out.find("OK RESON")!=std::string::npos);
+    assert(Serial.out.find("RESON CH=1 LOW1=900 HIGH1=1100 LOW2=0 HIGH2=0")!=std::string::npos);
+    Serial.out.clear();
     assert(Serial.out.find(" RELEASE=" FANARGB_RELEASE_VERSION " BUILD=" FANARGB_BUILD_COMMIT)!=std::string::npos);
     const std::string geometry=" 100 200 400 200 100 200 100 200 100 200 100 200 100 200 100 200";
     const std::string spatialSet="FXGROUP SET 1 11 0 0 0 1 0 0 0 255 0 0 3 64 0 2 1 2 0 0 0 0 0 0 0 0";

@@ -233,6 +233,17 @@ bool CoolingController::begin() {
         faultCount_ = savedHistory.size;
         memcpy(faultHistory_, savedHistory.entries, sizeof(faultHistory_));
     }
+    // Separate per-channel CRC record; old NVS layouts remain unchanged.
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
+        struct Record {resonance::Bands bands;uint32_t crc;};
+        Record record={};
+        char key[9];snprintf(key,sizeof(key),"reson%u",ch+1);
+        resonance_[ch]={};
+        if(storage_.getBytesLength(key)==sizeof(record)&&
+           storage_.getBytes(key,&record,sizeof(record))==sizeof(record)&&
+           record.crc==checksum(&record.bands,sizeof(record.bands))&&resonance::valid(record.bands))
+            resonance_[ch]=record.bands;
+    }
     lastControlMs_ = millis();
     initialized_ = true;
     return true;
@@ -486,6 +497,25 @@ uint8_t CoolingController::sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const 
     return duty;
 }
 
+resonance::Bands CoolingController::resonanceBands(uint8_t ch) const {
+    return ch<board::kChannelCount?resonance_[ch]:resonance::Bands{};
+}
+bool CoolingController::resonanceReady(uint8_t ch) const {
+    return ch<board::kChannelCount&&pinmap::fanEnabled(ch)&&saved_[ch].calibrated&&
+        fans_.hasRpmFeedback(ch)&&fans_.tachReliable(ch)&&fans_.dcHardwareAvailable()&&
+        activeCalibration_!=ch;
+}
+bool CoolingController::setResonance(uint8_t ch,const resonance::Bands& bands) {
+    if(!initialized_||!pinmap::fanEnabled(ch)||activeCalibration_==ch||!resonance::valid(bands))return false;
+    if((bands.low1||bands.low2)&&!fans_.hasRpmFeedback(ch))return false;
+    if(!memcmp(&resonance_[ch],&bands,sizeof(bands)))return true;
+    struct Record {resonance::Bands bands;uint32_t crc;};
+    Record record={};record.bands=bands;record.crc=checksum(&record.bands,sizeof(record.bands));
+    char key[9];snprintf(key,sizeof(key),"reson%u",ch+1);
+    if(storage_.putBytes(key,&record,sizeof(record))!=sizeof(record))return false;
+    resonance_[ch]=bands;integral_[ch]=0;lastError_[ch]=0;
+    return true;
+}
 bool CoolingController::setManual(uint8_t ch, uint8_t pwm) {
     if (!canSetManual(ch, pwm)) return false;
     const uint32_t nowMs = millis();
@@ -939,23 +969,39 @@ void CoolingController::update(uint32_t nowMs) {
             if (fanMode_[ch] == Mode::Auto)
                 desiredRpm_[ch] = targetRpmFromPwm(ch, targetPwm);
         }
+        const auto& bands=resonance_[ch];
+        const bool avoid=fanMode_[ch]!=Mode::Manual&&wantsRotation&&resonanceReady(ch)&&
+                         (bands.low1||bands.low2);
+        const auto rpmAt=[this,ch](uint8_t pwm){return targetRpmFromPwm(ch,pwm);};
+        if(avoid) {
+            const uint16_t requested=desiredRpm_[ch];
+            desiredRpm_[ch]=resonance::avoidRpm(bands,requested);
+            if(desiredRpm_[ch]>requested) {
+                const uint8_t higher=pwmFromRpm(ch,desiredRpm_[ch]);
+                if(higher>targetPwm)targetPwm=higher;
+            }
+            targetPwm=resonance::avoidDuty(bands,targetPwm,rpmAt);
+        }
         if (regulate && wantsRotation)
             targetPwm = controlPwm(ch, targetPwm, desiredRpm_[ch], nowMs);
         if (!wantsRotation) targetPwm = 0;
         if (targetPwm < floor) targetPwm = floor;
+        if(avoid)targetPwm=resonance::avoidDuty(bands,targetPwm,rpmAt);
         // Jump directly over the non-starting range, then resume normal ramps.
         if (floor > current) {
-            fans_.setPercent(ch, floor);
+            fans_.setPercent(ch, avoid?resonance::avoidDuty(bands,floor,rpmAt):floor);
             updateStall(ch, nowMs);
             continue;
         }
         // Ramp-up fast, ramp-down slowly (avoids hunting and acoustic oscillation).
         if (targetPwm > current) {
             const uint8_t diff = targetPwm - current;
-            fans_.setPercent(ch, static_cast<uint8_t>(current + (diff > 20 ? 20 : diff)));
+            const uint8_t step=static_cast<uint8_t>(current + (diff > 20 ? 20 : diff));
+            fans_.setPercent(ch,avoid?resonance::rampDuty(bands,current,step,targetPwm,rpmAt):step);
         } else if (targetPwm < current) {
             const uint8_t diff = current - targetPwm;
-            fans_.setPercent(ch, static_cast<uint8_t>(current - (diff > 2 ? 2 : diff)));
+            const uint8_t step=static_cast<uint8_t>(current - (diff > 2 ? 2 : diff));
+            fans_.setPercent(ch,avoid?resonance::rampDuty(bands,current,step,targetPwm,rpmAt):step);
         }
         updateStall(ch, nowMs);
     }
