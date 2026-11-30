@@ -7,6 +7,7 @@
 #include "CoolingController.h"
 #include "PcPowerController.h"
 #include "HardwareTemperature.h"
+#include "MqttBridge.h"
 
 int main() {
     auto& map = pinmap::settings();
@@ -25,7 +26,7 @@ int main() {
     assert(pinmap::fanMask() == 127 && pinmap::argbMask() == 223);
     FanController fans;
     ArgbController leds;
-    CoolingController cooling(fans);
+    CoolingController cooling(fans, Serial);
     assert(fans.begin());
     assert(leds.begin());
     assert(cooling.begin());
@@ -36,8 +37,28 @@ int main() {
     assert(leds.pixelCount(7) != 0);
     assert(!leds.setSolid(5,1,2,3));
     PcPowerController pc;
+    mock::digitalLevels[sense] = LOW;
+    const uint32_t now = millis();
     assert(pc.begin(map.applied().pcPower,map.applied().pcSense));
     assert(mock::digitalLevels[pwr] == HIGH);
+
+    // Actual MQTT command routing on the reassigned PC pins, with no GUI.
+    NetworkRgbBridge network(leds);
+    MqttBridge mqtt(cooling, fans, leds, network, &pc);
+    assert(mqtt.begin());
+    const std::string topic = std::string(mqtt.baseTopic()) + "/pc/set";
+    assert(!mqtt.applyCommand(topic.c_str(), "ON", now + 1999)); // not yet known off
+    assert(!mqtt.applyCommand("esp32fan/other/pc/set", "ON", now + 2000));
+    assert(mqtt.applyCommand(topic.c_str(), "ON", now + 2000));
+    assert(pc.busy() && mock::digitalLevels[pwr] == LOW);
+    assert(!mqtt.applyCommand(topic.c_str(), "ON", now + 2100));
+    pc.update(now + 2300);
+    assert(!pc.busy() && mock::digitalLevels[pwr] == HIGH);
+    mock::digitalLevels[sense] = HIGH;
+    pc.update(now + 2400);
+    pc.update(now + 2500);
+    assert(pc.state() == PcPowerController::State::On);
+    assert(!mqtt.applyCommand(topic.c_str(), "ON", now + 3300));
     HardwareTemperature hw;
     assert(hw.begin());
     assert(hw.dsPinAvailable(sensor));
