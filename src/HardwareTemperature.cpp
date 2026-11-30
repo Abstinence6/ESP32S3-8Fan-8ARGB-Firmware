@@ -24,12 +24,14 @@ bool permittedNtcPin(uint32_t pin) {
     return true;
 }
 
-// Conservative WROOM pin list: no strapping, USB, UART0, memory or
-// non-existent GPIOs. Runtime fan mapping is checked separately.
+// Conservative WROOM pin list. UART0 pins are eligible only in a Native
+// USB build; check boot TX activity and the external 3.3 V wiring.
 bool permittedDsPin(uint8_t pin) {
     if (pin == 0) return true;
     if (!((pin >= 1 && pin <= 18 && pin != 3) || pin == 21 ||
-          (pin >= 38 && pin <= 42) || pin == 47 || pin == 48)) return false;
+          (pin >= 38 && pin <= 42) ||
+          (board::kNativeUsbUartPins && (pin == 43 || pin == 44)) ||
+          pin == 47 || pin == 48)) return false;
 #if PC_POWER_ENABLED
     if (pin == board::kPcPowerPin || pin == board::kPcSensePin) return false;
 #endif

@@ -4,12 +4,20 @@
 
 // Reference pin assignment: ESP32-S3-DevKitC-1.
 // IMPORTANT: Verify every GPIO against the exact module, board and schematic.
-// GPIO19/20 remain for USB; GPIO26-32 for flash; GPIO43/44 for UART0.
+// GPIO19/20 remain for USB; GPIO26-32 for flash. GPIO43/44 are UART0
+// unless explicitly using the Native USB application build.
 // This user-specific mapping intentionally uses GPIO35-37 (only safe without
 // Octal PSRAM/Flash) and GPIO46 (boot-strapping: check reset/flash wiring).
 namespace board {
 
 static constexpr uint8_t kChannelCount = 8;
+
+// Native USB CDC/JTAG keeps application Serial off UART0. ROM/bootloader
+// output can still drive GPIO43 at reset; external circuitry must tolerate it.
+#ifndef FANARGB_NATIVE_USB_BUILD
+#define FANARGB_NATIVE_USB_BUILD 0
+#endif
+static constexpr bool kNativeUsbUartPins = FANARGB_NATIVE_USB_BUILD != 0;
 
 // On WROOM-1-N16R8, GPIO35/36/37 are permanently wired to Octal PSRAM.
 // The original PCB map routes all three to logical channel 2. They stay
@@ -135,10 +143,12 @@ static constexpr int kPcSensePin = PC_SENSE_GPIO;
 static_assert(kPcPowerPin >= 0 && kPcPowerPin <= 48 &&
               kPcSensePin >= 0 && kPcSensePin <= 48 &&
               kPcPowerPin != kPcSensePin, "PC power requires two distinct assigned ESP32-S3 GPIOs");
-constexpr bool reservedPcGpio(int pin) {
-    // Conservative: boot strapping, USB, UART0 and flash/PSRAM-related pins.
+constexpr bool reservedPcGpio(int pin, bool sense) {
+    // GPIO43 must never drive the active-low motherboard power button:
+    // ROM/bootloader UART TX can pulse it before application init.
     if (pin == 0 || pin == 3 || pin == 19 || pin == 20 ||
-        pin == 43 || pin == 44 || pin == 45 || pin == 46 ||
+        (pin == 43 && (!kNativeUsbUartPins || !sense)) ||
+        (pin == 44 && !kNativeUsbUartPins) || pin == 45 || pin == 46 ||
         (pin >= 26 && pin <= 32) || (pin >= 35 && pin <= 37)) return true;
     for (uint8_t i = 0; i < kChannelCount; ++i) {
         if (pin == kFanPwmPins[i] || pin == kFanTachPins[i] || pin == kArgbDataPins[i])
@@ -146,7 +156,7 @@ constexpr bool reservedPcGpio(int pin) {
     }
     return false;
 }
-static_assert(!reservedPcGpio(kPcPowerPin) && !reservedPcGpio(kPcSensePin),
+static_assert(!reservedPcGpio(kPcPowerPin, false) && !reservedPcGpio(kPcSensePin, true),
               "PC power pins conflict with reserved GPIOs or fan/ARGB outputs");
 #endif
 
@@ -170,7 +180,8 @@ constexpr bool freeAuxPin(int pin, uint8_t index = 0) {
 }
 constexpr bool allowedAuxPin(int pin) {
     return pin >= 0 && pin <= 48 && pin != 0 && pin != 3 &&
-        pin != 19 && pin != 20 && pin != 43 && pin != 44 &&
+        pin != 19 && pin != 20 &&
+        ((pin != 43 && pin != 44) || kNativeUsbUartPins) &&
         pin != 45 && pin != 46 &&
         !(pin >= 26 && pin <= 32) && !(pin >= 35 && pin <= 37) &&
         freeAuxPin(pin);

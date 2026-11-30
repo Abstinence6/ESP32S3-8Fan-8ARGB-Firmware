@@ -521,7 +521,8 @@ void SerialConsole::handleLine(char* line) {
         const auto& pins = pinmap::settings().applied();
         serial_.print(F(" PC_PWR_GPIO=")); serial_.print(pins.pcPower ? int(pins.pcPower) : -1);
         serial_.print(F(" PC_SENSE_GPIO=")); serial_.print(pins.pcSense ? int(pins.pcSense) : -1);
-        serial_.print(F(" GPIO_ROLE_NVS=1"));
+        serial_.print(F(" GPIO_ROLE_NVS=1 GPIO_UART_FREE="));
+        serial_.print(board::kNativeUsbUartPins ? 1 : 0);
         serial_.print(F(" PC_DEFAULT_PWR=")); serial_.print(pinmap::defaults().pcPower);
         serial_.print(F(" PC_DEFAULT_SENSE=")); serial_.print(pinmap::defaults().pcSense);
         serial_.print(F(" DS18B20="));

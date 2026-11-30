@@ -51,7 +51,8 @@ inline bool allowed(uint8_t pin, uint8_t slot) {
                pin == board::pinAt(slot);
 #endif
     if (pin > 48 || pin == 0 || pin == 3 || pin == 19 || pin == 20 ||
-        (pin >= 22 && pin <= 32) || pin == 43 || pin == 44 ||
+        (pin >= 22 && pin <= 32) ||
+        ((pin == 43 || pin == 44) && !board::kNativeUsbUartPins) ||
         pin == 45) return false;
     // GPIO33-37 are flash/PSRAM signals on OCTAL variants. Their existing
     // slot assignments are grandfathered, never silently moved to a new role.
@@ -70,17 +71,20 @@ inline bool allowed(uint8_t pin, uint8_t slot) {
     return true;
 }
 
-// New auxiliary roles exclude boot straps, USB, flash/PSRAM and UART.
+// New auxiliary roles exclude boot straps, USB and flash/PSRAM.
+// Native USB may reuse UART0 pins, except TX as PWR_SW.
 // GPIO33/34 are grandfathered only for explicitly compiled legacy PC pins.
 inline bool allowedPcPin(uint8_t pin, bool sense) {
     if (pin == 0) return true;
+    if ((pin == 43 && (!board::kNativeUsbUartPins || !sense)) ||
+        (pin == 44 && !board::kNativeUsbUartPins)) return false;
 #if PC_POWER_ENABLED
     if (pin == (sense ? board::kPcSensePin : board::kPcPowerPin)) return true;
-#else
-    (void)sense;
 #endif
     if (!((pin >= 1 && pin <= 18 && pin != 3) || pin == 21 ||
-          (pin >= 38 && pin <= 42) || pin == 47 || pin == 48)) return false;
+          (pin >= 38 && pin <= 42) ||
+          (board::kNativeUsbUartPins && (pin == 43 || pin == 44)) ||
+          pin == 47 || pin == 48)) return false;
 #if HARDWARE_TEMP_ENABLED
     if (pin == board::kHardwareTempPin) return false;
 #endif

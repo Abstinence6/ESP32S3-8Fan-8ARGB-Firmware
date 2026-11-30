@@ -12,6 +12,39 @@
 int main() {
     auto& map = pinmap::settings();
     assert(map.begin());
+    for(uint8_t pin : {43,44}) {
+        assert(pinmap::allowed(pin,0)==board::kNativeUsbUartPins);
+        assert(pinmap::allowed(pin,8)==board::kNativeUsbUartPins);
+        assert(pinmap::allowed(pin,16)==board::kNativeUsbUartPins);
+        assert(pinmap::allowedPcPin(pin,true)==board::kNativeUsbUartPins);
+    }
+    assert(!pinmap::allowedPcPin(43,false));
+    assert(pinmap::allowedPcPin(44,false)==board::kNativeUsbUartPins);
+    if(board::kNativeUsbUartPins) {
+        assert(map.start(1));
+        assert(map.setPcPins(38,44,1));
+        assert(map.commit(1));
+        assert(!map.applied().pcPower);
+        assert(map.begin());
+        assert(pinmap::fanMask()==255&&pinmap::argbMask()==255);
+        assert(map.applied().pcPower==38&&map.applied().pcSense==44);
+        assert(map.start(1));
+        assert(map.set(2,0,44,1));
+        assert(!map.commit(1)); // PLED collision
+        map.cancel();
+        assert(map.factory(1));
+        assert(map.begin());
+        HardwareTemperature aux;
+        assert(aux.begin());
+        assert(aux.dsPinAvailable(43)&&aux.dsPinAvailable(44));
+        assert(!aux.ntcPinAvailable(43)&&!aux.ntcPinAvailable(44));
+        assert(aux.setDsPin(43));
+        assert(map.start(1));
+        assert(map.set(2,0,43,1));
+        assert(!map.commit(1)); // sensor collision
+        map.cancel();
+        assert(aux.setDsPin(0));
+    }
     const uint8_t pwr = map.applied().pwm[7], sense = map.applied().tach[7];
     const uint8_t sensor = map.applied().argb[5];
     assert(map.start(1));

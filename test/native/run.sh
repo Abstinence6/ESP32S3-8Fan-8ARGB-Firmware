@@ -118,6 +118,15 @@ g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   src/NetworkRgbBridge.cpp src/MqttBridge.cpp test/native/test_gpio_roles.cpp -o "$out"
 "$out"
 
+# Repeat GPIO role tests with the operational Native USB R2 pin map.
+g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_NATIVE_USB_BUILD=1 \
+  -DFANARGB_N16R8_SAFE=1 -DFANARGB_N16R8_FAN2_REROUTED=1 -DFANARGB_N16R8_PROTOTYPE=1 \
+  -DFANARGB_LOCAL_SENSORS_ENABLED=1 -Itest/native/mock -Iinclude \
+  test/native/mock/Arduino.cpp src/FanController.cpp src/ArgbController.cpp \
+  src/CoolingController.cpp src/PcPowerController.cpp src/HardwareTemperature.cpp \
+  src/NetworkRgbBridge.cpp src/MqttBridge.cpp test/native/test_gpio_roles.cpp -o "$out"
+"$out"
+
 # Per-channel custom 4..8 temperature palette persists across firmware restarts.
 g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   test/native/mock/Arduino.cpp test/native/test_temp_palette.cpp -o "$out"
