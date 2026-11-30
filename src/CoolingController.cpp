@@ -208,7 +208,7 @@ bool CoolingController::begin() {
         // Independent manual floors do not alter the deployed calibration ABI.
         pwmFloors_[ch] = fanpwm::Floors();
         floorStartUntilMs_[ch] = 0;
-        char floorKey[9];snprintf(floorKey,sizeof(floorKey),"pwmflr%u",static_cast<unsigned>(ch+1));
+        char floorKey[12];snprintf(floorKey,sizeof(floorKey),"pwmflr%u",static_cast<unsigned>(ch+1));
         uint8_t floorRecord[5] = {};
         if (storage_.getBytesLength(floorKey) == sizeof(floorRecord) &&
             storage_.getBytes(floorKey,floorRecord,sizeof(floorRecord)) == sizeof(floorRecord))
@@ -456,7 +456,7 @@ fanpwm::Floors CoolingController::effectivePwmFloors(uint8_t ch) const {
 bool CoolingController::setPwmFloors(uint8_t ch, const fanpwm::Floors& floors) {
     if (!initialized_ || calibrationActive() || !pinmap::fanEnabled(ch) || !fanpwm::valid(floors)) return false;
     if (pwmFloors_[ch].start == floors.start && pwmFloors_[ch].run == floors.run) return true;
-    char key[9];snprintf(key,sizeof(key),"pwmflr%u",static_cast<unsigned>(ch+1));
+    char key[12];snprintf(key,sizeof(key),"pwmflr%u",static_cast<unsigned>(ch+1));
     uint8_t record[5];fanpwm::encode(floors,record);
     if (storage_.putBytes(key,record,sizeof(record)) != sizeof(record)) return false;
     pwmFloors_[ch]=floors;
