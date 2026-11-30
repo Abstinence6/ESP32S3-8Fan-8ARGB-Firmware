@@ -16,6 +16,7 @@
 #include "AirflowAssistant.h"
 #include "LanOta.h"
 #include "LanControl.h"
+#include "WebControl.h"
 
 #if defined(ARDUINO_ARCH_ESP32)
 #include <esp_task_wdt.h>
@@ -92,6 +93,7 @@ void setup() {
 #if FANARGB_LAN_OTA
     if (!lanota::service().begin()) Serial.println(F("WARN: OTA slot layout or NVS unavailable"));
     if (!lancontrol::transport().begin()) Serial.println(F("WARN: LAN control NVS unavailable"));
+    if (!webcontrol::service().begin()) Serial.println(F("WARN: Web control NVS unavailable"));
 #endif
 #if defined(ARDUINO_ARCH_ESP32)
     // Software recovery from a stalled Arduino loop. Electrical full-speed
@@ -112,6 +114,7 @@ void loop() {
     pcPower.update(millis());
     if (lanota::service().poll(fans,cooling,pcPower,millis())) {
         lancontrol::transport().suspend();
+        webcontrol::service().suspend();
         console.resetInput();
 #if defined(ARDUINO_ARCH_ESP32)
         if (watchdogArmed) esp_task_wdt_reset();
@@ -142,6 +145,9 @@ void loop() {
 #endif
     wifiRgb.update(now);
     mqtt.update(now);
+#if FANARGB_LAN_OTA
+    webcontrol::service().poll(fans,cooling,leds,mqtt,millis());
+#endif
     // Native visual sensors are sampled AFTER cooling/safety. They must never
     // change PWM, PID or the thermal watchdog. Unavailable readings expire.
     const uint32_t rgbNow = millis();

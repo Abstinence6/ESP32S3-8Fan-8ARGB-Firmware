@@ -2,6 +2,7 @@
 #include "FirmwareBuild.h"
 #include "LanOta.h"
 #include "LanControl.h"
+#include "WebControl.h"
 #include "MqttBridge.h"
 #include "ConfigWire.h"
 #include "PinMapSettings.h"
@@ -164,6 +165,20 @@ void SerialConsole::handleLine(char* line) {
     auto error = [this]() { serial_.println(F("ERR arguments | type HELP")); };
 
 #if FANARGB_LAN_OTA
+    if(!strcmp(command,"WEB?")) {
+        if(!noMore())return error();
+        webcontrol::service().status(serial_);return;
+    }
+    if(!strcmp(command,"WEB")) {
+        const char* op=next();
+        const char* key=op&&!strcmp(op,"KEY")?next():nullptr;
+        if(lancontrol::transport().active()||cooling_.calibrationActive()||!op||!noMore()||
+           (strcmp(op,"OFF")&&strcmp(op,"KEY"))||
+           !webcontrol::service().setKey(!strcmp(op,"OFF")?"OFF":key))
+            serial_.println(F("ERR WEB USB-only, key or NVS"));
+        else serial_.println(F("OK WEB"));
+        return;
+    }
     if (!strcmp(command,"LAN?")) {
         if(!noMore())return error();
         lancontrol::transport().status(serial_);return;
@@ -530,6 +545,7 @@ void SerialConsole::handleLine(char* line) {
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
         serial_.print(F(" RESONANCE=1 FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
+        serial_.print(F(" WEB_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_API="));serial_.print(FANARGB_LAN_OTA?2:0);
         serial_.print(F(" PWM_HZ=")); serial_.print(cooling_.pwmFrequency());
         serial_.print(F(" FANMASK=")); serial_.print(pinmap::fanMask());
