@@ -101,7 +101,7 @@ void Service::drop(){
 void Service::suspend(){if(phase_)drop();if(listening_){server_.end();listening_=false;}}
 void Service::reply(const char* status,const char* content,const char* type){
     body_=content;bodySize_=strlen(content);bodyAt_=headerAt_=0;
-    const int n=snprintf(headers_,sizeof(headers_),"HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n\r\n",status,type,static_cast<unsigned>(bodySize_));
+    const int n=snprintf(headers_,sizeof(headers_),"HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'\r\n\r\n",status,type,static_cast<unsigned>(bodySize_));
     if(n<=0||static_cast<size_t>(n)>=sizeof(headers_)){drop();return;}
     headerSize_=n;phase_=2;
 }

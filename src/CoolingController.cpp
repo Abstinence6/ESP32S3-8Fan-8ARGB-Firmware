@@ -973,7 +973,9 @@ void CoolingController::update(uint32_t nowMs) {
         const bool avoid=fanMode_[ch]!=Mode::Manual&&wantsRotation&&resonanceReady(ch)&&
                          (bands.low1||bands.low2);
         const auto rpmAt=[this,ch](uint8_t pwm){return targetRpmFromPwm(ch,pwm);};
+        uint8_t resonanceFloor=0;
         if(avoid) {
+            const uint8_t originalDuty=targetPwm;
             const uint16_t requested=desiredRpm_[ch];
             desiredRpm_[ch]=resonance::avoidRpm(bands,requested);
             if(desiredRpm_[ch]>requested) {
@@ -981,11 +983,13 @@ void CoolingController::update(uint32_t nowMs) {
                 if(higher>targetPwm)targetPwm=higher;
             }
             targetPwm=resonance::avoidDuty(bands,targetPwm,rpmAt);
+            if(targetPwm>originalDuty||desiredRpm_[ch]>requested)resonanceFloor=targetPwm;
         }
         if (regulate && wantsRotation)
             targetPwm = controlPwm(ch, targetPwm, desiredRpm_[ch], nowMs);
         if (!wantsRotation) targetPwm = 0;
         if (targetPwm < floor) targetPwm = floor;
+        if(targetPwm<resonanceFloor)targetPwm=resonanceFloor;
         if(avoid)targetPwm=resonance::avoidDuty(bands,targetPwm,rpmAt);
         // Jump directly over the non-starting range, then resume normal ramps.
         if (floor > current) {

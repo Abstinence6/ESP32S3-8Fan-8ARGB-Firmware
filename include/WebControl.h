@@ -22,7 +22,7 @@ private:
     char key_[33]={};
     uint8_t phase_=0;
     uint32_t started_=0;
-    char request_[2048]={},response_[4096]={},headers_[400]={};
+    char request_[2048]={},response_[4096]={},headers_[640]={};
     size_t received_=0,headerSize_=0,headerAt_=0,bodySize_=0,bodyAt_=0;
     const char* body_=nullptr;
 };

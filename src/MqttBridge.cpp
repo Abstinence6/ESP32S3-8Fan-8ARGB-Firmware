@@ -16,8 +16,9 @@ bool parseUInt(const char* s, unsigned max, unsigned& value) {
     unsigned n = 0;
     for (; *s; ++s) {
         if (*s < '0' || *s > '9') return false;
-        n = n * 10U + static_cast<unsigned>(*s - '0');
-        if (n > max) return false;
+        const unsigned digit=static_cast<unsigned>(*s-'0');
+        if(n>max/10U||(n==max/10U&&digit>max%10U))return false;
+        n=n*10U+digit;
     }
     value = n;
     return true;
