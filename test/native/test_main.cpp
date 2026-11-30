@@ -3,6 +3,7 @@
 
 #include "Arduino.h"
 #include "BoardConfig.h"
+#include "FirmwareBuild.h"
 #include "FanController.h"
 #include "ArgbController.h"
 #include "SerialConsole.h"
@@ -251,6 +252,7 @@ int main() {
     Serial.send("VERSION?\n");
     console.poll();
     assert(Serial.out.find("FXLAYOUT=18")!=std::string::npos);
+    assert(Serial.out.find(" RELEASE=" FANARGB_RELEASE_VERSION " BUILD=" FANARGB_BUILD_COMMIT)!=std::string::npos);
     const std::string geometry=" 100 200 400 200 100 200 100 200 100 200 100 200 100 200 100 200";
     const std::string spatialSet="FXGROUP SET 1 11 0 0 0 1 0 0 0 255 0 0 3 64 0 2 1 2 0 0 0 0 0 0 0 0";
     Serial.out.clear();

@@ -1,4 +1,5 @@
 #include "SerialConsole.h"
+#include "FirmwareBuild.h"
 #include "LanOta.h"
 #include "LanControl.h"
 #include "MqttBridge.h"
@@ -500,6 +501,7 @@ void SerialConsole::handleLine(char* line) {
         if (!noMore()) return error();
         serial_.print(F("FW VERSION=13 SERIAL=8 DC_READY="));
         serial_.print(board::kDcSupplyPwmValidated ? 1 : 0);
+        serial_.print(F(" RELEASE=" FANARGB_RELEASE_VERSION " BUILD=" FANARGB_BUILD_COMMIT));
         serial_.print(F(" PC_POWER=")); serial_.print(pc_ && pc_->enabled() ? 1 : 0);
         const auto& pins = pinmap::settings().applied();
         serial_.print(F(" PC_PWR_GPIO=")); serial_.print(pins.pcPower ? int(pins.pcPower) : -1);
