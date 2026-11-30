@@ -2,8 +2,10 @@
 #include <stdint.h>
 #include <math.h>
 namespace argbeffects {
-enum class Pattern : uint8_t { Gradient=1, Wave, Breathe, Chase, Comet, Scanner, RainbowDrift, Plasma, Fire, Sparkle, Rain, GradientFlow, Ripple, Starfield, ColorWipe, Lava, Aurora, Noise };
-constexpr uint8_t kPatternCount=18;
+enum class Pattern : uint8_t { Gradient=1, Wave, Breathe, Chase, Comet, Scanner, RainbowDrift, Plasma, Fire, Sparkle, Rain, GradientFlow, Ripple, Starfield, ColorWipe, Lava, Aurora, Noise,
+    DualComet, Collision, PulseTrain, ColorBands, TheaterChase, TwinkleFade,
+    Fireflies, MeteorShower, Ocean, NeonTrail, ColorShift, Interference };
+constexpr uint8_t kPatternCount=30;
 constexpr uint16_t kMaxVirtualPixels=8U*170U+7U*64U;
 struct Scene {
     uint8_t pattern=1;
@@ -65,6 +67,59 @@ inline void sample(const Scene& s,uint16_t pos,uint16_t total,uint32_t nowMs,uin
         case Pattern::Lava: mix=triangle(static_cast<uint8_t>(p*2U+tick/2U+wave/3U)); break;
         case Pattern::Aurora: mix=wave; intensity=90U+triangle(static_cast<uint8_t>(p*2U-tick/3U))*165U/255U; break;
         case Pattern::Noise: mix=noise(pos/3U+tick/12U*4099U); break;
+        case Pattern::DualComet: {
+            const uint8_t tail=static_cast<uint8_t>(tick-p);
+            const uint8_t d=tail&127U;
+            mix=(tail&128U)?255:0; intensity=d<42U?255U-d*247U/42U:8U; break;
+        }
+        case Pattern::Collision: {
+            const uint8_t a=triangle(static_cast<uint8_t>(tick))/2U,b=255U-a;
+            const uint8_t da=p>a?p-a:a-p,db=p>b?p-b:b-p;
+            const uint8_t d=da<db?da:db;
+            mix=da<=db?0:255; intensity=d<32U?255U-d*247U/32U:8U; break;
+        }
+        case Pattern::PulseTrain: {
+            const uint8_t w=triangle(static_cast<uint8_t>(p*3U-tick));
+            mix=triangle(static_cast<uint8_t>(p+tick/4U));
+            intensity=16U+static_cast<uint32_t>(w)*w*239U/65025U; break;
+        }
+        case Pattern::ColorBands:
+            mix=triangle(static_cast<uint8_t>(p*3U-tick))>=128U?255:0; break;
+        case Pattern::TheaterChase: {
+            const bool lit=(pos+tick/8U)%3U==0;
+            mix=lit?0:255; intensity=lit?255:12; break;
+        }
+        case Pattern::TwinkleFade: {
+            const uint32_t epoch=tick/64U;
+            mix=noise(pos+epoch*2053U);
+            intensity=noise(pos+epoch*4099U)<64U?
+                12U+triangle(static_cast<uint8_t>((tick%64U)*4U))*243U/255U:8U;
+            break;
+        }
+        case Pattern::Fireflies: {
+            const uint8_t h=noise(pos+1337U),w=triangle(static_cast<uint8_t>(h+tick/2U));
+            mix=static_cast<uint8_t>(h*3U);
+            intensity=h<80U?8U+static_cast<uint32_t>(w)*w*247U/65025U:8U; break;
+        }
+        case Pattern::MeteorShower: {
+            const uint8_t d=static_cast<uint8_t>(tick*2U-p)%85U;
+            mix=d<32U?d*255U/32U:255U; intensity=d<32U?255U-d*247U/32U:8U; break;
+        }
+        case Pattern::Ocean:
+            mix=(wave+triangle(static_cast<uint8_t>(p*2U+tick/2U)))/2U;
+            intensity=80U+triangle(static_cast<uint8_t>(p-tick/3U))*175U/255U; break;
+        case Pattern::NeonTrail: {
+            const uint8_t z=static_cast<uint8_t>(p-tick);
+            const uint16_t d=z<256U-z?z:256U-z;
+            mix=triangle(static_cast<uint8_t>(p+tick/2U));
+            intensity=d<12U?255U:d<64U?12U+(64U-d)*160U/52U:12U; break;
+        }
+        case Pattern::ColorShift: mix=triangle(static_cast<uint8_t>(tick/2U)); break;
+        case Pattern::Interference: {
+            const uint8_t a=triangle(static_cast<uint8_t>(p*2U+tick));
+            const uint8_t b=triangle(static_cast<uint8_t>(p*3U-tick));
+            mix=a>b?a-b:b-a; intensity=32U+static_cast<uint32_t>(a)*b*223U/65025U; break;
+        }
     }
     for(uint8_t k=0;k<3;++k) dest[k]=static_cast<uint16_t>(blend(s.primary[k],s.secondary[k],mix))*intensity/255U;
 }
@@ -76,8 +131,9 @@ inline void render(const Scene& s,uint16_t count,uint32_t nowMs,uint8_t* dest) {
 // spatial mappings use one common 555 x 493 case coordinate system.
 enum class Layout : uint8_t { Strip, Mirror, Offset, Sequential, Alternate, Opposite, CenterOut, EdgeIn,
     RingStep, RingAlternate, RingCenterOut, SpatialX, SpatialY, SpatialDiagonal,
-    SpatialAntiDiagonal, SpatialRadial, SpatialAngular, SpatialDiamond, SpatialGrid };
-constexpr uint8_t kMaxLayout=18, kFirstSpatialLayout=11;
+    SpatialAntiDiagonal, SpatialRadial, SpatialAngular, SpatialDiamond, SpatialGrid,
+    SpatialSpiral, SpatialCross, SpatialCorner, SpatialChecker, SpatialOrbit, SpatialRotatingPlane };
+constexpr uint8_t kMaxLayout=24, kFirstSpatialLayout=11;
 constexpr uint16_t kCaseWidth=555,kCaseHeight=493;
 constexpr float kRingRadius=24.0f;
 inline bool spatial(uint8_t layout) { return layout>=kFirstSpatialLayout && layout<=kMaxLayout; }
@@ -114,7 +170,7 @@ inline bool validGroup(const Group& g) {
 }
 // Geometry of one actual LED; zero is the top of the ring, clockwise.
 // Local index already incorporates channel rotation and group reversal.
-inline uint16_t spatialIndex(uint8_t layout,float x,float y) {
+inline uint16_t spatialIndex(uint8_t layout,float x,float y,float cs=1.0f,float sn=0.0f) {
     constexpr float halfW=kCaseWidth/2.0f,halfH=kCaseHeight/2.0f;
     constexpr float tau=6.28318530718f;
     const float dx=x-halfW,dy=y-halfH;
@@ -133,6 +189,29 @@ inline uint16_t spatialIndex(uint8_t layout,float x,float y) {
             u=(1.0f-fabsf(2.0f*(a-floorf(a))-1.0f))*
               (1.0f-fabsf(2.0f*(b-floorf(b))-1.0f)); break;
         }
+        case Layout::SpatialSpiral: {
+            const float a=atan2f(dx,-dy)/tau;
+            const float r=sqrtf(dx*dx+dy*dy)/sqrtf(halfW*halfW+halfH*halfH);
+            u=a+1.5f*r;u-=floorf(u);break;
+        }
+        case Layout::SpatialCross: {
+            const float a=fabsf(dx)/halfW,b=fabsf(dy)/halfH;
+            u=a<b?a:b;break;
+        }
+        case Layout::SpatialCorner:
+            u=sqrtf(x*x+y*y)/sqrtf(static_cast<float>(kCaseWidth)*kCaseWidth+
+                                   static_cast<float>(kCaseHeight)*kCaseHeight);break;
+        case Layout::SpatialChecker: {
+            const uint8_t col=static_cast<uint8_t>(x*4.0f/kCaseWidth);
+            const uint8_t row=static_cast<uint8_t>(y*4.0f/kCaseHeight);
+            u=(col+row)%2U?1.0f:0.0f;break;
+        }
+        case Layout::SpatialOrbit: {
+            const float a=dx-halfW*0.65f*cs,b=dy-halfH*0.65f*sn;
+            u=sqrtf(a*a+b*b)/(1.65f*sqrtf(halfW*halfW+halfH*halfH));break;
+        }
+        case Layout::SpatialRotatingPlane:
+            u=0.5f+(dx*cs+dy*sn)/(2.0f*sqrtf(halfW*halfW+halfH*halfH));break;
         default: break;
     }
     if(u<0)u=0; else if(u>1)u=1;
@@ -171,10 +250,17 @@ inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_
         const float a=tau*start/n,step=(reverse?-tau:tau)/n;
         float sx=sinf(a),cy=cosf(a);
         const float ds=sinf(step),dc=cosf(step);
+        // Compute moving-field orientation once per channel, not per LED.
+        float cs=1.0f,sn=0.0f;
+        if(g.layout>=static_cast<uint8_t>(Layout::SpatialOrbit)) {
+            const uint32_t tick=(nowMs/40U)*g.scene.speed;
+            const float angle=(g.scene.direction?-tau:tau)*(tick%1024U)/1024.0f;
+            cs=cosf(angle);sn=sinf(angle);
+        }
         for(uint16_t i=0;i<n;++i) {
             const float x=g.xy[ch-1][0]+kRingRadius*sx;
             const float y=g.xy[ch-1][1]-kRingRadius*cy;
-            sample(g.scene,spatialIndex(g.layout,x,y),256,nowMs,dest+i*3U);
+            sample(g.scene,spatialIndex(g.layout,x,y,cs,sn),256,nowMs,dest+i*3U);
             const float nextS=sx*dc+cy*ds;
             cy=cy*dc-sx*ds;sx=nextS;
         }

@@ -251,7 +251,8 @@ int main() {
     Serial.out.clear();
     Serial.send("VERSION?\n");
     console.poll();
-    assert(Serial.out.find("FXLAYOUT=18")!=std::string::npos);
+    assert(Serial.out.find("FXLAYOUT=24")!=std::string::npos);
+    assert(Serial.out.find("FXMAX=30")!=std::string::npos);
     assert(Serial.out.find(" RELEASE=" FANARGB_RELEASE_VERSION " BUILD=" FANARGB_BUILD_COMMIT)!=std::string::npos);
     const std::string geometry=" 100 200 400 200 100 200 100 200 100 200 100 200 100 200 100 200";
     const std::string spatialSet="FXGROUP SET 1 11 0 0 0 1 0 0 0 255 0 0 3 64 0 2 1 2 0 0 0 0 0 0 0 0";
@@ -272,5 +273,11 @@ int main() {
     console.poll();
     assert(Serial.out.find("ERR FXGROUP")!=std::string::npos);
     assert(leds.group(1).xy[0][0]==100); // invalid write leaves old active scene
+    Serial.out.clear();
+    Serial.send("FXGROUP SET 1 24 0 0 0 30 0 0 0 255 0 0 3 64 0 2 1 2 0 0 0 0 0 0 0 0"+geometry+"\nFXGROUP? 1\n");
+    console.poll();
+    assert(Serial.out.find("LAYOUT=24")!=std::string::npos);
+    assert(Serial.out.find("MODE=30")!=std::string::npos);
+    assert(leds.group(1).layout==24 && leds.group(1).scene.pattern==30);
     std::cout << "PASS: PWM, RPM, ARGB, serial, curves, NVS, calibration, fan types\n";
 }

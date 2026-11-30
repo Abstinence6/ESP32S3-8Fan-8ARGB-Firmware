@@ -83,6 +83,43 @@ int main() {
             }
         }
     }
+    // The added modes must be time-varying, deterministic and bounded
+    // for the complete maximum virtual chain. Keep NVS IDs 1..18 stable.
+    {
+        static_assert(argbeffects::kPatternCount==30,"pattern catalog");
+        static_assert(argbeffects::kMaxLayout==24,"geometry catalog");
+        argbeffects::Scene s;
+        for(uint8_t pattern=19;pattern<=argbeffects::kPatternCount;++pattern) {
+            s.pattern=pattern;
+            bool animated=false;
+            for(uint16_t p=0;p<256;++p) {
+                uint8_t a[3]={},b[3]={},c[3]={};
+                argbeffects::sample(s,p,256,0,a);
+                argbeffects::sample(s,p,256,0,b);
+                assert(a[0]==b[0] && a[1]==b[1] && a[2]==b[2]);
+                argbeffects::sample(s,p,256,1600,c);
+                animated|=a[0]!=c[0]||a[1]!=c[1]||a[2]!=c[2];
+            }
+            assert(animated);
+        }
+        argbeffects::Group g;
+        g.channels[0]=1;g.channels[1]=2;g.count=2;g.scene.pattern=1;
+        for(uint8_t i=0;i<8;++i){g.xy[i][0]=100+i*40;g.xy[i][1]=200;}
+        const uint16_t counts[8]={30,30,30,30,30,30,30,30};
+        for(uint8_t layout=23;layout<=24;++layout) {
+            g.layout=layout;
+            uint8_t a[90]={},b[90]={},c[90]={};
+            assert(argbeffects::validGroup(g));
+            argbeffects::renderGroup(g,counts,1,0,a);
+            argbeffects::renderGroup(g,counts,1,3440,b);
+            bool changed=false;
+            for(uint8_t i=0;i<90;++i)changed|=a[i]!=b[i];
+            assert(changed);
+            g.channels[0]=2;g.channels[1]=1;
+            argbeffects::renderGroup(g,counts,1,3440,c);
+            for(uint8_t i=0;i<90;++i)assert(b[i]==c[i]);
+        }
+    }
     ArgbController leds;
     assert(leds.begin());
     assert(leds.getMode(0) == ArgbController::Mode::Off);
