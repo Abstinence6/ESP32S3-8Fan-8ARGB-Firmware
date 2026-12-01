@@ -112,7 +112,7 @@ class CurrentPrototypeDistributionTests(unittest.TestCase):
                          ["pio run -e " + env, "pio run -e esp32s3_lc25"])
         self.assertIn('".pio/build/esp32s3_lc25/firmware.bin", "FANARGB-OTA-V1:N16R8-LC25-LOCKED"', build)
         self.assertIn("name: ESP32S3-N16R8-PROTOTYPE-R2", build)
-        release = (ROOT / ".github/workflows/release.yml").read_text()
+        release = (ROOT / ".github/legacy-workflows/release.yml").read_text()
         self.assertEqual([line.strip() for line in release.splitlines() if "pio run -e " in line],
                          ["pio run -e " + env])
         self.assertIn("ESP32S3-N16R8-PROTOTYPE-R2-firmware.zip", release)

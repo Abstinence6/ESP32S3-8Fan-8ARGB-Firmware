@@ -9,3 +9,6 @@ __pycache__/
 
 pc_app/_build_version.py
 include/GeneratedReleaseVersion.h
+
+# Cross-repository CI checkout
+.ci/
