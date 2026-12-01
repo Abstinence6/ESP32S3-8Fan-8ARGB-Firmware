@@ -60,12 +60,12 @@ uint32_t ArgbController::audioChecksum(const AudioStore& record) {
 }
 bool ArgbController::begin() {
     lightingEnabled_=true;pcStandby_=false;
-    if (!storage_.begin("argb-v4", false)) return false;
+    if (!storage_.begin(board::kLc25 ? "argb-lc25-v1" : "argb-v4", false)) return false;
     Config config = {};
     bool valid = storage_.getBytesLength("config") == sizeof(config) &&
         storage_.getBytes("config", &config, sizeof(config)) == sizeof(config) &&
         config.magic == kArgbMagic && config.crc == checksum(config) &&
-        config.budgetMa >= 100 && config.budgetMa <= 20000;
+        config.budgetMa >= 100 && config.budgetMa <= board::kMaxArgbPowerBudgetMa;
     uint32_t idleBaselineMa = 0;
     if (valid) for (uint8_t i = 0; i < board::kChannelCount; ++i) {
         if (config.counts[i] == 0 || config.counts[i] > board::kMaxArgbPixelsPerFrame ||
@@ -94,6 +94,7 @@ bool ArgbController::begin() {
             strips_[i].clear();
             strips_[i].show();
         }
+        latchedColorUnits_[i] = 0;
     }
     // Preserve legacy ARG4 geometry NVS layout. Brightness is a separate
     // atomic record, avoiding any destructive migration of strip settings.
@@ -424,6 +425,14 @@ uint8_t ArgbController::effectiveBrightness(uint8_t ch, uint16_t pixel) const {
     if (ch == identifyChannel_) return 64; // still subject to global power budget
     return fadeDuration_[ch]?255:brightness_[ch];
 }
+ArgbController::Rgb ArgbController::renderedColor(uint8_t ch, uint16_t pixel,
+                                                 uint16_t scale) const {
+    const Rgb color = effectiveColor(ch, pixel);
+    const uint32_t multiplier = static_cast<uint32_t>(effectiveBrightness(ch, pixel)) * scale;
+    return Rgb(static_cast<uint32_t>(color.r) * multiplier / (255U * 255U),
+               static_cast<uint32_t>(color.g) * multiplier / (255U * 255U),
+               static_cast<uint32_t>(color.b) * multiplier / (255U * 255U));
+}
 
 uint32_t ArgbController::estimatedFullCurrent() const {
     uint32_t total = 0;
@@ -441,6 +450,15 @@ uint32_t ArgbController::estimatedFullCurrent() const {
 uint32_t ArgbController::estimatedLimitedCurrent() const {
     // Estimate only; this is not a measurement or a substitute for a fuse.
     uint32_t baseline = 0;
+    if (board::kLc25) {
+        uint64_t latched = 0;
+        for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+            baseline += strips_[ch].numPixels();
+            latched += latchedColorUnits_[ch];
+        }
+        // Report transmitted bytes, not a new scene still awaiting show().
+        return baseline + static_cast<uint32_t>((latched * 20U + 254U) / 255U);
+    }
     uint64_t weightedColor = 0;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         const uint16_t count = strips_[ch].numPixels();
@@ -482,17 +500,64 @@ void ArgbController::render() {
         dirty_[ch] = false;
         renderCursor_ = (ch + 1) % board::kChannelCount;
         const uint16_t count = strips_[ch].numPixels();
+        uint32_t targetUnits = 0;
+        uint32_t availableUnits = 0;
+        if (board::kLc25) {
+            uint32_t otherLatched = 0;
+            for (uint8_t i = 0; i < board::kChannelCount; ++i)
+                if (i != ch) otherLatched += latchedColorUnits_[i];
+            const uint32_t maxUnits = allowance * 255U / 20U;
+            availableUnits = maxUnits > otherLatched ? maxUnits - otherLatched : 0;
+            for (uint16_t i = 0; i < count; ++i) {
+                const Rgb color = renderedColor(ch, i, scale);
+                targetUnits += static_cast<uint32_t>(color.r) + color.g + color.b;
+            }
+        }
+        const bool capped = board::kLc25 && targetUnits > availableUnits;
+        uint32_t emittedUnits = 0;
         for (uint16_t i = 0; i < count; ++i) {
-            const Rgb color = effectiveColor(ch, i);
-            const uint32_t multiplier = static_cast<uint32_t>(effectiveBrightness(ch, i)) * scale;
-            const uint8_t r = static_cast<uint8_t>(static_cast<uint32_t>(color.r) * multiplier / (255U * 255U));
-            const uint8_t g = static_cast<uint8_t>(static_cast<uint32_t>(color.g) * multiplier / (255U * 255U));
-            const uint8_t b = static_cast<uint8_t>(static_cast<uint32_t>(color.b) * multiplier / (255U * 255U));
+            Rgb color = renderedColor(ch, i, scale);
+            if (capped) {
+                color.r = static_cast<uint64_t>(color.r) * availableUnits / targetUnits;
+                color.g = static_cast<uint64_t>(color.g) * availableUnits / targetUnits;
+                color.b = static_cast<uint64_t>(color.b) * availableUnits / targetUnits;
+            }
+            emittedUnits += static_cast<uint32_t>(color.r) + color.g + color.b;
             const uint16_t idx = reversed_[ch] ? count - i - 1 : i;
-            strips_[ch].setPixelColor(idx, strips_[ch].Color(r,g,b));
+            strips_[ch].setPixelColor(idx, strips_[ch].Color(color.r,color.g,color.b));
         }
         strips_[ch].show();
+        if (board::kLc25) {
+            latchedColorUnits_[ch] = emittedUnits;
+            // Retry after other strips release their old current allocation.
+            // The round-robin cursor still advances on every transmission.
+            if (capped) markDirty(ch);
+        }
         break; // Give the control loop a chance to run between strip transfers.
+    }
+}
+
+void ArgbController::dimLatchedOutput(uint32_t maxColorUnits) {
+    uint64_t total = 0;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        total += latchedColorUnits_[ch];
+    if (total <= maxColorUnits) return;
+    // Configuration-only transition: monotonically reduce existing output
+    // before publishing a smaller allowance. The scene buffers stay intact.
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!latchedColorUnits_[ch]) continue;
+        uint32_t emitted = 0;
+        for (uint16_t i = 0; i < strips_[ch].numPixels(); ++i) {
+            const uint32_t old = strips_[ch].getPixelColor(i);
+            const uint8_t r = static_cast<uint64_t>((old >> 16) & 255U) * maxColorUnits / total;
+            const uint8_t g = static_cast<uint64_t>((old >> 8) & 255U) * maxColorUnits / total;
+            const uint8_t b = static_cast<uint64_t>(old & 255U) * maxColorUnits / total;
+            emitted += static_cast<uint32_t>(r) + g + b;
+            strips_[ch].setPixelColor(i, strips_[ch].Color(r,g,b));
+        }
+        strips_[ch].show();
+        latchedColorUnits_[ch] = emitted;
+        markDirty(ch);
     }
 }
 
@@ -749,7 +814,7 @@ bool ArgbController::configureStripAndBudget(uint8_t ch, uint16_t count,
                                              bool reversed, uint16_t budgetMa) {
     if (!pinmap::argbEnabled(ch) || count == 0 ||
         count > board::kMaxArgbPixelsPerFrame ||
-        budgetMa < 100 || budgetMa > 20000) return false;
+        budgetMa < 100 || budgetMa > board::kMaxArgbPowerBudgetMa) return false;
     uint32_t idleBaselineMa = count;
     for (uint8_t i = 0; i < board::kChannelCount; ++i)
         if (i != ch) idleBaselineMa += strips_[i].numPixels();
@@ -774,6 +839,19 @@ bool ArgbController::configureStripAndBudget(uint8_t ch, uint16_t count,
     if (storage_.putBytes("config", &config, sizeof(config)) != sizeof(config))
         return false; // never alter RAM settings on a failed NVS commit
 
+    if (board::kLc25) {
+        // Increases may precede a larger idle baseline. Decreases become
+        // active only after all retained output fits the new allowance.
+        if (budgetMa > powerLimitMa_) powerLimitMa_ = budgetMa;
+        if (geometryChanged) {
+            // Address the old full length before resize, so truncated pixels
+            // cannot keep a bright frame that is no longer accounted for.
+            strips_[ch].clear();
+            strips_[ch].show();
+            latchedColorUnits_[ch] = 0;
+        }
+        dimLatchedOutput((budgetMa - idleBaselineMa) * 255U / 20U);
+    }
     if (geometryChanged) {
         detachGroup(ch);fadeDuration_[ch]=0;
         strips_[ch].updateLength(count);
@@ -781,6 +859,10 @@ bool ArgbController::configureStripAndBudget(uint8_t ch, uint16_t count,
         memset(frame_[ch], 0, sizeof(frame_[ch]));
         modes_[ch] = Mode::Off;
         markDirty(ch);
+        if (board::kLc25) {
+            strips_[ch].clear();
+            strips_[ch].show();
+        }
     }
     if (budgetChanged) {
         powerLimitMa_ = budgetMa;

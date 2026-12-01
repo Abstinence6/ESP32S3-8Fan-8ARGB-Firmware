@@ -162,6 +162,8 @@ private:
     static uint32_t brightnessChecksum(const BrightnessConfig& config);
     Rgb effectiveColor(uint8_t channel, uint16_t pixel) const;
     uint8_t effectiveBrightness(uint8_t channel, uint16_t pixel) const;
+    Rgb renderedColor(uint8_t channel, uint16_t pixel, uint16_t scale) const;
+    void dimLatchedOutput(uint32_t maxColorUnits);
     void render();
     void drawSolid(uint8_t channel);
     void drawReactive(uint8_t channel, uint32_t nowMs);
@@ -214,6 +216,8 @@ private:
     uint8_t fadeWeight_[board::kChannelCount]={};
     uint16_t powerLimitMa_ = 2000;
     uint16_t lastScale_ = 255;
+    // Sum of the RGB bytes last transmitted on each strip, before /255 *20 mA.
+    uint32_t latchedColorUnits_[board::kChannelCount] = {};
     uint32_t previousFrameMs_ = 0;
     uint8_t renderCursor_ = 0;
     uint32_t previousRenderMs_ = 0;

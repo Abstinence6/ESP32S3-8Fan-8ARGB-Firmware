@@ -112,6 +112,8 @@ static_assert(kArgbDataPins[kChannelCount - 1] <= 48, "Last ARGB GPIO is invalid
 static constexpr uint16_t kArgbLedCounts[kChannelCount] = {30, 30, 30, 30, 30, 30, 30, 30};
 // sACN: one universe per channel, up to 170 RGB pixels (510 DMX slots).
 static constexpr uint16_t kMaxArgbPixelsPerFrame = 170;
+// Total ARGB budget across all eight channels; LC25 has a 3 A 5 V rail budget.
+static constexpr uint16_t kMaxArgbPowerBudgetMa = kLc25 ? 3000 : 20000;
 static constexpr uint32_t kSerialBaud = 921600;
 
 // Supply PWM for 2/3-wire fans is NOT the 25 kHz control pin for 4-wire fans.

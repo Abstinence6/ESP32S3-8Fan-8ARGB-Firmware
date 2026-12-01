@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <map>
 
@@ -16,11 +17,13 @@ public:
     void begin() {}
     void setBrightness(uint8_t brightness) { brightness_ = brightness; }
     void clear() { for (auto& pixel : data_) pixel = 0; }
-    void show() { ++shows_; shown_[pin_]=data_; }
+    void show() { ++shows_; shown_[pin_]=data_; if (showObserver_) showObserver_(pin_); }
     static const std::vector<uint32_t>& shown(uint16_t pin) { return shown_.at(pin); }
+    static void observeShow(std::function<void(uint16_t)> observer) { showObserver_=observer; }
     void fill(uint32_t color) { for (auto& pixel : data_) pixel = color; }
     uint16_t numPixels() const { return static_cast<uint16_t>(data_.size()); }
     void setPixelColor(uint16_t pos, uint32_t color) { if (pos < data_.size()) data_[pos] = color; }
+    uint32_t getPixelColor(uint16_t pos) const { return pos < data_.size() ? data_[pos] : 0; }
     static uint32_t Color(uint8_t red, uint8_t green, uint8_t blue) {
         return (uint32_t(red) << 16) | (uint32_t(green) << 8) | blue;
     }
@@ -32,4 +35,5 @@ private:
     unsigned shows_ = 0;
     std::vector<uint32_t> data_;
     inline static std::map<uint16_t,std::vector<uint32_t>> shown_;
+    inline static std::function<void(uint16_t)> showObserver_;
 };
