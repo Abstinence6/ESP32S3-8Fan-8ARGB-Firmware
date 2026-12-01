@@ -171,7 +171,9 @@ bool CoolingController::begin() {
     masterFansEnabled_=true;
     masterFansStopped_=false;
     pcStandby_=pcStandbyTrustedOff_=false;pcStandbyLocalMask_=0;
-    if (!storage_.begin("cooling-v1", false)) return false;
+    // A new power stage must not inherit a previous board's RPM calibration,
+    // duty floors or saved switching frequency, even if its GPIOs match.
+    if (!storage_.begin(board::kLc25 ? "cooling-lc25-v1" : "cooling-v1", false)) return false;
     // A separate versioned record avoids changing the existing fan NVS ABI.
     // Corrupt records fail closed to 100%. Only an absent v2 record can use
     // the legacy common reserve; the first successful change persists v2.

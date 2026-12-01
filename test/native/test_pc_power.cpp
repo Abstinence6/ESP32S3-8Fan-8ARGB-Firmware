@@ -11,6 +11,8 @@ int main() {
     PcPowerController power;
     assert(power.begin());
     assert(mock::digitalLevels[33] == HIGH); // boot RELEASED
+    assert(mock::pinModes[33] == OUTPUT_OPEN_DRAIN); // Legacy electrical interface.
+    assert(mock::pinModes[34] == INPUT);
     assert(!power.request(PcPowerController::Action::On, 0)); // status unknown
     mock::currentMs = 1999; power.update(mock::currentMs);
     assert(power.state() == PcPowerController::State::Unknown);

@@ -11,6 +11,7 @@
 #define FALLING 2
 #define INPUT 0
 #define OUTPUT_OPEN_DRAIN 3
+#define OUTPUT 4
 #define HIGH 1
 #define LOW 0
 #define F(s) s
@@ -30,9 +31,17 @@ extern std::array<uint8_t, 8> pin;
 extern std::array<double, 8> pwmFrequencyHz;
 extern std::array<uint8_t, 8> pwmResolutionBits;
 extern size_t pwmSetupCalls;
+extern std::vector<uint32_t> pwmSetupFrequencyRequests;
 extern std::array<size_t, 8> pwmSetupCallsByChannel;
 extern std::vector<size_t> pwmSetupFailures;
 extern std::array<int, 64> digitalLevels;
+extern std::array<uint8_t, 64> pinModes;
+struct GpioEvent {
+    enum Kind { Write, Mode } kind;
+    uint8_t pin;
+    uint8_t value;
+};
+extern std::vector<GpioEvent> gpioEvents;
 extern std::array<uint32_t, 64> analogMillivolts;
 extern std::array<void(*)(void*), 64> handlers;
 extern std::array<void*, 64> handlerArgs;

@@ -8,7 +8,7 @@ const char* PcPowerController::stateText() const {
 }
 
 void PcPowerController::release() {
-    if (powerPin_) digitalWrite(powerPin_, HIGH); // open drain: high impedance
+    if (powerPin_) digitalWrite(powerPin_, board::kPcPowerActiveHigh ? LOW : HIGH);
 }
 
 bool PcPowerController::begin() {
@@ -26,9 +26,10 @@ bool PcPowerController::begin(uint8_t powerPin, uint8_t sensePin) {
         !pinmap::allowedPcPin(powerPin, false) || !pinmap::allowedPcPin(sensePin, true)) return false;
     powerPin_ = powerPin;
     sensePin_ = sensePin;
-    // Write HIGH before enabling the open-drain output: never pulse on boot.
+    // Set the inactive latch before enabling the output. LC25 uses a LOW
+    // push-pull output; legacy hardware releases its open-drain output HIGH.
     release();
-    pinMode(powerPin_, OUTPUT_OPEN_DRAIN);
+    pinMode(powerPin_, board::kPcPowerOpenDrain ? OUTPUT_OPEN_DRAIN : OUTPUT);
     release();
     pinMode(sensePin_, INPUT);
     enabled_ = true;
@@ -40,15 +41,15 @@ bool PcPowerController::begin(uint8_t powerPin, uint8_t sensePin) {
 
 void PcPowerController::update(uint32_t nowMs) {
     if (!enabled_) return;
-    const bool high = digitalRead(sensePin_) == HIGH;
-    if (!candidateKnown_ || high != candidateHigh_) {
-        candidateHigh_ = high;
+    const bool on = (digitalRead(sensePin_) == HIGH) == board::kPcSenseActiveHigh;
+    if (!candidateKnown_ || on != candidateOn_) {
+        candidateOn_ = on;
         candidateSince_ = nowMs;
         candidateKnown_ = true;
     }
     // Match the ESPHome source's delayed_on=100ms, delayed_off=2s.
-    if (nowMs - candidateSince_ >= (high ? 100U : 2000U))
-        state_ = high ? State::On : State::Off;
+    if (nowMs - candidateSince_ >= (on ? 100U : 2000U))
+        state_ = on ? State::On : State::Off;
     if (pressing_ && nowMs - pressStarted_ >= pressDuration_) {
         release();
         pressing_ = false;
@@ -66,6 +67,6 @@ bool PcPowerController::request(Action action, uint32_t nowMs) {
     pressDuration_ = action == Action::ForceOff ? 6000U : 300U;
     pressStarted_ = nowMs;
     pressing_ = true;
-    digitalWrite(powerPin_, LOW);
+    digitalWrite(powerPin_, board::kPcPowerActiveHigh ? HIGH : LOW);
     return true;
 }

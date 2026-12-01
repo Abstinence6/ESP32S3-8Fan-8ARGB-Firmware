@@ -57,6 +57,7 @@ bool FanController::begin() {
 }
 
 uint32_t FanController::minPwmFrequency() {
+    if (board::kLc25) return pwmFrequencySupported(25000) ? 25000 : 0;
     const uint64_t clock = scaledPwmClock();
     if (!clock) return 0;
     const uint64_t precision = 1ULL << board::kFanPwmResolutionBits;
@@ -66,6 +67,7 @@ uint32_t FanController::minPwmFrequency() {
 }
 
 uint32_t FanController::maxPwmFrequency() {
+    if (board::kLc25) return pwmFrequencySupported(25000) ? 25000 : 0;
     const uint64_t precision = 1ULL << board::kFanPwmResolutionBits;
     // A request may round to the minimum divider even just above the exact
     // maximum output frequency. Advertise the accepted REQUEST range.
@@ -74,6 +76,9 @@ uint32_t FanController::maxPwmFrequency() {
 }
 
 bool FanController::pwmFrequencySupported(uint32_t hz) {
+    // This is also checked when restoring NVS and accepting serial/network
+    // commands. LEDC capability alone does not qualify the LC power filter.
+    if (board::kLc25 && hz != 25000) return false;
     const uint64_t clock = scaledPwmClock();
     if (!hz || !clock) return false;
     const uint64_t denominator = static_cast<uint64_t>(hz) << board::kFanPwmResolutionBits;

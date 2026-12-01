@@ -28,6 +28,7 @@ bool permittedNtcPin(uint32_t pin) {
 // USB build; check boot TX activity and the external 3.3 V wiring.
 bool permittedDsPin(uint8_t pin) {
     if (pin == 0) return true;
+    if (board::kLc25) return pin == board::kLc25OneWirePin;
     if (!((pin >= 1 && pin <= 18 && pin != 3) || pin == 21 ||
           (pin >= 38 && pin <= 42) ||
           (board::kNativeUsbUartPins && (pin == 43 || pin == 44)) ||
@@ -105,8 +106,9 @@ void HardwareTemperature::formatRom(const uint8_t (&rom)[8], char (&hex)[17]) {
 }
 
 bool HardwareTemperature::begin() {
-    // Keep the existing namespace and per-channel ROM/mode records.
-    storageReady_ = preferences_.begin("ds18b20", false);
+    // GPIO38 could have been a probe on the old prototype; on LC25 it drives
+    // the PC power optocoupler. Do not restore that physical assignment.
+    storageReady_ = preferences_.begin(board::kLc25 ? "sensor-lc25-v1" : "ds18b20", false);
     if (!storageReady_) return false;
     ntc_ = NtcConfig{};
     NtcConfig storedNtc;

@@ -10,7 +10,13 @@
 
 namespace lanota {
 namespace {
-#if FANARGB_N16R8_PROTOTYPE
+#if FANARGB_LC25_BOARD
+#if FAN_DC_PWM_VALIDATED
+constexpr char kTarget[] = "FANARGB-OTA-V1:N16R8-LC25-DC";
+#else
+constexpr char kTarget[] = "FANARGB-OTA-V1:N16R8-LC25-LOCKED";
+#endif
+#elif FANARGB_N16R8_PROTOTYPE
 #if FAN_DC_PWM_VALIDATED
 constexpr char kTarget[] = "FANARGB-OTA-V1:N16R8-PROTO2-DC";
 #else
@@ -86,7 +92,9 @@ bool safeToStart(FanController& fans, CoolingController& cooling, PcPowerControl
 Service& service() { static Service value; return value; }
 
 bool Service::begin() {
-    ready_=otherSlot()!=nullptr && storage_.begin(board::kN16R8Prototype ? "lan-ota-proto2" : "lan-ota-v1", false);
+    // An older board's rollback record must not select its incompatible image.
+    ready_=otherSlot()!=nullptr && storage_.begin(board::kLc25 ? "lan-ota-lc25" :
+        board::kN16R8Prototype ? "lan-ota-proto2" : "lan-ota-v1", false);
     if (!ready_) return false;
     keyed_=storage_.getBytesLength("key")==sizeof(key_) &&
         storage_.getBytes("key",key_,sizeof(key_))==sizeof(key_);

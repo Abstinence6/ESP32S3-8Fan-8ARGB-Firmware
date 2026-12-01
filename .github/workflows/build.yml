@@ -29,6 +29,10 @@ jobs:
           pio run -e esp32s3_n16r8_native_usb_prototype_dc_validated
           python -c 'import os; from pathlib import Path; data=Path(".pio/build/esp32s3_n16r8_native_usb_prototype_dc_validated/firmware.bin").read_bytes(); assert (" RELEASE=development BUILD="+os.environ["GITHUB_SHA"]).encode() in data, "Firmware build identity missing"'
           python -c 'from pc_app.lan_ota import inspect_ota; print(inspect_ota(".pio/build/esp32s3_n16r8_native_usb_prototype_dc_validated/firmware.bin", "FANARGB-OTA-V1:N16R8-PROTO2-DC")[1])'
+      - name: Build and verify LC25 engineering firmware (DC locked)
+        run: |
+          pio run -e esp32s3_lc25
+          python -c 'from pc_app.lan_ota import inspect_ota; print(inspect_ota(".pio/build/esp32s3_lc25/firmware.bin", "FANARGB-OTA-V1:N16R8-LC25-LOCKED")[1])'
       - name: Package one R2 firmware artifact (FULL and OTA)
         shell: bash
         run: |

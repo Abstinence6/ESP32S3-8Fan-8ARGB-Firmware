@@ -1,8 +1,8 @@
 #pragma once
 #include <Arduino.h>
 
-// Opt-in PC case-power interface. Never drives a motherboard header high.
-// External isolated/open-collector hardware is recommended for PWR_SW and PLED.
+// Opt-in PC case-power interface. The board profile selects GPIO polarity for
+// the external isolated interface; never connect a sourcing GPIO to PWR_SW.
 class PcPowerController {
 public:
     enum class State : uint8_t { Unknown, Off, On };
@@ -14,10 +14,10 @@ public:
     State state() const { return state_; }
     bool busy() const { return pressing_; }
     bool enabled() const { return enabled_; }
-    // Longer low qualification for shutdown than for the HA PC status.
-    // A high sample immediately revokes OFF, even before ON debounce.
+    // Longer OFF qualification for shutdown than for the HA PC status.
+    // An ON sample immediately revokes OFF, even before ON debounce.
     bool standbyOff(uint32_t nowMs) const {
-        return enabled_&&candidateKnown_&&!candidateHigh_&&state_==State::Off&&
+        return enabled_&&candidateKnown_&&!candidateOn_&&state_==State::Off&&
             nowMs-candidateSince_>=5000U;
     }
     const char* stateText() const;
@@ -27,7 +27,7 @@ private:
     uint8_t sensePin_ = 0;
     bool enabled_ = false;
     bool pressing_ = false;
-    bool candidateHigh_ = false;
+    bool candidateOn_ = false;
     bool candidateKnown_ = false;
     State state_ = State::Unknown;
     uint32_t candidateSince_ = 0;

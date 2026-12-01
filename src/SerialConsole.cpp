@@ -604,6 +604,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
+        if (board::kLc25) serial_.print(F(" HW_PROFILE=LC25"));
         serial_.print(F(" RESONANCE=1 FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" WEB_CONTROL="));serial_.print(FANARGB_LAN_OTA);

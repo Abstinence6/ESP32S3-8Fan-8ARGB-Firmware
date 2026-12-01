@@ -42,6 +42,10 @@ inline uint8_t at(const Pins& pins, uint8_t index) {
 }
 
 inline bool allowed(uint8_t pin, uint8_t slot) {
+    // Both optocouplers remain physically connected even when the feature is
+    // disabled. Never let a saved or runtime fan/ARGB map drive these nets.
+    if (board::kLc25 && (pin == board::kLc25PcPowerPin || pin == board::kLc25PcSensePin))
+        return false;
 #if FANARGB_N16R8_SAFE
     // Permit only the three INACTIVE, legacy channel-2 placeholders.
     // No enabled pin may ever be assigned to Octal PSRAM GPIO33..37,
@@ -76,6 +80,8 @@ inline bool allowed(uint8_t pin, uint8_t slot) {
 // GPIO33/34 are grandfathered only for explicitly compiled legacy PC pins.
 inline bool allowedPcPin(uint8_t pin, bool sense) {
     if (pin == 0) return true;
+    if (board::kLc25)
+        return pin == (sense ? board::kLc25PcSensePin : board::kLc25PcPowerPin);
     if ((pin == 43 && (!board::kNativeUsbUartPins || !sense)) ||
         (pin == 44 && !board::kNativeUsbUartPins)) return false;
 #if PC_POWER_ENABLED
@@ -115,7 +121,8 @@ public:
         saved_ = defaults();
         // A different physical build must not inherit the previous PCB map.
         // Isolate runtime GPIO edits in NVS per hardware profile.
-        if (!storage_.begin(board::kN16R8Prototype ? "pinmap-proto-v2" : "pinmap-v1", false)) return false;
+        if (!storage_.begin(board::kLc25 ? "pinmap-lc25-v1" :
+                            board::kN16R8Prototype ? "pinmap-proto-v2" : "pinmap-v1", false)) return false;
         const size_t storedLength = storage_.getBytesLength("pins");
         if (storedLength == 0) return true; // Fresh NVS: factory pin mapping.
         Record record = {};
@@ -140,6 +147,8 @@ public:
     // Runtime auxiliary input reservation; check both active and next-boot maps.
     bool auxPinFree(uint8_t gpio) const {
         if (gpio == 0) return true;
+        if (board::kLc25 && (gpio == board::kLc25PcPowerPin || gpio == board::kLc25PcSensePin))
+            return false;
         if (gpio == applied_.pcPower || gpio == applied_.pcSense ||
             gpio == saved_.pcPower || gpio == saved_.pcSense) return false;
         for (uint8_t i = 0; i < 3 * board::kChannelCount; ++i)

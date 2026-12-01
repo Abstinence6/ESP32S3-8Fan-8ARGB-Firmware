@@ -12,6 +12,17 @@ namespace board {
 
 static constexpr uint8_t kChannelCount = 8;
 
+// Dedicated LC25 PCB revision; its power stage and optocouplers differ from
+// the older prototypes even though the fan/ARGB GPIO map is the same as R2.
+#ifndef FANARGB_LC25_BOARD
+#define FANARGB_LC25_BOARD 0
+#endif
+static constexpr bool kLc25 = (FANARGB_LC25_BOARD != 0);
+// Physical LC25 connections, not automatic feature assignments.
+static constexpr uint8_t kLc25PcPowerPin = 38;
+static constexpr uint8_t kLc25PcSensePin = 43;
+static constexpr uint8_t kLc25OneWirePin = 44;
+
 // Native USB CDC/JTAG keeps application Serial off UART0. ROM/bootloader
 // output can still drive GPIO43 at reset; external circuitry must tolerate it.
 #if defined(FANARGB_NATIVE_USB_BUILD) && FANARGB_NATIVE_USB_BUILD
@@ -41,6 +52,8 @@ static_assert(!kN16R8Fan2Rerouted || kN16R8Safe,
               "FAN2 GPIO reroute is only valid with N16R8 flash/PSRAM safety enabled");
 static_assert(!kN16R8Prototype || (kN16R8Safe && kN16R8Fan2Rerouted),
               "Prototype requires N16R8 safety and all eight remapped channels");
+static_assert(!kLc25 || (kN16R8Prototype && kNativeUsbUartPins),
+              "LC25 requires the N16R8 prototype R2 GPIO map and Native USB");
 constexpr bool channelEnabled(uint8_t ch) {
     return ch < kChannelCount &&
         (!kN16R8Safe || ch != 1U || kN16R8Fan2Rerouted);
@@ -51,7 +64,8 @@ constexpr uint8_t enabledChannelMask() {
 
 // Two native ESP32-S3 GPIO per fan: one PWM and one tachometer input.
 // For 2/3-pin, a qualified high-side switch controls +12 V.
-// No 4-pin PWM input, physical DC/PWM jumper, automatic detection, or GPIO expander.
+// No automatic fan-type detection or GPIO expander. LC25's physical jumper
+// can hold a 4-wire fan supply on; software still treats TYPE as TACH presence.
 static constexpr uint8_t kDefaultFanType = 3;
 // SAFETY INTERLOCK: enable only after bench validation of the actual power stage,
 // including switching frequency, 12 V transient handling, inrush, TACH, and power-ON at reset.
@@ -102,14 +116,21 @@ static constexpr uint32_t kSerialBaud = 921600;
 
 // Supply PWM for 2/3-wire fans is NOT the 25 kHz control pin for 4-wire fans.
 // First-boot defaults are 250 Hz in standard/unvalidated builds and 1000 Hz
-// in the N16R8 DC build. Runtime frequency is global and stored in NVS.
+// in the N16R8 DC build. LC25 uses only 25 kHz. Runtime frequency is global
+// and stored in NVS, subject to the selected board's frequency policy.
 // Higher frequency increases MOSFET
 // switching losses, so the power stage MUST be checked for heating/spikes.
 #ifndef FAN_SUPPLY_PWM_HZ
+#if FANARGB_LC25_BOARD
+#define FAN_SUPPLY_PWM_HZ 25000
+#else
 #define FAN_SUPPLY_PWM_HZ 250
+#endif
 #endif
 static_assert(FAN_SUPPLY_PWM_HZ > 0 && FAN_SUPPLY_PWM_HZ <= UINT32_MAX,
               "DC supply PWM frequency must be a positive uint32 Hz value");
+static_assert(!kLc25 || FAN_SUPPLY_PWM_HZ == 25000,
+              "The LC25 filter requires the dedicated 25000 Hz profile");
 static constexpr uint32_t kFanPwmFrequencyHz = FAN_SUPPLY_PWM_HZ;
 static constexpr uint32_t kMaxValidRpm = 25000;
 static constexpr uint8_t kFanPwmResolutionBits = 8;
@@ -140,7 +161,15 @@ static constexpr uint32_t kArgbFrameMs = 40; // up to 25 FPS, updates strips seq
 #endif
 static constexpr int kPcPowerPin = PC_POWER_GPIO;
 static constexpr int kPcSensePin = PC_SENSE_GPIO;
+// LC25 U5 is driven through a resistor into its LED anode (cathode GND).
+// U6 pulls PLED sense LOW when the PC is on. Legacy interfaces retain their
+// open-drain active-low pulse and active-high sense behavior.
+static constexpr bool kPcPowerActiveHigh = kLc25;
+static constexpr bool kPcPowerOpenDrain = !kLc25;
+static constexpr bool kPcSenseActiveHigh = !kLc25;
 #if PC_POWER_ENABLED
+static_assert(!kLc25 || (kPcPowerPin == kLc25PcPowerPin && kPcSensePin == kLc25PcSensePin),
+              "LC25 PC interface is physically wired to GPIO38 output / GPIO43 sense");
 static_assert(kPcPowerPin >= 0 && kPcPowerPin <= 48 &&
               kPcSensePin >= 0 && kPcSensePin <= 48 &&
               kPcPowerPin != kPcSensePin, "PC power requires two distinct assigned ESP32-S3 GPIOs");
@@ -181,6 +210,7 @@ constexpr bool freeAuxPin(int pin, uint8_t index = 0) {
 }
 constexpr bool allowedAuxPin(int pin) {
     return pin >= 0 && pin <= 48 && pin != 0 && pin != 3 &&
+        (!kLc25 || pin == kLc25OneWirePin) &&
         pin != 19 && pin != 20 &&
         ((pin != 43 && pin != 44) || kNativeUsbUartPins) &&
         pin != 45 && pin != 46 &&
