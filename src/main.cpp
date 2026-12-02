@@ -17,6 +17,7 @@
 #include "LanOta.h"
 #include "LanControl.h"
 #include "WebControl.h"
+#include "LanDiscovery.h"
 
 #if defined(ARDUINO_ARCH_ESP32)
 #include <esp_task_wdt.h>
@@ -100,6 +101,7 @@ void setup() {
     if (!lanota::service().begin()) Serial.println(F("WARN: OTA slot layout or NVS unavailable"));
     if (!lancontrol::transport().begin()) Serial.println(F("WARN: LAN control NVS unavailable"));
     if (!webcontrol::service().begin()) Serial.println(F("WARN: Web control NVS unavailable"));
+    if (!landiscovery::service().begin()) Serial.println(F("WARN: LAN discovery task unavailable"));
 #endif
 #if defined(ARDUINO_ARCH_ESP32)
     // Software recovery from a stalled Arduino loop. Electrical full-speed

@@ -313,3 +313,7 @@ g++ -std=c++17 -Wall -Wextra -Werror -DARDUINO_ARCH_ESP32 \
   test/native/mock/Arduino.cpp src/ArgbController.cpp src/NetworkRgbBridge.cpp \
   test/native/test_network_rgb_recovery.cpp -o "$out"
 "$out"
+
+# SDK mDNS semaphore waits are confined to a separate worker as well.
+g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iinclude test/native/test_lan_discovery_worker.cpp -o "$out"
+"$out"

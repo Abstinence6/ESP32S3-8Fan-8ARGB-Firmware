@@ -20,7 +20,7 @@ public:
     bool begin();
     bool setKey(const char* hexOrOff);
     void status(Stream& out) const;
-    bool discoveryReady() const { return ready_ && keyed_ && listening_ && !uploading_ && !rebooting_; }
+    bool discoveryReady() { return ready_ && keyed_ && listening_ && !uploading_ && !rebooting_ && static_cast<bool>(server_); }
     // True while writing/committing/rebooting: caller must suppress every
     // normal command and PWM-control path, keeping fans at full power.
     bool poll(FanController& fans, CoolingController& cooling,

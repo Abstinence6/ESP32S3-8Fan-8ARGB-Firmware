@@ -5,49 +5,59 @@
 #include "FirmwareBuild.h"
 #include <ESPmDNS.h>
 #include <stdio.h>
+#include <string.h>
 namespace landiscovery {
+namespace {
+class Advertiser {
+public:
+    bool begin() { return mdns_init() == ESP_OK; }
+    bool hostname(const char* name) { return mdns_hostname_set(name) == ESP_OK; }
+    bool advertise(const Config& config) {
+        char web[6], ota[6], hostname[24];
+        snprintf(web, sizeof(web), "%u", static_cast<unsigned>(config.webPort));
+        snprintf(ota, sizeof(ota), "%u", static_cast<unsigned>(config.otaPort));
+        snprintf(hostname, sizeof(hostname), "fanargb-%s", config.id);
+        mdns_txt_item_t txt[] = {
+            {"id", config.id}, {"api", "2"}, {"target", config.target},
+            {"version", config.version}, {"web_port", web}, {"ota_port", ota}
+        };
+        return mdns_service_add(hostname, "_fanargb", "_tcp", 8766, txt,
+                                sizeof(txt)/sizeof(txt[0])) == ESP_OK;
+    }
+    void end() { mdns_free(); }
+};
+}
 Service& service() { static Service value; return value; }
+bool Service::begin() {
+    if (task_) return true;
+    return xTaskCreate(run, "fan-mdns", 6144, this, 1, &task_) == pdPASS;
+}
+void Service::run(void* value) {
+    auto& self = *static_cast<Service*>(value);
+    Advertiser advertiser;
+    Worker<Advertiser> worker(self.mailbox_, advertiser);
+    for (;;) {
+        worker.step(millis());
+        vTaskDelay(pdMS_TO_TICKS(50));
+    }
+}
 void Service::suspend() {
-    if (active_) mdns_free();
-    active_ = false;
-    retryPending_ = false;
+    // Immediately revoke the generation. Withdrawal can finish asynchronously
+    // if an SDK call is still waiting; main already closes the LAN endpoint.
+    mailbox_.configure(Config{});
 }
 void Service::poll(bool connected, const char* id, uint32_t now) {
-    if (!connected || !lancontrol::transport().discoveryReady()) {
-        suspend();
-        return;
+    (void)now;
+    Config config;
+    config.enabled = connected && lancontrol::transport().discoveryReady();
+    if (config.enabled) {
+        strncpy(config.id, id, sizeof(config.id)-1);
+        strncpy(config.target, lanota::targetMarker(), sizeof(config.target)-1);
+        strncpy(config.version, FANARGB_RELEASE_VERSION, sizeof(config.version)-1);
+        config.webPort = webcontrol::service().discoveryReady() ? 8080 : 0;
+        config.otaPort = lanota::service().discoveryReady() ? 8765 : 0;
     }
-    const uint16_t web = webcontrol::service().discoveryReady() ? 8080 : 0;
-    const uint16_t ota = lanota::service().discoveryReady() ? 8765 : 0;
-    if (active_ && web == webPort_ && ota == otaPort_) return;
-    if (retryPending_ && static_cast<uint32_t>(now - retryAt_) < 5000U) return;
-    retryPending_ = true;
-    retryAt_ = now;
-    char webText[6], otaText[6];
-    snprintf(webText, sizeof(webText), "%u", static_cast<unsigned>(web));
-    snprintf(otaText, sizeof(otaText), "%u", static_cast<unsigned>(ota));
-    mdns_txt_item_t txt[] = {
-        {"id", id}, {"api", "2"}, {"target", lanota::targetMarker()},
-        {"version", FANARGB_RELEASE_VERSION}, {"web_port", webText}, {"ota_port", otaText}
-    };
-    if (active_) {
-        if (mdns_service_txt_set("_fanargb", "_tcp", txt, sizeof(txt)/sizeof(txt[0])) == ESP_OK) {
-            webPort_ = web; otaPort_ = ota;
-            retryPending_ = false;
-        }
-        return;
-    }
-    char hostname[24];
-    snprintf(hostname, sizeof(hostname), "fanargb-%s", id);
-    if (mdns_init() != ESP_OK) return;
-    if (mdns_hostname_set(hostname) != ESP_OK ||
-        mdns_service_add(hostname, "_fanargb", "_tcp", 8766, txt, sizeof(txt)/sizeof(txt[0])) != ESP_OK) {
-        mdns_free();
-        return;
-    }
-    active_ = true;
-    retryPending_ = false;
-    webPort_ = web; otaPort_ = ota;
+    mailbox_.configure(config);
 }
 }
 #endif

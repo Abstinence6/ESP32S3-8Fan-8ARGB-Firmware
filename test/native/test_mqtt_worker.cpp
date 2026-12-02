@@ -1,6 +1,7 @@
 #include "MqttWorker.h"
 #include <cassert>
 #include <condition_variable>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <mutex>
@@ -81,30 +82,24 @@ int main() {
     for (unsigned i = 0; i < 100; ++i) step(4);
     assert(broker.sent.back() == "esp32fan/test/fan/1/pct=42");
 
-    // Retained HA entity definitions must survive transport delay. Periodic
-    // telemetry may expire, but silently expiring discovery loses entities.
-    assert(box.publish("homeassistant/fan/test_f1/config", "entity", true, 4, 0));
-    assert(box.publish("esp32fan/test/fan/1/pct", "stale", true, 4));
-    step(3000);
-    assert(broker.sent.back() == "homeassistant/fan/test_f1/config=entity");
     // The main thread alone consumes commands, with generation and age guards.
     worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("42"), 2, 10);
     mqttio::Command command{};
     assert(box.command(command, 11));
     assert(std::strcmp(command.payload, "42") == 0 && command.receivedMs == 10);
-    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("99"), 2, 10);
-    assert(!box.command(command, 1011)); // delayed temperature/control commands expire
+    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("99"), 2, 12);
+    assert(!box.command(command, 1013)); // delayed temperature/control commands expire
     const uint8_t hidden[] = {'4', '2', 0, '9'};
-    worker.receive("esp32fan/test/fan/1/set", hidden, sizeof(hidden), 12);
-    assert(!box.command(command, 12));
-    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("99"), 2, 20);
-    box.publish("esp32fan/test/fan/1/pct", "99", true, 20);
+    worker.receive("esp32fan/test/fan/1/set", hidden, sizeof(hidden), 1014);
+    assert(!box.command(command, 1014));
+    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("99"), 2, 1020);
+    box.publish("esp32fan/test/fan/1/pct", "99", true, 1020);
     cfg.port = 1884;
     box.configure(cfg);
-    assert(!box.command(command, 21)); // queued control from previous broker discarded
+    assert(!box.command(command, 1021)); // queued control from previous broker discarded
     const size_t before = broker.sent.size();
-    step(22);
-    step(23);
+    step(1022);
+    step(1023);
     for (size_t i = before; i < broker.sent.size(); ++i)
         assert(broker.sent[i] != "esp32fan/test/fan/1/pct=99");
     assert(box.connected());
@@ -112,23 +107,28 @@ int main() {
     // Fast repeated settings changes converge to the latest one even if the
     // small configuration mailbox fills while the worker is not scheduled.
     for (unsigned i = 0; i < 20; ++i) { cfg.port = static_cast<uint16_t>(1900 + i); box.configure(cfg); }
-    step(30);
+    step(1030);
     assert(!box.connected());
     box.flushConfiguration();
-    step(31);
+    step(1031);
     assert(box.connected());
 
     // Failed writes drop ready state and retry later, rather than pretending
     // that queued HA discovery has reached the broker.
-    assert(box.publish("esp32fan/test/fan/1/pct", "54", true, 32));
+    assert(box.publish("esp32fan/test/fan/1/pct", "54", true, 1032));
     broker.writesSucceed = false;
-    step(32);
+    step(1032);
     assert(!box.connected());
     broker.writesSucceed = true;
-    step(33);
+    step(1033);
     assert(!box.connected());
-    broker.now = 10033;
-    step(10033);
+    step(11033);
     assert(box.connected());
+    // Retained HA entity definitions must survive transport delay. Periodic
+    // telemetry may expire, but silently expiring discovery loses entities.
+    assert(box.publish("homeassistant/fan/test_f1/config", "entity", true, 11034, 0));
+    assert(box.publish("esp32fan/test/fan/1/pct", "stale", true, 11034));
+    step(14035);
+    assert(broker.sent.back() == "homeassistant/fan/test_f1/config=entity");
     std::cout << "MQTT worker stall, bounded queues, stale work and reconnect tests passed\n";
 }
