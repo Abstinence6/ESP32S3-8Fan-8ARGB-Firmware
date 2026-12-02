@@ -1,10 +1,23 @@
 #include "NetworkRgbBridge.h"
 #include "ConfigWire.h"
+#include "LanDiscovery.h"
+#if defined(ARDUINO_ARCH_ESP32)
+#include <esp_system.h>
+#endif
+#include <stdio.h>
 #include <string.h>
 #include <initializer_list>
 
 namespace {
 constexpr size_t kSettingsSize = 33 + 65;
+#if defined(ARDUINO_ARCH_ESP32)
+bool radioHasIp() {
+    // Arduino 2.0.17 AUTH_EXPIRE can leave WL_CONNECTED cached while it
+    // clears STA_HAS_IP_BIT. Do not treat the cached enum alone as a link.
+    return WiFi.status() == WL_CONNECTED && (WiFi.getStatusBits() & STA_HAS_IP_BIT) &&
+        static_cast<uint32_t>(WiFi.localIP()) != 0;
+}
+#endif
 uint16_t be16(const uint8_t* b) {
     return static_cast<uint16_t>(static_cast<uint16_t>(b[0]) << 8U | b[1]);
 }
@@ -50,6 +63,13 @@ bool NetworkRgbBridge::ddpFrame(const uint8_t* packet, size_t bytes, uint8_t& ch
 bool NetworkRgbBridge::begin() {
 #if defined(ARDUINO_ARCH_ESP32)
     if (!config_.begin("rgbwifi", false)) return false;
+    const uint64_t identity = ESP.getEfuseMac();
+    snprintf(deviceId_, sizeof(deviceId_), "%04lx%08lx",
+             static_cast<unsigned long>((identity >> 32U) & 0xFFFFU),
+             static_cast<unsigned long>(identity & 0xFFFFFFFFU));
+    WiFi.persistent(false);
+    WiFi.setAutoReconnect(false); // recovery_ is the only reconnect owner
+    WiFi.onEvent([this](WiFiEvent_t event, WiFiEventInfo_t info) { recordEvent(event, info); });
     uint8_t credentials[kSettingsSize] = {};
     if (config_.getBytesLength("network") == sizeof(credentials) &&
         config_.getBytes("network", credentials, sizeof(credentials)) == sizeof(credentials) &&
@@ -58,17 +78,52 @@ bool NetworkRgbBridge::begin() {
         memcpy(password_, credentials + sizeof(ssid_), sizeof(password_));
         if (!memchr(ssid_, 0, sizeof(ssid_)) || !memchr(password_, 0, sizeof(password_))) return false;
         enabled_ = true;
-        connect();
+        applyRecovery(recovery_.enable(millis()));
     }
 #endif
     return true;
 }
-void NetworkRgbBridge::connect() {
 #if defined(ARDUINO_ARCH_ESP32)
-    if (enabled_) {
-        WiFi.mode(WIFI_STA);
-        WiFi.begin(ssid_, password_); // asynchronous, no long blocking wait
+void NetworkRgbBridge::recordEvent(WiFiEvent_t event, WiFiEventInfo_t info) {
+    Event value{millis(), 0, 0};
+    switch (event) {
+    case ARDUINO_EVENT_WIFI_STA_CONNECTED: value.kind = 1; break;
+    case ARDUINO_EVENT_WIFI_STA_GOT_IP: value.kind = 2; break;
+    case ARDUINO_EVENT_WIFI_STA_LOST_IP: value.kind = 3; break;
+    case ARDUINO_EVENT_WIFI_STA_DISCONNECTED:
+        value.kind = 4; value.reason = info.wifi_sta_disconnected.reason; break;
+    default: return;
     }
+    if (!events_.push(value)) eventOverflow_.fetch_add(1, std::memory_order_relaxed);
+}
+#endif
+void NetworkRgbBridge::stopReceivers() {
+#if defined(ARDUINO_ARCH_ESP32)
+    sacn_.stop();
+    ddp_.stop();
+#endif
+    listening_ = false;
+    receiverRetryPending_ = false;
+}
+void NetworkRgbBridge::applyRecovery(wifi_recovery::Action action) {
+#if defined(ARDUINO_ARCH_ESP32)
+    if (action == wifi_recovery::Action::Disconnect) {
+        stopReceivers();
+        WiFi.disconnect(false, false);
+    } else if (action == wifi_recovery::Action::Connect && enabled_) {
+        WiFi.mode(WIFI_STA);
+        WiFi.setAutoReconnect(false);
+        // begin starts association; no while(WiFi.status()) or waitForConnect.
+        if (WiFi.begin(ssid_, password_) == WL_CONNECT_FAILED)
+            recovery_.disconnected(millis(), 0);
+    }
+#else
+    (void)action;
+#endif
+}
+void NetworkRgbBridge::suspendDiscovery() {
+#if FANARGB_LAN_OTA
+    landiscovery::service().suspend();
 #endif
 }
 bool NetworkRgbBridge::configure(const char* ssid, const char* password) {
@@ -83,9 +138,8 @@ bool NetworkRgbBridge::configure(const char* ssid, const char* password) {
     strncpy(ssid_, ssid, sizeof(ssid_) - 1);
     strncpy(password_, password, sizeof(password_) - 1);
     enabled_ = true;
-    if (listening_) { sacn_.stop(); ddp_.stop(); listening_ = false; }
-    WiFi.disconnect();
-    connect();
+    stopReceivers();
+    applyRecovery(recovery_.replace(millis()));
     return true;
 #else
     (void)ssid; (void)password; return false;
@@ -96,10 +150,7 @@ bool NetworkRgbBridge::reconnectExisting(const char* ssid) {
     // Never keep credentials for a different network without proof that the
     // new SSID uses the old PSK.
     if (!enabled_ || !ssid || strcmp(ssid, ssid_) != 0) return false;
-    if (connected()) return true; // KEEP with unchanged SSID must not flap Wi-Fi
-    if (listening_) { sacn_.stop(); ddp_.stop(); listening_ = false; }
-    WiFi.disconnect();
-    connect();
+    applyRecovery(recovery_.reconnect(millis())); // KEEP never restarts an in-flight attempt
     return true;
 #else
     (void)ssid;
@@ -111,9 +162,11 @@ bool NetworkRgbBridge::disable() {
     if (!enabled_) return true;
     const uint8_t empty[kSettingsSize] = {};
     if (config_.putBytes("network", empty, sizeof(empty)) != sizeof(empty)) return false;
-    if (listening_) { sacn_.stop(); ddp_.stop(); listening_ = false; }
-    WiFi.disconnect(true);
+    recovery_.disable();
+    stopReceivers();
+    suspendDiscovery();
     enabled_ = false;
+    WiFi.disconnect(true, false);
     memset(ssid_, 0, sizeof(ssid_));
     memset(password_, 0, sizeof(password_));
     return true;
@@ -123,7 +176,7 @@ bool NetworkRgbBridge::disable() {
 }
 bool NetworkRgbBridge::connected() const {
 #if defined(ARDUINO_ARCH_ESP32)
-    return enabled_ && WiFi.status() == WL_CONNECTED;
+    return enabled_ && recovery_.state() == wifi_recovery::State::Connected && radioHasIp();
 #else
     return false;
 #endif
@@ -141,6 +194,33 @@ void NetworkRgbBridge::printConfig(Stream& out) const {
 #else
     out.print(F("-"));
 #endif
+    out.print(F(" STATE=")); out.print(recovery_.name());
+    out.print(F(" RSSI="));
+#if defined(ARDUINO_ARCH_ESP32)
+    out.print(connected() ? WiFi.RSSI() : 0);
+#else
+    out.print(0);
+#endif
+    out.print(F(" CHANNEL="));
+#if defined(ARDUINO_ARCH_ESP32)
+    out.print(connected() ? WiFi.channel() : 0);
+#else
+    out.print(0);
+#endif
+    out.print(F(" REASON=")); out.print(recovery_.reason());
+    out.print(F(" DROPS=")); out.print(recovery_.drops());
+    out.print(F(" ATTEMPTS=")); out.print(recovery_.attempts());
+    out.print(F(" UPTIME_MS=")); out.print(millis());
+    out.print(F(" RESET="));
+#if defined(ARDUINO_ARCH_ESP32)
+    out.print(static_cast<unsigned>(esp_reset_reason()));
+#else
+    out.print(0);
+#endif
+    out.print(F(" DEVICE_ID=")); out.print(deviceId_);
+#if defined(ARDUINO_ARCH_ESP32)
+    out.print(F(" EVENT_DROPS=")); out.print(eventOverflow_.load(std::memory_order_relaxed));
+#endif
     out.println("");
 }
 void NetworkRgbBridge::printStatus(Stream& out) const {
@@ -155,18 +235,47 @@ void NetworkRgbBridge::printStatus(Stream& out) const {
 }
 void NetworkRgbBridge::update(uint32_t nowMs) {
 #if defined(ARDUINO_ARCH_ESP32)
-    if (!enabled_) return;
-    if (WiFi.status() != WL_CONNECTED) {
-        if (listening_) { sacn_.stop(); ddp_.stop(); listening_ = false; }
-        if (nowMs - retryAtMs_ > 15000U) {
-            retryAtMs_ = nowMs;
-            connect();
+    // Events are copied by the Wi-Fi task; all state changes happen here.
+    Event event;
+    for (unsigned n = 0; n < 12 && events_.pop(event); ++n) {
+        switch (event.kind) {
+        case 1: recovery_.associated(event.atMs); break;
+        case 2: recovery_.gotIp(event.atMs); break;
+        case 3: recovery_.lostIp(event.atMs); break;
+        case 4: {
+            const auto before = recovery_.state();
+            recovery_.disconnected(event.atMs, event.reason);
+            if (before != wifi_recovery::State::Disabled && before != wifi_recovery::State::Backoff &&
+                recovery_.state() == wifi_recovery::State::Backoff) {
+                // Arduino 2.0.17 does one unconditional first-connect retry,
+                // even with automatic reconnect off. Cancel it once; the
+                // resulting intentional ASSOC_LEAVE event is ignored in BACKOFF.
+                applyRecovery(wifi_recovery::Action::Disconnect);
+            }
+            break;
         }
+        }
+    }
+    // Callback timestamps may be newer than the caller's loop timestamp.
+    applyRecovery(recovery_.poll(millis(), radioHasIp()));
+#if FANARGB_LAN_OTA
+    landiscovery::service().poll(connected(), deviceId_, nowMs);
+#endif
+    if (!connected()) {
+        if (listening_) stopReceivers();
         return;
     }
     if (!listening_) {
-        if (!sacn_.begin(5568) || !ddp_.begin(4048)) return;
+        if (receiverRetryPending_ && static_cast<uint32_t>(nowMs - receiverRetryMs_) < 1000U) return;
+        receiverRetryMs_ = nowMs;
+        receiverRetryPending_ = true;
+        if (!sacn_.begin(5568) || !ddp_.begin(4048)) {
+            // If one bind succeeded, release it as well before retrying both.
+            sacn_.stop(); ddp_.stop();
+            return;
+        }
         listening_ = true;
+        receiverRetryPending_ = false;
     }
     for (uint8_t port = 0; port < 2; ++port) {
         WiFiUDP& udp = port == 0 ? sacn_ : ddp_;

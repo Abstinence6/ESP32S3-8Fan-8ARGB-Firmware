@@ -10,6 +10,7 @@ public:
     bool begin();
     bool setEnabled(bool enabled);
     void status(Stream& out) const;
+    bool discoveryReady() { return ready_ && enabled_ && listening_ && static_cast<bool>(server_); }
     void suspend();
     void poll(FanController&,CoolingController&,ArgbController&,MqttBridge&,PortableMetadata&,uint32_t now);
 private:

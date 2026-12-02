@@ -1,19 +1,32 @@
-name: PlatformIO build
+name: Firmware build and release
 on:
   push:
+    branches: ['**']
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
   firmware:
+    if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-latest
+    outputs:
+      source_commit: ${{ steps.identity.outputs.source_commit }}
+      build_version: ${{ steps.identity.outputs.build_version }}
     env:
       PYTHONPATH: ${{ github.workspace }}/.ci/software
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Checkout compatible Software validation helpers
         uses: actions/checkout@v4
         with:
           repository: Abstinence6/ESP32S3-8Fan-8ARGB-Software
-          ref: 05260a9549790b2fc6f7bed7a480b5d0b56bcd8a
+          ref: 423b00954a9b416da32fb2d1193e0164fc7df30e
           path: .ci/software
           persist-credentials: false
       - uses: actions/setup-python@v5
@@ -22,6 +35,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Stamp exact Firmware build identity
+        id: identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          test "$commit" = "$(git rev-parse "${GITHUB_SHA}^{commit}")"
+          version=development
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            version="$GITHUB_REF_NAME"
+          fi
+          python scripts/stamp_version.py --component firmware --version "$version" --commit "$commit"
+          echo "SOURCE_COMMIT=$commit" >> "$GITHUB_ENV"
+          echo "BUILD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "source_commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "build_version=$version" >> "$GITHUB_OUTPUT"
       - name: Browser layout and Python schema interoperability
         run: node test/web/test_layout.mjs
       - name: Host-side firmware smoke tests
@@ -32,15 +61,14 @@ jobs:
         run: python -m pip install --upgrade platformio
       - name: Build and verify N16R8 prototype R2 firmware (DC PWM)
         run: |
-          python scripts/stamp_version.py --component firmware --commit "$GITHUB_SHA"
           pio run -e esp32s3_n16r8_native_usb_prototype_dc_validated
-          python -c 'import os; from pathlib import Path; data=Path(".pio/build/esp32s3_n16r8_native_usb_prototype_dc_validated/firmware.bin").read_bytes(); assert (" RELEASE=development BUILD="+os.environ["GITHUB_SHA"]).encode() in data, "Firmware build identity missing"'
+          python -c 'import os; from pathlib import Path; data=Path(".pio/build/esp32s3_n16r8_native_usb_prototype_dc_validated/firmware.bin").read_bytes(); assert (" RELEASE="+os.environ["BUILD_VERSION"]+" BUILD="+os.environ["SOURCE_COMMIT"]).encode() in data, "Firmware build identity missing"'
           python -c 'from pc_app.lan_ota import inspect_ota; print(inspect_ota(".pio/build/esp32s3_n16r8_native_usb_prototype_dc_validated/firmware.bin", "FANARGB-OTA-V1:N16R8-PROTO2-DC")[1])'
       - name: Build and verify LC25 engineering firmware (DC locked)
         run: |
           pio run -e esp32s3_lc25
           python -c 'from pc_app.lan_ota import inspect_ota; print(inspect_ota(".pio/build/esp32s3_lc25/firmware.bin", "FANARGB-OTA-V1:N16R8-LC25-LOCKED")[1])'
-      - name: Package one R2 firmware artifact (FULL and OTA)
+      - name: Package and verify one R2 update (FULL and OTA)
         shell: bash
         run: |
           set -euo pipefail
@@ -55,17 +83,75 @@ jobs:
           cp "$BOOT_APP0" "$dist/boot_app0.bin"
           python scripts/merge_flash_images.py --directory "$dist" --output "$dist/ESP32S3-N16R8-PROTOTYPE-R2-DC-VALIDATED-FULL.bin"
           python -c "from pc_app.firmware_update import inspect_full_firmware; print(inspect_full_firmware('$dist/ESP32S3-N16R8-PROTOTYPE-R2-DC-VALIDATED-FULL.bin'))"
-          cp docs/N16R8_PROTOTYPE.md "$dist/INSTRUCTIONS.txt"
-          python scripts/build_manifest.py --component firmware --environment esp32s3_n16r8_native_usb_prototype_dc_validated --directory "$dist" \
-            --commit "$GITHUB_SHA" --file bootloader.bin --file partitions.bin --file boot_app0.bin \
-            --file firmware.bin --file ESP32S3-N16R8-PROTOTYPE-R2-DC-VALIDATED-FULL.bin
+          python scripts/package_firmware_release.py --directory "$dist" \
+            --output dist/ESP32S3-N16R8-PROTOTYPE-R2-firmware.zip \
+            --version "$BUILD_VERSION" --commit "$SOURCE_COMMIT"
       - uses: actions/upload-artifact@v4
         with:
           name: ESP32S3-N16R8-PROTOTYPE-R2
-          path: dist/esp32s3_n16r8_native_usb_prototype_dc_validated/
+          path: dist/ESP32S3-N16R8-PROTOTYPE-R2-firmware.zip
           if-no-files-found: error
+          compression-level: 0
       - uses: actions/upload-artifact@v4
         with:
           name: firmware-symbols-${{ github.sha }}
           path: dist/firmware-symbols/
           if-no-files-found: error
+
+  publish:
+    needs: firmware
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    concurrency:
+      group: firmware-stable-release
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.firmware.outputs.source_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: ESP32S3-N16R8-PROTOTYPE-R2
+          path: release
+      - name: Publish a new stable Firmware release from main history
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.firmware.outputs.source_commit }}
+          BUILD_VERSION: ${{ needs.firmware.outputs.build_version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$BUILD_VERSION" = "$GITHUB_REF_NAME"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            | jq --slurp 'add' > "$RUNNER_TEMP/releases.json"
+          python scripts/release_policy.py --tag "$GITHUB_REF_NAME" --commit "$SOURCE_COMMIT" \
+            --releases "$RUNNER_TEMP/releases.json"
+          python - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          archive = Path("release/ESP32S3-N16R8-PROTOTYPE-R2-firmware.zip")
+          with ZipFile(archive) as bundle:
+              manifest = json.loads(bundle.read("manifest.json"))
+              if manifest["source_commit"] != os.environ["SOURCE_COMMIT"]:
+                  raise SystemExit("Artifact source differs from the tagged build")
+              identity = (" RELEASE=" + os.environ["BUILD_VERSION"] +
+                          " BUILD=" + os.environ["SOURCE_COMMIT"] + "\0").encode()
+              if identity not in bundle.read("firmware.bin"):
+                  raise SystemExit("Artifact release identity differs from the tag")
+          PYTHON
+          printf 'Firmware %s, built from commit %s.\n\nThe ZIP contains matching R2 application and full flash images, manifest.json and SHA256SUMS.\nTarget: N16R8 PROTOTYPE-R2, DC 1 kHz. This package is not the LC25 engineering firmware.\nApplication-only updates preserve settings; the full image written at 0x0 resets NVS.\n' \
+            "$GITHUB_REF_NAME" "$SOURCE_COMMIT" > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$GITHUB_REF_NAME" release/ESP32S3-N16R8-PROTOTYPE-R2-firmware.zip \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --target "$SOURCE_COMMIT" \
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"

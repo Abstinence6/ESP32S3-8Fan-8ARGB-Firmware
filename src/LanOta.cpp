@@ -89,6 +89,7 @@ bool safeToStart(FanController& fans, CoolingController& cooling, PcPowerControl
 }
 } // namespace
 
+const char* targetMarker() { return kTarget; }
 Service& service() { static Service value; return value; }
 
 bool Service::begin() {
