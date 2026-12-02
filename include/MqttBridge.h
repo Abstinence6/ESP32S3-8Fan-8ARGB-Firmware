@@ -9,8 +9,7 @@
 #include "AirflowAssistant.h"
 
 #if defined(ARDUINO_ARCH_ESP32)
-#include <WiFi.h>
-#include <PubSubClient.h>
+#include "MqttTransport.h"
 #endif
 
 // Optional *local broker* MQTT interface. All fan changes go through the same
@@ -22,6 +21,8 @@ public:
                OfflineProfiles* profiles = nullptr, AirflowAssistant* airflow = nullptr);
     bool begin();
     void update(uint32_t nowMs);
+    // OTA revokes queued commands immediately; transport cancellation stays in its worker.
+    void suspend();
     bool setBroker(const char* host, uint16_t port, bool enable = true);
     bool setCredentials(const char* username, const char* password);
     bool setEnabled(bool enabled);
@@ -69,7 +70,8 @@ private:
     void publishStatus(uint8_t ch);
     void publishDiscovery();
     void removeDiscovery(uint8_t channel);
-    void receive(char* topic, uint8_t* payload, unsigned length);
+    void configureTransport();
+    bool publish(const char* topic, const char* payload, bool retained);
     CoolingController& cooling_;
     FanController& fans_;
     ArgbController& leds_;
@@ -80,7 +82,9 @@ private:
     Preferences storage_;
     Settings settings_ = {};
     char baseTopic_[40] = "esp32fan/esp32s3";
-    uint32_t retryAtMs_ = 0;
+    uint32_t connectionSerial_ = 0;
+    bool suspended_ = false;
+    bool batchAccepted_ = true;
     uint32_t lastPublishMs_ = 0;
     uint32_t lastPcPublishMs_ = 0;
     uint32_t lastAssistPublishMs_ = 0;
@@ -98,7 +102,6 @@ private:
     // 0..20: pending retained-entity deletion, 255: complete.
     uint8_t discoveryCleanupStep_ = 255;
 #if defined(ARDUINO_ARCH_ESP32)
-    WiFiClient tcp_;
-    PubSubClient mqtt_;
+    mqttio::Transport transport_;
 #endif
 };

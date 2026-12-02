@@ -31,9 +31,6 @@ MqttBridge::MqttBridge(CoolingController& cooling, FanController& fans,
                        OfflineProfiles* profiles, AirflowAssistant* airflow)
     : cooling_(cooling), fans_(fans), leds_(leds), network_(network),
       pc_(pc), profiles_(profiles), airflow_(airflow)
-#if defined(ARDUINO_ARCH_ESP32)
-    , mqtt_(tcp_)
-#endif
 {}
 
 bool MqttBridge::begin() {
@@ -87,10 +84,8 @@ bool MqttBridge::begin() {
 #if defined(ARDUINO_ARCH_ESP32)
     snprintf(baseTopic_, sizeof(baseTopic_), "esp32fan/%08lx",
              static_cast<unsigned long>(ESP.getEfuseMac() & 0xFFFFFFFFULL));
-    mqtt_.setBufferSize(1536);
-    mqtt_.setKeepAlive(15);
-    mqtt_.setSocketTimeout(1); // never leave cooling unserved for a long broker stall
-    mqtt_.setCallback([this](char* t, uint8_t* p, unsigned n) { receive(t, p, n); });
+    if (!transport_.begin()) return false;
+    configureTransport();
 #endif
     return true;
 }
@@ -193,11 +188,7 @@ bool MqttBridge::txCommit() {
     settings_ = staged_;
     applyDiscoveryChange(stagedDiscovery_);
     externalTemperaturesEnabled_ = stagedTemperatures_;
-#if defined(ARDUINO_ARCH_ESP32)
-    if (transportChanged) mqtt_.disconnect();
-#else
-    (void)transportChanged;
-#endif
+    if (transportChanged) configureTransport();
     txCancel();
     return true;
 }
@@ -217,9 +208,7 @@ bool MqttBridge::setBroker(const char* host, uint16_t port, bool enable) {
     settings_.port = port;
     if (enable) settings_.enabled = 1;
     if (!persist()) { settings_ = before; return false; }
-#if defined(ARDUINO_ARCH_ESP32)
-    mqtt_.disconnect();
-#endif
+    configureTransport();
     return true;
 }
 bool MqttBridge::setCredentials(const char* user, const char* password) {
@@ -233,9 +222,7 @@ bool MqttBridge::setCredentials(const char* user, const char* password) {
     memcpy(settings_.user, user, strlen(user));
     memcpy(settings_.password, password, strlen(password));
     if (!persist()) { settings_ = before; return false; }
-#if defined(ARDUINO_ARCH_ESP32)
-    mqtt_.disconnect();
-#endif
+    configureTransport();
     return true;
 }
 bool MqttBridge::setEnabled(bool enabled) {
@@ -244,9 +231,7 @@ bool MqttBridge::setEnabled(bool enabled) {
     const uint8_t old = settings_.enabled;
     settings_.enabled = enabled ? 1 : 0;
     if (!persist()) { settings_.enabled = old; return false; }
-#if defined(ARDUINO_ARCH_ESP32)
-    if (!enabled) mqtt_.disconnect();
-#endif
+    configureTransport();
     return true;
 }
 bool MqttBridge::setDiscovery(bool enabled) {
@@ -271,14 +256,12 @@ bool MqttBridge::resetSettings() {
     settings_ = empty;
     applyDiscoveryChange(true);
     externalTemperaturesEnabled_ = false;
-#if defined(ARDUINO_ARCH_ESP32)
-    mqtt_.disconnect();
-#endif
+    configureTransport();
     return true;
 }
 bool MqttBridge::connected() {
 #if defined(ARDUINO_ARCH_ESP32)
-    return settings_.enabled && network_.connected() && mqtt_.connected();
+    return settings_.enabled && !suspended_ && network_.connected() && transport_.mailbox().connected();
 #else
     return false;
 #endif
@@ -293,7 +276,12 @@ void MqttBridge::printConfig(Stream& serial) {
     serial.print(F(" DISCOVERY=")); serial.print(discoveryEnabled_ ? 1 : 0);
     serial.print(F(" TEMP_ALLOW=")); serial.print(externalTemperaturesEnabled_ ? 1 : 0);
     serial.print(F(" STORAGE_OK=")); serial.print(storageHealthy_ ? 1 : 0);
-    serial.print(F(" TOPIC=")); serial.println(baseTopic_);
+    serial.print(F(" TOPIC=")); serial.print(baseTopic_);
+#if defined(ARDUINO_ARCH_ESP32)
+    serial.print(F(" TX_DROPPED=")); serial.print(transport_.mailbox().droppedPublications());
+    serial.print(F(" RX_DROPPED=")); serial.print(transport_.mailbox().droppedCommands());
+#endif
+    serial.println("");
 }
 void MqttBridge::printStatus(Stream& serial) {
     serial.print(F("MQTT ENABLED=")); serial.print(settings_.enabled);
@@ -439,11 +427,34 @@ bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t n
     return false;
 }
 
-void MqttBridge::receive(char* topic, uint8_t* bytes, unsigned len) {
-    if (!topic || !bytes || !len || len >= 48U) return;
-    char payload[48] = {};
-    memcpy(payload, bytes, len);
-    applyCommand(topic, payload, millis());
+void MqttBridge::configureTransport() {
+#if defined(ARDUINO_ARCH_ESP32)
+    mqttio::Config config;
+    config.enabled = settings_.enabled && settings_.host[0] && network_.connected() && !suspended_;
+    config.port = settings_.port;
+    memcpy(config.host, settings_.host, sizeof(config.host));
+    memcpy(config.user, settings_.user, sizeof(config.user));
+    memcpy(config.password, settings_.password, sizeof(config.password));
+    memcpy(config.base, baseTopic_, sizeof(config.base));
+    transport_.mailbox().configure(config);
+    transport_.mailbox().flushConfiguration();
+#endif
+}
+void MqttBridge::suspend() {
+    suspended_ = true;
+    configureTransport();
+}
+bool MqttBridge::publish(const char* topic, const char* payload, bool retained) {
+#if defined(ARDUINO_ARCH_ESP32)
+    const bool entityDefinition = topic && !strncmp(topic, "homeassistant/", 14);
+    const bool accepted = transport_.mailbox().publish(topic, payload, retained, millis(),
+                                                      entityDefinition ? 0U : 2500U);
+    batchAccepted_ = batchAccepted_ && accepted;
+    return accepted;
+#else
+    (void)topic; (void)payload; (void)retained;
+    return false;
+#endif
 }
 
 void MqttBridge::publishStatus(uint8_t ch) {
@@ -453,22 +464,22 @@ void MqttBridge::publishStatus(uint8_t ch) {
     const unsigned idx = static_cast<unsigned>(ch + 1);
     snprintf(topic, sizeof(topic), "%s/fan/%u/pct", baseTopic_, idx);
     snprintf(payload, sizeof(payload), "%u", fans_.getPercent(ch));
-    mqtt_.publish(topic, payload, true);
+    publish(topic, payload, true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/state", baseTopic_, idx);
-    mqtt_.publish(topic, fans_.getPercent(ch) ? "ON" : "OFF", true);
+    publish(topic, fans_.getPercent(ch) ? "ON" : "OFF", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/rpm", baseTopic_, idx);
     snprintf(payload, sizeof(payload), "%lu", static_cast<unsigned long>(fans_.getRpm(ch)));
-    mqtt_.publish(topic, payload, true);
+    publish(topic, payload, true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/mode", baseTopic_, idx);
-    mqtt_.publish(topic, cooling_.mode(ch) == CoolingController::Mode::Auto ? "auto" : "manual", true);
+    publish(topic, cooling_.mode(ch) == CoolingController::Mode::Auto ? "auto" : "manual", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/fault", baseTopic_, idx);
-    mqtt_.publish(topic, cooling_.faulted(ch) ? "ON" : "OFF", true);
+    publish(topic, cooling_.faulted(ch) ? "ON" : "OFF", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/temp", baseTopic_, idx);
     if (cooling_.temperatureFresh(ch, millis()))
         snprintf(payload, sizeof(payload), "%.1f", cooling_.temperature(ch) / 10.0f);
     else
         snprintf(payload, sizeof(payload), "unknown");
-    mqtt_.publish(topic, payload, true);
+    publish(topic, payload, true);
     snprintf(topic, sizeof(topic), "%s/light/%u/mode", baseTopic_, idx);
     const auto mode = leds_.getMode(ch);
     const char* modeText =
@@ -479,32 +490,32 @@ void MqttBridge::publishStatus(uint8_t ch) {
         mode == ArgbController::Mode::Effect ? "EFFECT" :
         mode == ArgbController::Mode::Reactive ? "REACTIVE" :
         mode == ArgbController::Mode::Audio ? "AUDIO" : "UNKNOWN";
-    mqtt_.publish(topic, modeText, true);
+    publish(topic, modeText, true);
     snprintf(topic,sizeof(topic),"%s/light/%u/state",baseTopic_,idx);
-    mqtt_.publish(topic,!leds_.lightingOutputEnabled()||mode==ArgbController::Mode::Off?"OFF":"ON",true);
+    publish(topic,!leds_.lightingOutputEnabled()||mode==ArgbController::Mode::Off?"OFF":"ON",true);
     snprintf(topic,sizeof(topic),"%s/light/%u/brightness",baseTopic_,idx);
-    snprintf(payload,sizeof(payload),"%u",leds_.getBrightness(ch));mqtt_.publish(topic,payload,true);
+    snprintf(payload,sizeof(payload),"%u",leds_.getBrightness(ch));publish(topic,payload,true);
     snprintf(topic,sizeof(topic),"%s/light/%u/effect",baseTopic_,idx);
     const char* effect=mode==ArgbController::Mode::Effect&&!leds_.groupOwner(ch)?
         argbeffects::patternName(leds_.effect(ch).pattern):modeText;
-    mqtt_.publish(topic,effect,true);
+    publish(topic,effect,true);
     snprintf(topic,sizeof(topic),"%s/light/%u/rgb",baseTopic_,idx);
     uint8_t r=0,g=0,b=0;
     if(leds_.solidColor(ch,r,g,b)) {
-        snprintf(payload,sizeof(payload),"%u,%u,%u",r,g,b);mqtt_.publish(topic,payload,true);
+        snprintf(payload,sizeof(payload),"%u,%u,%u",r,g,b);publish(topic,payload,true);
     }
     const auto& group=leds_.group(idx);
     const uint8_t mask=leds_.groupActiveMask(idx);
     snprintf(topic,sizeof(topic),"%s/group/%u/state",baseTopic_,idx);
-    mqtt_.publish(topic,mask&&leds_.lightingOutputEnabled()?"ON":"OFF",true);
+    publish(topic,mask&&leds_.lightingOutputEnabled()?"ON":"OFF",true);
     snprintf(topic,sizeof(topic),"%s/group/%u/effect",baseTopic_,idx);
-    mqtt_.publish(topic,mask?argbeffects::patternName(group.scene.pattern):"Off",true);
+    publish(topic,mask?argbeffects::patternName(group.scene.pattern):"Off",true);
     snprintf(topic,sizeof(topic),"%s/group/%u/brightness",baseTopic_,idx);
-    snprintf(payload,sizeof(payload),"%u",group.scene.brightness);mqtt_.publish(topic,payload,true);
+    snprintf(payload,sizeof(payload),"%u",group.scene.brightness);publish(topic,payload,true);
     snprintf(topic,sizeof(topic),"%s/group/%u/speed",baseTopic_,idx);
-    snprintf(payload,sizeof(payload),"%u",group.scene.speed);mqtt_.publish(topic,payload,true);
+    snprintf(payload,sizeof(payload),"%u",group.scene.speed);publish(topic,payload,true);
     snprintf(topic,sizeof(topic),"%s/group/%u/mask",baseTopic_,idx);
-    snprintf(payload,sizeof(payload),"%u",mask);mqtt_.publish(topic,payload,true);
+    snprintf(payload,sizeof(payload),"%u",mask);publish(topic,payload,true);
 #else
     (void)ch;
 #endif
@@ -519,39 +530,39 @@ void MqttBridge::removeDiscovery(uint8_t channel) {
     if (channel < board::kChannelCount) {
         const unsigned i = channel + 1;
         snprintf(topic, sizeof(topic), "homeassistant/fan/%s_f%u/config", id, i);
-        mqtt_.publish(topic, "", true);
+        publish(topic, "", true);
         snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_f%u_rpm/config", id, i);
-        mqtt_.publish(topic, "", true);
+        publish(topic, "", true);
         snprintf(topic, sizeof(topic), "homeassistant/light/%s_l%u/config", id, i);
-        mqtt_.publish(topic, "", true);
+        publish(topic, "", true);
         snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_f%u_temp/config", id, i);
-        mqtt_.publish(topic, "", true);
+        publish(topic, "", true);
         snprintf(topic, sizeof(topic), "homeassistant/binary_sensor/%s_f%u_fault/config", id, i);
-        mqtt_.publish(topic, "", true);
+        publish(topic, "", true);
     } else if (channel == board::kChannelCount) {
         snprintf(topic, sizeof(topic), "homeassistant/binary_sensor/%s_pc_power/config", id);
-        mqtt_.publish(topic, "", true);
+        publish(topic, "", true);
         for (const char* key : {"pc_on", "pc_off", "pc_force"}) {
             snprintf(topic, sizeof(topic), "homeassistant/button/%s_%s/config", id, key);
-            mqtt_.publish(topic, "", true);
+            publish(topic, "", true);
         }
     } else if (channel == 9) {
         snprintf(topic, sizeof(topic), "homeassistant/select/%s_offline_profile/config", id);
-        mqtt_.publish(topic, "", true);
+        publish(topic, "", true);
     } else if (channel == 10) {
         for (const char* name : {"intake", "exhaust", "balance", "trend"}) {
             snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_airflow_%s/config", id, name);
-            mqtt_.publish(topic, "", true);
+            publish(topic, "", true);
         }
     } else if(channel>=19U) {
         snprintf(topic,sizeof(topic),"homeassistant/switch/%s_all_%s/config",id,channel==19U?"argb":"fans");
-        mqtt_.publish(topic,"",true);
+        publish(topic,"",true);
     } else {
         const unsigned slot=channel-10U;
-        snprintf(topic,sizeof(topic),"homeassistant/switch/%s_g%u/config",id,slot);mqtt_.publish(topic,"",true);
-        snprintf(topic,sizeof(topic),"homeassistant/select/%s_g%u_effect/config",id,slot);mqtt_.publish(topic,"",true);
+        snprintf(topic,sizeof(topic),"homeassistant/switch/%s_g%u/config",id,slot);publish(topic,"",true);
+        snprintf(topic,sizeof(topic),"homeassistant/select/%s_g%u_effect/config",id,slot);publish(topic,"",true);
         for(const char* field:{"brightness","speed"}) {
-            snprintf(topic,sizeof(topic),"homeassistant/number/%s_g%u_%s/config",id,slot,field);mqtt_.publish(topic,"",true);
+            snprintf(topic,sizeof(topic),"homeassistant/number/%s_g%u_%s/config",id,slot,field);publish(topic,"",true);
         }
     }
 #else
@@ -576,7 +587,7 @@ void MqttBridge::publishDiscovery() {
             "\"availability_topic\":\"%s/availability\","
             "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\"}}",
             id, baseTopic_, baseTopic_, id, id);
-        mqtt_.publish(topic, payload, true);
+        publish(topic, payload, true);
         const char* names[] = {"PC Power On", "PC Power Off", "PC Force Off"};
         const char* keys[] = {"pc_on", "pc_off", "pc_force"};
         const char* commands[] = {"ON", "OFF", "FORCE"};
@@ -588,7 +599,7 @@ void MqttBridge::publishDiscovery() {
                 "\"availability_topic\":\"%s/availability\","
                 "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\"}}",
                 names[j], id, keys[j], baseTopic_, commands[j], baseTopic_, id, id);
-            mqtt_.publish(topic, payload, true);
+            publish(topic, payload, true);
         }
         return;
     }
@@ -603,7 +614,7 @@ void MqttBridge::publishDiscovery() {
             "\"availability_topic\":\"%s/availability\","
             "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\"}}",
             id,baseTopic_,baseTopic_,baseTopic_,id,id);
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
         return;
     }
     if (discoveryStep_ == 10U) {
@@ -620,7 +631,7 @@ void MqttBridge::publishDiscovery() {
                 "\"availability_topic\":\"%s/availability\","
                 "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\"}}",
                 labels[i],id,names[i],baseTopic_,names[i],baseTopic_,id,id);
-            mqtt_.publish(topic,payload,true);
+            publish(topic,payload,true);
         }
         return;
     }
@@ -636,7 +647,7 @@ void MqttBridge::publishDiscovery() {
             "\"device\":{\"identifiers\":[\"%s\"]}}",
             argb?"All ARGB":"All Fans",id,kind,baseTopic_,kind,baseTopic_,kind,
             baseTopic_,kind,baseTopic_,argb?"led-strip-variant":"fan",id);
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
         return;
     }
     if(discoveryStep_>=11U&&discoveryStep_<=18U) {
@@ -648,7 +659,7 @@ void MqttBridge::publishDiscovery() {
             "\"availability_topic\":\"%s/availability\",\"retain\":false,"
             "\"device\":{\"identifiers\":[\"%s\"]}}",
             slot,id,slot,baseTopic_,slot,baseTopic_,slot,baseTopic_,id);
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
         snprintf(topic,sizeof(topic),"homeassistant/select/%s_g%u_effect/config",id,slot);
         snprintf(payload,sizeof(payload),
             "{\"name\":\"ARGB Group %u Effect\",\"unique_id\":\"%s_g%u_effect\","
@@ -656,7 +667,7 @@ void MqttBridge::publishDiscovery() {
             "\"options\":%s,\"retain\":false,\"availability_topic\":\"%s/availability\","
             "\"device\":{\"identifiers\":[\"%s\"]}}",
             slot,id,slot,baseTopic_,slot,baseTopic_,slot,options,baseTopic_,id);
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
         for(const char* field:{"brightness","speed"}) {
             const bool bright=!strcmp(field,"brightness");
             snprintf(topic,sizeof(topic),"homeassistant/number/%s_g%u_%s/config",id,slot,field);
@@ -667,7 +678,7 @@ void MqttBridge::publishDiscovery() {
                 "\"availability_topic\":\"%s/availability\",\"device\":{\"identifiers\":[\"%s\"]}}",
                 slot,field,id,slot,field,baseTopic_,slot,field,baseTopic_,slot,field,
                 bright?0U:1U,bright?255U:10U,baseTopic_,id);
-            mqtt_.publish(topic,payload,true);
+            publish(topic,payload,true);
         }
         return;
     }
@@ -685,7 +696,7 @@ void MqttBridge::publishDiscovery() {
             "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\",\"manufacturer\":\"DIY\"}}",
             i, id, i, baseTopic_, i, baseTopic_, i,
             baseTopic_, i, baseTopic_, i, baseTopic_, baseTopic_, id);
-        mqtt_.publish(topic, payload, true);
+        publish(topic, payload, true);
         snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_f%u_rpm/config", id, i);
         snprintf(payload, sizeof(payload),
             "{\"name\":\"Fan %u RPM\",\"unique_id\":\"%s_f%u_rpm\","
@@ -693,7 +704,7 @@ void MqttBridge::publishDiscovery() {
             "\"availability_topic\":\"%s/availability\","
             "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\"}}",
             i, id, i, baseTopic_, i, baseTopic_, baseTopic_, id);
-        mqtt_.publish(topic, payload, true);
+        publish(topic, payload, true);
         snprintf(topic, sizeof(topic), "homeassistant/light/%s_l%u/config", id, i);
         snprintf(payload,sizeof(payload),
             "{\"name\":\"ARGB %u\",\"unique_id\":\"%s_l%u\","
@@ -706,7 +717,7 @@ void MqttBridge::publishDiscovery() {
             "\"device\":{\"identifiers\":[\"%s\"]}}",
             i,id,i,baseTopic_,i,baseTopic_,i,baseTopic_,i,baseTopic_,i,
             baseTopic_,i,baseTopic_,i,baseTopic_,i,baseTopic_,i,lightOptions,baseTopic_,id);
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
         snprintf(topic, sizeof(topic), "homeassistant/sensor/%s_f%u_temp/config", id, i);
         snprintf(payload, sizeof(payload),
             "{\"name\":\"Fan %u Temperature\",\"unique_id\":\"%s_f%u_temp\","
@@ -715,7 +726,7 @@ void MqttBridge::publishDiscovery() {
             "\"availability_topic\":\"%s/availability\","
             "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\"}}",
             i,id,i,baseTopic_,i,baseTopic_,id,id);
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
         snprintf(topic, sizeof(topic), "homeassistant/binary_sensor/%s_f%u_fault/config", id, i);
         snprintf(payload, sizeof(payload),
             "{\"name\":\"Fan %u Fault\",\"unique_id\":\"%s_f%u_fault\","
@@ -724,7 +735,7 @@ void MqttBridge::publishDiscovery() {
             "\"device_class\":\"problem\",\"availability_topic\":\"%s/availability\","
             "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\"}}",
             i,id,i,baseTopic_,i,baseTopic_,id,id);
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
     }
 #endif
 }
@@ -732,56 +743,37 @@ void MqttBridge::publishDiscovery() {
 void MqttBridge::update(uint32_t nowMs) {
     if (transactionActive_) transactionValid();
 #if defined(ARDUINO_ARCH_ESP32)
-    if (!settings_.enabled || !settings_.host[0] || !network_.connected()) {
-        if (mqtt_.connected()) mqtt_.disconnect();
-        return;
-    }
-    if (!mqtt_.connected()) {
-        if (retryAtMs_ && nowMs - retryAtMs_ < 10000U) return;
-        retryAtMs_ = nowMs;
-        mqtt_.setServer(settings_.host, settings_.port);
-        char will[70]; snprintf(will, sizeof(will), "%s/availability", baseTopic_);
-        const bool ok = settings_.user[0] ?
-            mqtt_.connect(baseTopic_, settings_.user, settings_.password,
-                          will, 0, true, "offline") :
-            mqtt_.connect(baseTopic_, will, 0, true, "offline");
-        if (!ok) return;
-        mqtt_.publish(will, "online", true);
-        char topic[96];
-        for (const char* wildcard : {"fan/+/set", "fan/+/power/set", "fan/+/mode/set",
-                                     "fan/+/temp/set", "fan/+/temp2/set", "light/+/set",
-                                     "light/+/rgb/set", "light/+/effect/set", "light/+/brightness/set",
-                                     "group/+/set", "group/+/effect/set", "group/+/brightness/set", "group/+/speed/set",
-                                     "all/argb/set", "all/fans/set", "reactive/+/set"}) {
-            snprintf(topic, sizeof(topic), "%s/%s", baseTopic_, wildcard);
-            mqtt_.subscribe(topic);
-        }
-        if (pc_ && pc_->enabled()) {
-            snprintf(topic, sizeof(topic), "%s/pc/set", baseTopic_);
-            mqtt_.subscribe(topic);
-        }
-        if (profiles_) {
-            snprintf(topic, sizeof(topic), "%s/profile/set", baseTopic_);
-            mqtt_.subscribe(topic);
-        }
-        snprintf(topic, sizeof(topic), "%s/audio/set", baseTopic_);
-        mqtt_.subscribe(topic);
+    suspended_ = false;
+    configureTransport();
+    if (!connected()) return;
+    mqttio::Command command;
+    // Commands are copied by the worker, then applied only by this task. Bound
+    // each visit so a busy broker cannot monopolize fan/sensor servicing.
+    for (unsigned n = 0; n < 4 && transport_.mailbox().command(command, millis()); ++n)
+        applyCommand(command.topic, command.payload, command.receivedMs);
+    const uint32_t connection = transport_.mailbox().connectionSerial();
+    if (connection != connectionSerial_) {
+        connectionSerial_ = connection;
         discoveryStep_ = 0;
         if (!discoveryEnabled_) discoveryCleanupStep_ = 0;
         lastDiscoveryMs_ = nowMs;
         lastPublishMs_ = nowMs - 2000U;
         lastAssistPublishMs_ = nowMs - 2000U;
     }
-    mqtt_.loop();
-    // Limit HA discovery traffic: three retained configs per 300 ms visit.
+    // Retry retained discovery under queue pressure; periodic status is replaceable.
     if (nowMs - lastDiscoveryMs_ >= 300U) {
         if (!discoveryEnabled_ && discoveryCleanupStep_ <= 20U) {
             lastDiscoveryMs_ = nowMs;
-            removeDiscovery(discoveryCleanupStep_++);
+            batchAccepted_ = true;
+            removeDiscovery(discoveryCleanupStep_);
+            if (batchAccepted_) ++discoveryCleanupStep_;
         } else if (discoveryEnabled_ &&
             discoveryStep_ < 21U) {
             lastDiscoveryMs_ = nowMs;
+            const uint8_t before = discoveryStep_;
+            batchAccepted_ = true;
             publishDiscovery();
+            if (!batchAccepted_) discoveryStep_ = before;
         }
     }
     if (pc_ && pc_->enabled() && nowMs - lastPcPublishMs_ >= 2000U) {
@@ -789,14 +781,14 @@ void MqttBridge::update(uint32_t nowMs) {
         char topic[96];
         snprintf(topic, sizeof(topic), "%s/pc/state", baseTopic_);
         const auto state = pc_->state();
-        mqtt_.publish(topic, state == PcPowerController::State::On ? "ON" :
+        publish(topic, state == PcPowerController::State::On ? "ON" :
                             state == PcPowerController::State::Off ? "OFF" : "unknown", true);
     }
     if (nowMs - lastAssistPublishMs_ >= 2000U) {
         lastAssistPublishMs_ = nowMs;
         char topic[96], payload[192];
         snprintf(topic,sizeof(topic),"%s/all/argb/state",baseTopic_);
-        mqtt_.publish(topic,leds_.lightingEnabled()?"ON":"OFF",true);
+        publish(topic,leds_.lightingEnabled()?"ON":"OFF",true);
         unsigned warningMask=0,activeMask=0,fanMask=0;
         for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
             if(pinmap::argbEnabled(ch)&&leds_.safetyWarning(ch))warningMask|=1U<<ch;
@@ -805,25 +797,25 @@ void MqttBridge::update(uint32_t nowMs) {
         }
         snprintf(topic,sizeof(topic),"%s/all/argb/attributes",baseTopic_);
         snprintf(payload,sizeof(payload),"{\"scene_mask\":%u,\"warning_mask\":%u,\"pc_standby\":%s,\"output_enabled\":%s}",activeMask,warningMask,leds_.pcStandby()?"true":"false",leds_.lightingOutputEnabled()?"true":"false");
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
         snprintf(topic,sizeof(topic),"%s/all/fans/state",baseTopic_);
-        mqtt_.publish(topic,cooling_.masterFansEnabled()?"ON":"OFF",true);
+        publish(topic,cooling_.masterFansEnabled()?"ON":"OFF",true);
         snprintf(topic,sizeof(topic),"%s/all/fans/attributes",baseTopic_);
         snprintf(payload,sizeof(payload),"{\"active_pwm_mask\":%u,\"all_stopped\":%s,\"safety_override\":%s,\"dc_ready\":%s,\"pc_standby\":%s}",
             fanMask,fanMask?"false":"true",!cooling_.fanOutputRequestedEnabled()&&fanMask?"true":"false",
             fans_.dcHardwareAvailable()?"true":"false",cooling_.pcStandby()?"true":"false");
-        mqtt_.publish(topic,payload,true);
+        publish(topic,payload,true);
         if (profiles_) {
             snprintf(topic,sizeof(topic),"%s/profile/state",baseTopic_);
             snprintf(payload,sizeof(payload),"%s",profiles_->active()==0 ? "Base" :
                      profiles_->active()==1 ? "Profile 1" :
                      profiles_->active()==2 ? "Profile 2" : "Profile 3");
-            mqtt_.publish(topic,payload,true);
+            publish(topic,payload,true);
         }
         if (airflow_) {
             const auto result=airflow_->estimate();
             snprintf(topic,sizeof(topic),"%s/airflow/trend",baseTopic_);
-            mqtt_.publish(topic,AirflowAssistant::tendency(result),true);
+            publish(topic,AirflowAssistant::tendency(result),true);
             const char* metric[]={"intake","exhaust","balance"};
             for (unsigned i=0;i<3;++i) {
                 snprintf(topic,sizeof(topic),"%s/airflow/%s",baseTopic_,metric[i]);
@@ -831,7 +823,7 @@ void MqttBridge::update(uint32_t nowMs) {
                 else if (i==0) snprintf(payload,sizeof(payload),"%.1f",result.intakeDeci/10.0f);
                 else if (i==1) snprintf(payload,sizeof(payload),"%.1f",result.exhaustDeci/10.0f);
                 else snprintf(payload,sizeof(payload),"%d",result.balancePercent);
-                mqtt_.publish(topic,payload,true);
+                publish(topic,payload,true);
             }
         }
     }

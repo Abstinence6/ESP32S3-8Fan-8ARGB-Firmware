@@ -14,6 +14,7 @@ public:
     void poll(uint32_t now);
     void suspend();
     bool active() const {return phase_==2;}
+    bool discoveryReady() const {return ready_ && enabled_ && listening_;}
     int available() const {return active()?static_cast<int>(inputSize_-inputAt_):0;}
     int read();
     int peek() const {return available()?input_[inputAt_]:-1;}

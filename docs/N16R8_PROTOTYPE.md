@@ -18,8 +18,10 @@ GPIO46 is not used. Native USB GPIO19/20 remain dedicated to USB.
 Current build: `pio run` (default `esp32s3_n16r8_native_usb_prototype_dc_validated`).
 The user reports the prototype power stage is verified. DC supply PWM is enabled
 at 1000 Hz by default; existing thermal, tach and hardware safeguards remain.
-Routine CI uploads exactly one firmware artifact: `ESP32S3-N16R8-PROTOTYPE-R2`.
-The package includes the full USB BIN and standalone `firmware.bin` for OTA.
+Routine CI uploads one installable firmware artifact: `ESP32S3-N16R8-PROTOTYPE-R2`,
+containing `ESP32S3-N16R8-PROTOTYPE-R2-firmware.zip`. A separate artifact retains
+debug symbols. The verified ZIP includes the full USB BIN and standalone
+`firmware.bin` for OTA, the other flash components, manifest and checksums.
 The locked and historical PCB environments are retained only for explicit maintenance builds.
 GPIO17 is PWM2 and GPIO18 is ARGB2; neither is an NTC or DS18B20 input. No spare permitted internal ADC
 input remains with this exact map. Disable any previous GPIO18 NTC before
@@ -40,7 +42,7 @@ GPIO dialog reads this capability and uses the matching factory values.
 The current OTA target N16R8-PROTO2-DC is distinct from the
 previous standard N16R8-R2 and R1 prototype targets. Switch from the old map over USB using the corrected FULL image to reset NVS; configure the OTA key again. The first switch to prototype must be
 done over USB; later OTA must use the matching prototype application BIN.
-Future paired GitHub Releases use `ESP32S3-N16R8-PROTOTYPE-R2-firmware.zip` and the Windows updater validates the R2 DC target, complete GPIO map and image marker. Older release packages are rejected. Existing releases are not modified; obtain the current EXE and firmware from successful CI until a new versioned release is published.
+Independent Firmware releases use `ESP32S3-N16R8-PROTOTYPE-R2-firmware.zip` and the Windows updater validates the R2 DC target, complete GPIO map and image marker. Packaging also verifies both images through that updater before CI uploads the ZIP. Older incompatible packages are rejected. Existing releases are not modified; use a successful development artifact while the changes await a stable tag. See [release instructions](RELEASING.md) for the separate Firmware and Software release sources.
 
 No PCB files, standard/legacy board routing, thermal logic, PWM polarity,
 or protection behavior are changed. Verify all physical connections and

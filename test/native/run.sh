@@ -298,3 +298,18 @@ g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_LC25_BOARD=1 \
   -Itest/native/mock -Iinclude test/native/mock/Arduino.cpp \
   src/PcPowerController.cpp test/native/test_pc_power_lc25.cpp -o "$out"
 "$out"
+
+# Recovery policy and the actual worker/mailbox boundary: a stalled broker
+# cannot block main-side configuration or apply obsolete/expired commands.
+g++ -std=c++17 -Wall -Wextra -Werror -Iinclude test/native/test_wifi_recovery.cpp -o "$out"
+"$out"
+g++ -std=c++17 -Wall -Wextra -Werror -pthread -Iinclude test/native/test_mqtt_worker.cpp -o "$out"
+"$out"
+
+# Compile the real ESP32 Wi-Fi path against a narrow driver/socket boundary.
+# Models 2.0.17 first-retry and AUTH_EXPIRE behavior, without replacing the FSM.
+g++ -std=c++17 -Wall -Wextra -Werror -DARDUINO_ARCH_ESP32 \
+  -Itest/native/network_mock -Itest/native/mock -Iinclude \
+  test/native/mock/Arduino.cpp src/ArgbController.cpp src/NetworkRgbBridge.cpp \
+  test/native/test_network_rgb_recovery.cpp -o "$out"
+"$out"

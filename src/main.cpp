@@ -92,7 +92,7 @@ void setup() {
     if (!hardwareTemp.begin()) Serial.println(F("WARN: hardware sensor NVS/GPIO unavailable"));
 #endif
     wifiRgb.begin();
-    if (!mqtt.begin()) Serial.println(F("WARN: MQTT NVS unavailable"));
+    if (!mqtt.begin()) Serial.println(F("WARN: MQTT initialization unavailable"));
     if (!temperatureArgbSettings.begin()) Serial.println(F("WARN: temperature ARGB NVS unavailable"));
     if (!temperaturePaletteSettings.begin()) Serial.println(F("WARN: temperature palette NVS unavailable"));
     console.begin();
@@ -119,6 +119,8 @@ void loop() {
     // Serial/MQTT/profile command can lower fans or change persistent settings.
     pcPower.update(millis());
     if (lanota::service().poll(fans,cooling,pcPower,millis())) {
+        mqtt.suspend();
+        wifiRgb.suspendDiscovery();
         lancontrol::transport().suspend();
         webcontrol::service().suspend();
         console.resetInput();console.metadata().cancel();
