@@ -4,30 +4,42 @@
 const char kPage[]=R"WEBPAGE(<!doctype html>
 <html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FanARGB · ESP32</title><style>
-*{box-sizing:border-box}html{color-scheme:dark}body{margin:0;background:#101720;color:#dfe8f4;font:15px system-ui,sans-serif}
-header,main{max-width:1050px;margin:auto;padding:12px}header{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between}
-h1{font-size:23px;margin:0}h2{font-size:17px;margin:0 0 12px}h3{font-size:14px;color:#afc3d9;margin:14px 0 5px}
-p,small,.minor{color:#a7b6c9;overflow-wrap:anywhere}p{margin:8px 0}
-section,.panel{border:1px solid #344357;background:#1a2430;border-radius:12px;padding:13px;margin:10px 0}
-label{display:block;color:#b3c3d6;font-size:12px;margin:7px 0 4px}
-input,select,button{font:inherit;max-width:100%;min-width:0;background:#243141;border:1px solid #4a6076;color:#e3ecf7;border-radius:7px;padding:9px}
-select,input[type=text],input[type=number]{width:100%}input[type=checkbox]{width:19px;height:19px;accent-color:#45aab8}
-button{cursor:pointer;min-height:38px}button:disabled{opacity:.45;cursor:default}button.primary,button[aria-pressed=true]{background:#216376;border-color:#5cc3ce}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:10px}
-.card{border:1px solid #344357;border-radius:8px;padding:12px;min-width:0}
-.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{min-width:0}
-.row input[type=number]{width:86px}.value{font-size:20px;color:#79cfff;font-weight:600}.warn{color:#ffc078}
+*{box-sizing:border-box}html{color-scheme:light}body{margin:0;background:#f3f3f3;color:#202124;font:14px "Segoe UI",system-ui,sans-serif}
+.shell{display:grid;grid-template-columns:210px minmax(0,1fr);min-height:100vh}.sidebar{border-right:1px solid #d1d1d1;background:#eaeaea;padding:17px 10px}
+.brand{padding:0 9px 18px}.brand strong{font-size:23px;display:block}.nav{display:flex;gap:4px;flex-direction:column}.nav button{text-align:left;background:transparent;border-color:transparent;border-radius:0;padding-inline:10px}
+.nav button[aria-pressed=true]{background:#d9d9d9;border-color:transparent;border-left:3px solid #087bc1;color:#171717;font-weight:650;padding-left:8px}
+.workspace{min-width:0}header{position:sticky;top:0;z-index:1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between;background:#efefef;border-bottom:1px solid #d1d1d1;padding:8px 18px}main{max-width:1300px;padding:16px 18px;margin:auto}
+h1{font-size:25px;margin:0 0 12px}h2{font-size:17px;margin:0 0 10px}h3{font-size:14px;color:#323b43;margin:14px 0 5px}
+p,small,.minor{color:#4b525a;overflow-wrap:anywhere}p{margin:8px 0}
+section,.panel{border:1px solid #d2d2d2;background:#fff;border-radius:6px;padding:13px;margin:10px 0}
+label{display:block;color:#40464e;font-size:12px;margin:6px 0 4px}
+input,select,button{font:inherit;max-width:100%;min-width:0;background:#f5f5f5;border:1px solid #aeb4ba;color:#21252a;border-radius:4px;padding:6px 8px}
+input[type=text],input[type=number],select{width:100%;background:#fff}input[type=color]{min-width:46px;height:34px;padding:2px}input[type=checkbox]{width:19px;height:19px;accent-color:#087bc1}
+button{cursor:pointer;min-height:34px}button:disabled{opacity:.53;cursor:default}button.primary,button[aria-pressed=true]{background:#096eae;border-color:#096eae;color:#fff}button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #087bc1;outline-offset:2px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:9px}
+.card{border:1px solid #d5d8da;border-radius:5px;padding:11px;min-width:0}.card button{margin:3px 3px 0 0}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{min-width:0}.tabs{border-bottom:1px solid #d1d1d1;padding-bottom:6px}
+.row input[type=number]{width:86px}.value{font-size:20px;color:#096eae;font-weight:600}.warn{color:#8e3500}
+.diag-list{list-style:none;padding:0;margin:8px 0}.diag-line{display:grid;grid-template-columns:minmax(110px,1.1fr) minmax(120px,2fr) minmax(120px,auto);gap:8px;align-items:center;border-top:1px solid #ddd;padding:7px 0}.diag-line strong,.diag-line span{overflow-wrap:anywhere}
+.diag-line .warn{font-weight:600}.reading{display:block;font-size:24px;font-weight:650;color:#096eae;margin-top:5px}
 .layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(250px,1fr);gap:13px;align-items:start}
 .fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
 #case{display:block;width:100%;height:auto;max-height:600px;background:#111b27;border:1px solid #344357;border-radius:9px;aspect-ratio:1.15}
 svg text{font-family:system-ui,sans-serif;fill:#cfdeeb;pointer-events:none}.part{cursor:pointer}
-#syncStatus{min-height:2.6em}.nav{display:flex;gap:7px;flex-wrap:wrap}.nav button{flex:1}
+#syncStatus{min-height:2.6em}#faultShortcut{font-weight:600}
 [hidden]{display:none!important}
-@media(max-width:700px){header,main{padding:9px}.layout{grid-template-columns:minmax(0,1fr)}.fields input{font-size:15px;padding:7px}section{padding:10px}#case{max-height:460px}}
+@media(max-width:760px){.shell{grid-template-columns:minmax(0,1fr)}.sidebar{border-right:0;border-bottom:1px solid #d1d1d1;padding:9px}.brand{padding:0 0 6px}.brand strong{font-size:18px}.nav{flex-direction:row;flex-wrap:wrap}.nav button,.nav button[aria-pressed=true]{flex:1 1 auto;padding-inline:6px;text-align:center;overflow-wrap:anywhere}header,main{padding:9px}.layout{grid-template-columns:minmax(0,1fr)}.fields input{font-size:15px;padding:7px}section{padding:10px}#case{max-height:460px}}
+@media(max-width:440px){.diag-line{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}.diag-line button{grid-column:1/-1;justify-self:start}}
 </style></head><body>
-<header><div><h1>FanARGB · ESP32</h1><small>Локальне керування без Windows</small></div><span id="status" role="status" class="minor">Підключення…</span></header>
-<main><div class="nav"><button id="dashTab" aria-pressed="true">Керування</button><button id="caseTab" aria-pressed="false">Макет корпуса</button></div>
-<section id="controls"><p id="version"></p><h2>Охолодження</h2><small>Ручний PWM не обходить тепловий захист.</small><div id="fans" class="grid"></div><h2>ARGB канали</h2><div id="lights" class="grid"></div><h2>Групові ефекти</h2><small>Поточні ефекти; зміни тут діють у RAM.</small><div id="groups" class="grid"></div></section>
+<div class="shell"><aside class="sidebar"><div class="brand"><strong>FanARGB</strong><small>ESP32-S3 · локальне керування</small></div>
+<nav class="nav" aria-label="Основне меню"><button id="coolTab" aria-pressed="true">Охолодження</button><button id="lightTab" aria-pressed="false">Підсвітка</button><button id="settingsTab" aria-pressed="false">Налаштування</button></nav></aside>
+<div class="workspace"><header><span id="status" role="status" class="minor">Підключення…</span><span id="version" class="minor"></span><button id="faultShortcut" class="warn" hidden>Діагностика</button></header>
+<main>
+<div id="coolPage"><h1>Охолодження</h1><section><h2>Канали FAN</h2><p><small>Телеметрія ESP32 · ручний PWM не обходить тепловий захист.</small></p><div id="fans" class="grid"></div></section></div>
+<div id="lightPage" hidden><h1>Підсвітка</h1><section><h2>Канали ARGB</h2><div id="lights" class="grid"></div></section><section><h2>Групові ефекти</h2><p><small>Поточні ефекти; зміни тут діють у RAM.</small></p><div id="groups" class="grid"></div></section></div>
+<div id="settingsPage" hidden><h1>Налаштування</h1><nav class="row tabs" aria-label="Налаштування"><button id="diagTab" aria-pressed="true">Діагностика</button><button id="firmTab" aria-pressed="false">Прошивка</button><button id="caseTab" aria-pressed="false">Макет корпуса</button></nav>
+<section id="diagPage"><h2>Діагностика FAN</h2><p id="diagSummary">Чекаємо на дані ESP32…</p><p id="resetStatus" role="status"></p><ul id="faultChannels" class="diag-list"></ul><h3>Журнал подій ESP32</h3><p><small>Час — від старту контролера на момент події. Скидання каналу не видаляє журнал.</small></p><ul id="faultHistory" class="diag-list"></ul></section>
+<section id="firmPage" hidden><h2>Прошивка</h2><p id="installedVersion">Очікуємо версію ESP32…</p><p>Оновлення з браузера недоступне. Використовуй вкладку «Прошивка» в FanARGBControl для парного Wi-Fi OTA або USB.</p></section>
 <section id="layoutPage" hidden><h2>Фізичний макет · NVS ESP32</h2><p id="syncStatus" role="status">Зчитування…</p>
 <div class="row"><button id="readMeta">Зчитати ESP</button><button id="saveMeta" class="primary" disabled>Зберегти в ESP</button><button id="createMeta" hidden>Створити макет</button></div>
 <div id="caseEditor" hidden>
@@ -44,8 +56,8 @@ svg text{font-family:system-ui,sans-serif;fill:#cfdeeb;pointer-events:none}.part
 <div id="barFields" hidden><label>Довжина планки, мм (переріз 12 × 5)<input id="barLength" type="number" min="1" max="1000" step="1"></label></div>
 <h3>Центр об'єкта, XYZ</h3><div class="fields"><label>X<input id="posX" type="number" min="0" max="1000" step="1"></label><label>Y<input id="posY" type="number" min="0" max="1000" step="1"></label><label>Z<input id="posZ" type="number" min="0" max="1000" step="1"></label></div>
 <div id="rotFields"><h3>Поворот, градуси</h3><div class="fields"><label>X<input id="rotX" type="number" min="0" max="359" step="1"></label><label>Y<input id="rotY" type="number" min="0" max="359" step="1"></label><label>Z<input id="rotZ" type="number" min="0" max="359" step="1"></label></div></div>
-<p id="fitStatus" class="warn"></p></div></div></div></section>
-<p><small>Без ключа · лише довірена LAN. Не відкривай порти 8080/8766 в інтернет.</small></p></main>
+<p id="fitStatus" class="warn"></p></div></div></div></section></div>
+<p><small>Без ключа · лише довірена LAN. Не відкривай порти 8080/8765/8766 в інтернет.</small></p></main></div></div>
 <script>
 "use strict";
 const PLANES={front:[0,1],rear:[0,-1],top:[2,1],bottom:[2,-1],side:[1,-1],tray:[1,1]};
@@ -156,11 +168,13 @@ async function unpack(data){check(data.length>0&&data.length<=CAP);const raw=awa
 const $=id=>document.getElementById(id);
 const names=["Gradient","Wave","Breathe","Chase","Comet","Scanner","Rainbow drift","Plasma","Fire","Sparkle","Rain","Gradient flow","Ripple","Starfield","Color wipe","Lava","Aurora","Noise","Dual comet","Collision","Pulse train","Color bands","Theater chase","Twinkle fade","Fireflies","Meteor shower","Ocean","Neon trail","Color shift","Interference"];
 let busy=false,last=null,meta=null,geometry=null,sizes=null,base=null,dirty=false,conflict=false,changedAt=0,lastWrite=-Infinity,selected=1,kind="fan",view="iso",nextMeta=0,editing=false;
-let runtimeSignature="";
+let runtimeSignature="",historySignature="",live=false,currentRun=null,resetPending=false;
+const faultLabels={1:"Зупинка вентилятора",2:"Перегрів",3:"Втрачено телеметрію температури",4:"Калібрування перервано"};
+const fanModes={auto:"Авто",manual:"Ручний PWM",rpm:"Цільові оберти",calibration:"Калібрування"};
 function el(tag,text,parent){const e=document.createElement(tag);if(text!==null)e.textContent=text;if(parent)parent.append(e);return e}
 function button(p,text,fn){const b=el("button",text,p);b.onclick=fn;return b}
-function field(p,label,min,max,value){el("label",label,p);const e=el("input",null,p);e.type="number";e.min=min;e.max=max;e.value=value;return e}
-function effectSelect(p,label){el("label",label,p);const e=el("select",null,p);names.forEach((n,i)=>{const o=el("option",n,e);o.value=i+1});return e}
+function field(p,label,min,max,value){const e=el("input",null,el("label",label,p));e.type="number";e.min=min;e.max=max;e.value=value;return e}
+function effectSelect(p,label){const e=el("select",null,el("label",label,p));names.forEach((n,i)=>{const o=el("option",n,e);o.value=i+1});return e}
 function card(p,name){const c=el("div",null,p);c.className="card";el("strong",name,c);return c}
 function channelName(k,c){return meta?.settings["channelNames/"+k+"/"+c]||""}
 function mask(k){return Number(meta?.settings[k==="fan"?"installedChannelMaskV1":"installedArgbMaskV1"]??255)}
@@ -172,35 +186,102 @@ function updateButtons(){
     $("readMeta").disabled=busy;
     $("createMeta").hidden=meta!==null||base!==0;
     $("createMeta").disabled=busy;
+    for(const n of SLOT_NAMES){const b=$("reset"+n);if(b)b.disabled=resetPending||!live||last?.fans[n-1]?.resetAllowed!==true}
 }
 async function request(path,body){
     const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),6000);
-    try{const res=await fetch(path,{method:body===undefined?"GET":"POST",headers:body===undefined?{}:{"Content-Type":"text/plain","X-FanARGB-Local":"1"},body,cache:"no-store",signal:ac.signal});
-        if(!res.ok)throw Error(res.status===409?"Конфлікт або помилка NVS":"ESP32: HTTP "+res.status);
+    try{const res=await fetch(path,{method:body===undefined?"GET":"POST",headers:body===undefined?{}:{"Content-Type":"text/plain","X-FanARGB-Local":"1"},body,mode:"same-origin",redirect:"error",cache:"no-store",signal:ac.signal});
+        if(!res.ok){
+            if(path==="/api/fault/reset"&&res.status===409){
+                const {error}=await res.json();
+                throw Error(({unavailable:"Канал недоступний",not_faulted:"Аварія вже не зафіксована",blocked:"Канал призупинено або триває калібрування",unconfirmed:"Контролер не підтвердив скидання"})[error]||"ESP32 відхилив скидання")
+            }
+            throw Error(res.status===409?(path==="/api/meta"?"Конфлікт або помилка NVS":"ESP32 відхилив команду"):"ESP32: HTTP "+res.status)
+        }
         return path==="/api/meta"?await res.text():await res.json()
     }finally{clearTimeout(timer)}
 }
-async function run(fn){if(busy)return;busy=true;updateButtons();try{await fn()}catch(e){$("status").textContent=e.message}finally{busy=false;updateButtons()}}
+async function run(fn){
+    if(busy)return;
+    busy=true;updateButtons();
+    currentRun=Promise.resolve().then(fn).catch(e=>{$("status").textContent=e.message}).finally(()=>{busy=false;currentRun=null;updateButtons()});
+    await currentRun
+}
 async function action(topic,value,input){
     if(input&&(!integer(Number(input.value),Number(input.min),Number(input.max))||input.value==="")){$("status").textContent="Некоректне значення";return}
     await run(async()=>{await request("/api/action",topic+"="+value);await refreshState()})
 }
 function build(data){
-    for(const id of ["fans","lights","groups"])$(id).replaceChildren();
-    data.fans.forEach((f,i)=>{const n=i+1;if(!present("fan",n))return;const c=card($("fans"),title("FAN",n));el("p","",c).id="f"+n;if(!f.available)return;const p=field(c,"PWM, %",0,100,f.pwm);button(c,"Auto",()=>action("fan/"+n+"/mode/set","auto"));button(c,"Застосувати PWM",()=>action("fan/"+n+"/set",p.value,p))});
-    data.lights.forEach((l,i)=>{const n=i+1;if(!present("argb",n))return;const c=card($("lights"),title("ARGB",n));el("p","",c).id="l"+n;if(!l.available)return;const s=effectSelect(c,"Ефект");s.value=l.pattern;button(c,"Застосувати",()=>action("light/"+n+"/effect/set",s.value));button(c,"Off",()=>action("light/"+n+"/set","OFF"));const b=field(c,"Яскравість 0–255",0,255,l.brightness);button(c,"Записати",()=>action("light/"+n+"/brightness/set",b.value,b));const color=el("input",null,c);color.type="color";color.value="#26aaff";button(c,"Колір",()=>{const h=color.value;action("light/"+n+"/rgb/set",[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)).join(","))})});
+    for(const id of ["fans","lights","groups","faultChannels"])$(id).replaceChildren();
+    data.fans.forEach((f,i)=>{
+        const n=i+1,name=title("FAN",n),line=el("li",null,$("faultChannels"));line.className="diag-line";
+        el("strong",name,line);el("span","",line).id="fault"+n;
+        if(f.available){const b=button(line,"Скинути аварію",()=>resetFault(n));b.id="reset"+n;b.setAttribute("aria-label","Скинути аварію · "+name);b.disabled=true;b.hidden=true}
+        if(!present("fan",n))return;
+        const c=card($("fans"),name),r=el("span","",c);r.id="rpm"+n;r.className="reading";el("p","",c).id="f"+n;
+        if(!f.available)return;
+        const p=field(c,"PWM, %",0,100,f.pwm);
+        button(c,"Авто",()=>action("fan/"+n+"/mode/set","auto"));button(c,"Застосувати PWM",()=>action("fan/"+n+"/set",p.value,p))
+    });
+    data.lights.forEach((l,i)=>{const n=i+1;if(!present("argb",n))return;const c=card($("lights"),title("ARGB",n));el("p","",c).id="l"+n;if(!l.available)return;const s=effectSelect(c,"Ефект");s.value=l.pattern;button(c,"Застосувати",()=>action("light/"+n+"/effect/set",s.value));button(c,"Веселка",()=>action("light/"+n+"/set","RAINBOW"));button(c,"Вимкнути",()=>action("light/"+n+"/set","OFF"));const b=field(c,"Яскравість 0–255",0,255,l.brightness);button(c,"Записати",()=>action("light/"+n+"/brightness/set",b.value,b));const color=el("input",null,c);color.type="color";color.value="#26aaff";color.setAttribute("aria-label","Колір · "+title("ARGB",n));button(c,"Колір",()=>{const h=color.value;action("light/"+n+"/rgb/set",[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)).join(","))})});
     let groupNames=[];try{groupNames=JSON.parse(meta?.settings.caseGroupNamesV28||"[]")}catch{}
     data.groups.forEach((g,i)=>{const n=i+1,c=card($("groups"),groupNames[i]||"Група "+n);el("p","",c).id="g"+n;if(!g.configured)return;const s=effectSelect(c,"Ефект");s.value=g.pattern;button(c,"Застосувати",()=>action("group/"+n+"/effect/set",s.value));button(c,"On",()=>action("group/"+n+"/set","ON"));button(c,"Off",()=>action("group/"+n+"/set","OFF"));const b=field(c,"Яскравість",0,255,g.brightness),v=field(c,"Швидкість 1–10",1,10,g.speed);button(c,"Яскравість",()=>action("group/"+n+"/brightness/set",b.value,b));button(c,"Швидкість",()=>action("group/"+n+"/speed/set",v.value,v))})
 }
 function refreshView(d){
     const signature=JSON.stringify([d.groups.map(x=>x.configured),d.fans.map(x=>x.available),d.lights.map(x=>x.available),mask("fan"),mask("argb"),["FAN","ARGB"].flatMap(k=>SLOT_NAMES.map(c=>channelName(k,c))),meta?.settings.caseGroupNamesV28]);
     if(signature!==runtimeSignature){runtimeSignature=signature;build(d)}
-    $("version").textContent="Прошивка: "+d.release+" · uptime "+d.uptime+" с";
-    d.fans.forEach((f,i)=>{const p=$("f"+(i+1));if(p)p.textContent=f.available?f.pwm+"% · "+(f.rpm===null?"—":f.rpm)+" RPM · "+(f.temp===null?"—":f.temp/10+" °C")+" · "+(f.fault?"АВАРІЯ":f.mode):"Недоступно"});
+    const version="Прошивка: "+d.release+" · час роботи "+d.uptime+" с";
+    $("version").textContent=version;$("installedVersion").textContent=version;
+    let faults=0;
+    d.fans.forEach((f,i)=>{
+        const n=i+1,p=$("f"+n),r=$("rpm"+n),status=$("fault"+n),reset=$("reset"+n);
+        if(r)r.textContent=f.available?(f.rpm===null?"—":f.rpm)+" об/хв":"—";
+        if(p){p.className=f.fault?"warn":"";p.textContent=f.available?f.pwm+"% PWM · "+(f.temp===null?"—":f.temp/10+" °C")+" · "+(f.fault?"АВАРІЯ":fanModes[f.mode]||f.mode):"Недоступно"}
+        if(f.fault)faults++;
+        if(status){status.className=f.fault?"warn":"";status.textContent=!f.available?"Канал недоступний":f.fault?(f.resetAllowed?"Аварія зафіксована":"Аварія · скидання заблоковано"):"Немає зафіксованої аварії"}
+        if(reset)reset.hidden=!f.fault;
+    });
+    $("diagSummary").textContent=!live?"Немає актуального зв’язку з ESP32. Скидання недоступне.":faults?"Каналів із зафіксованою аварією: "+faults:"Активних зафіксованих аварій немає";
+    $("faultShortcut").hidden=!live||!faults;$("faultShortcut").textContent="Аварії FAN: "+faults;
+    const history=d.faultHistory||[],key=JSON.stringify(history);
+    if(key!==historySignature){
+        historySignature=key;const list=$("faultHistory");list.replaceChildren();
+        if(!history.length)el("li","Журнал порожній",list);
+        for(const f of [...history].reverse()){
+            const row=el("li",null,list);row.className="diag-line";el("strong","FAN "+String(f.channel).padStart(2,"0"),row);el("span",faultLabels[f.code]||"Код "+f.code,row);el("span",f.uptime+" с",row)
+        }
+    }
     d.lights.forEach((l,i)=>{const p=$("l"+(i+1));if(p)p.textContent=l.available?l.mode+" · "+l.brightness+"/255"+(l.group?" · група "+l.group:""):"Недоступно"});
-    d.groups.forEach((g,i)=>{const p=$("g"+(i+1));if(p)p.textContent=g.configured?(g.mask?names[g.pattern-1]+" · mask "+g.mask:"Зупинено")+" · "+g.brightness+"/255 · speed "+g.speed:"Не налаштовано"});last=d;$("status").textContent="ESP32 на зв’язку";if(meta&&!$("layoutPage").hidden)draw()
+    d.groups.forEach((g,i)=>{const p=$("g"+(i+1));if(p)p.textContent=g.configured?(g.mask?names[g.pattern-1]+" · ARGB "+SLOT_NAMES.filter(n=>g.mask&(1<<(n-1))).join(", "):"Зупинено")+" · "+g.brightness+"/255 · швидкість "+g.speed:"Не налаштовано"});last=d;$("status").textContent=live?"ESP32 на зв’язку":"Дані ESP32 застаріли";updateButtons();if(meta&&!$("settingsPage").hidden&&!$("layoutPage").hidden)draw()
 }
-async function refreshState(){refreshView(await request("/api/state"))}
+async function refreshState(){
+    try{const data=await request("/api/state");live=true;refreshView(data);return data}
+    catch(e){live=false;$("status").textContent="Дані ESP32 застаріли";$("diagSummary").textContent="Немає актуального зв’язку з ESP32. Скидання недоступне.";$("faultShortcut").hidden=true;updateButtons();throw e}
+}
+async function resetFault(n){
+    if(resetPending||!live||last?.fans[n-1]?.resetAllowed!==true)return;
+    resetPending=true;updateButtons();
+    try{
+        if(currentRun)await currentRun;
+        await run(async()=>{
+            const name=title("FAN",n),out=$("resetStatus");let sent=false;
+            try{
+                const before=(await refreshState()).fans[n-1];
+                check(before?.available===true&&before.fault===true&&before.resetAllowed===true,"Канал більше не має доступної для скидання аварії");
+                if(!confirm("Скинути аварію тільки для "+name+"? Контролер запустить цей вентилятор на 100%. Спочатку усунь причину зупинки.")){out.textContent="Скасовано · "+name;return}
+                sent=true;
+                const ack=await request("/api/fault/reset","channel="+n+"&confirm=1");
+                check(ack.ok===true&&ack.channel===n&&ack.fault===false&&ack.pwm===100,"Неочікувана відповідь ESP32");
+                const after=(await refreshState()).fans[n-1];
+                check(after?.available===true&&after.fault===false,"Поточний стан не підтверджує скидання");
+                out.textContent=name+" · аварію скинуто. Якщо причина лишилась, вона може повторитися."
+            }catch(e){
+                if(sent)try{await refreshState()}catch{}
+                out.textContent=name+" · "+(sent?"Скидання не підтверджено: ":"")+e.message
+            }
+        })
+    }finally{resetPending=false;updateButtons()}
+}
 async function command(cmd){return (await request("/api/meta",cmd)).trim()}
 async function state(){const s=(await command("META?")).split(" ");check(s.length===4&&s[0]==="META"&&s[1]==="STATE","Некоректна відповідь ESP32");const size=Number(s[2]),crc=Number(s[3]);check(integer(size,0,CAP)&&integer(crc,0,0xffffffff)&&Boolean(size)===Boolean(crc));return {size,crc}}
 async function download(st){
@@ -336,8 +417,12 @@ $("barLength").onchange=()=>edit(()=>{const item=geometry.strips[selected-1];ite
 for(const [id,k,key]of [["fanInstalled","fan","installedChannelMaskV1"],["argbInstalled","argb","installedArgbMaskV1"]])$(id).onchange=()=>edit(()=>{const bit=1<<(selected-1);meta.settings[key]=String($(id).checked?mask(k)|bit:mask(k)&~bit)});
 for(const [id,k]of [["fanName","FAN"],["argbName","ARGB"]])$(id).onchange=()=>edit(()=>{const name=$(id).value.trim();check(!/[\u0000-\u001f]/.test(name)&&Array.from(name).length<=32,"Некоректна назва");meta.settings["channelNames/"+k+"/"+selected]=name});
 $("caseFields").addEventListener("focusin",()=>editing=true);$("caseFields").addEventListener("focusout",()=>setTimeout(()=>{editing=$("caseFields").contains(document.activeElement)},0));
-$("dashTab").onclick=()=>{$("layoutPage").hidden=true;$("controls").hidden=false;$("dashTab").setAttribute("aria-pressed","true");$("caseTab").setAttribute("aria-pressed","false")};
-$("caseTab").onclick=()=>{$("layoutPage").hidden=false;$("controls").hidden=true;$("dashTab").setAttribute("aria-pressed","false");$("caseTab").setAttribute("aria-pressed","true");draw()};
+const sections=[["coolTab","coolPage"],["lightTab","lightPage"],["settingsTab","settingsPage"]];
+const settings=[["diagTab","diagPage"],["firmTab","firmPage"],["caseTab","layoutPage"]];
+function navigate(items,active){for(const [tab,page]of items){$(tab).setAttribute("aria-pressed",String(tab===active));$(page).hidden=tab!==active}}
+for(const [tab]of sections)$(tab).onclick=()=>{navigate(sections,tab);if(tab==="settingsTab"&&!$("layoutPage").hidden)draw()};
+for(const [tab]of settings)$(tab).onclick=()=>{navigate(settings,tab);if(tab==="caseTab")draw()};
+$("faultShortcut").onclick=()=>{navigate(sections,"settingsTab");navigate(settings,"diagTab");$("diagTab").focus()};
 $("createMeta").onclick=()=>run(async()=>{if(base!==0||meta)return;const st=await state();if(st.crc!==0){await readMetadata(true);return}accept(defaultMeta(),0);touch();await saveMetadata()});
 $("readMeta").onclick=()=>{if(dirty&&!confirm("Відкинути незбережену локальну чернетку і зчитати ESP32?"))return;run(async()=>{try{$("caseFields").inert=true;await readMetadata(true)}catch(e){report("Не вдалося зчитати: "+e.message)}finally{$("caseFields").inert=false}})};
 $("saveMeta").onclick=()=>run(saveMetadata);

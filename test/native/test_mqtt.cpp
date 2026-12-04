@@ -4,6 +4,61 @@
 #include "Arduino.h"
 #include "MqttBridge.h"
 
+static void testQualifiedCooling(MqttBridge& mqtt, FanController& fans, CoolingController& cooling) {
+    if (!fans.dcHardwareAvailable()) return;
+    constexpr uint8_t ch = 2;
+    const std::string fan = std::string(mqtt.baseTopic()) + "/fan/3";
+    auto command = [&](const char* suffix, const char* value) {
+        return mqtt.applyCommand((fan + suffix).c_str(), value, millis());
+    };
+    auto update = [&](uint8_t pulses) {
+        mock::pulse(board::kFanTachPins[ch], pulses);
+        mock::currentMs += 500;
+        cooling.setTemperature(ch, 450, millis());
+        fans.update(millis());
+        cooling.update(millis());
+    };
+    update(20);
+    update(20);
+    assert(cooling.startCalibration(ch, millis()));
+    assert(!command("/duty/set", "42") && !command("/rpm/set", "1200"));
+    assert(!command("/mode/set", "manual") && !command("/mode/set", "auto"));
+    for (unsigned i = 0; i < 200 && cooling.calibrationActive(); ++i) {
+        const uint8_t duty = fans.getPercent(ch);
+        update(duty >= 25 ? duty / 5 + 3 : 0);
+    }
+    assert(!cooling.calibrationActive() && cooling.hasCalibration(ch));
+    for (unsigned i = 0; i < 6; ++i) update(20); // allow post-calibration spinup to finish
+    const size_t writes = Preferences::writeCount();
+    for (const char* invalid : {"", "-1", "+1", " 1200", "1200rpm", "1200.0", "20001", "65536"})
+        assert(!command("/rpm/set", invalid));
+    assert(command("/rpm/set", "20000"));
+    assert(command("/rpm/set", "1200"));
+    assert(cooling.mode(ch) == CoolingController::Mode::FixedRpm);
+    assert(mqtt.rpmRequest(ch) == 1200 && mqtt.dutyRequest(ch) == -1);
+    update(17);
+    update(17);
+    assert(cooling.rpmTarget(ch) == 1200 && fans.getRpm(ch) != 1200);
+
+    assert(command("/duty/set", "42"));
+    assert(cooling.mode(ch) == CoolingController::Mode::Manual && fans.getPercent(ch) == 42);
+    assert(command("/mode/set", "manual") && fans.getPercent(ch) == 42);
+    assert(Preferences::writeCount() == writes);
+    cooling.setTemperature(ch, 1100, millis());
+    assert(command("/duty/set", "10") && fans.getPercent(ch) == 100);
+    assert(mqtt.dutyRequest(ch) == 10 && mqtt.rpmRequest(ch) == -1);
+    assert(command("/rpm/set", "1000"));
+    mock::currentMs += 500;
+    cooling.update(millis());
+    assert(fans.getPercent(ch) == 100);
+    assert(mqtt.rpmRequest(ch) == 1000);
+    const size_t afterFaultLog = Preferences::writeCount(); // normal safety history may persist
+    assert(command("/mode/set", "auto"));
+    assert(cooling.mode(ch) == CoolingController::Mode::Auto);
+    assert(mqtt.rpmRequest(ch) == -1 && mqtt.dutyRequest(ch) == -1);
+    assert(Preferences::writeCount() == afterFaultLog);
+}
+
 int main() {
     FanController fans;
     ArgbController lights;
@@ -26,14 +81,27 @@ int main() {
     afterReboot.printStatus(Serial);
     assert(Serial.out.find("HOST=127.0.0.1 PORT=1883 AUTH=1") != std::string::npos);
     const std::string base = afterReboot.baseTopic();
-    assert(!afterReboot.applyCommand((base+"/fan/1/set").c_str(), "50", 1000));
-    assert(!afterReboot.applyCommand((base+"/fan/1/power/set").c_str(), "OFF", 1000));
+    const bool dc = fans.dcHardwareAvailable();
+    assert(afterReboot.applyCommand((base+"/fan/1/set").c_str(), "50", 1000) == dc);
+    assert(afterReboot.applyCommand((base+"/fan/1/power/set").c_str(), "OFF", 1000) == dc);
+    assert(afterReboot.applyCommand((base+"/fan/1/mode/set").c_str(), "auto", 1000));
     assert(fans.getPercent(0) == 100 && cooling.mode(0) == CoolingController::Mode::Auto);
     assert(afterReboot.applyCommand((base+"/fan/1/set").c_str(), "100", 1000));
     assert(!afterReboot.applyCommand((base+"/fan/1/set").c_str(), "101", 1000));
     assert(!afterReboot.applyCommand((base+"/fan/1/set").c_str(), "-1", 1000));
     assert(!afterReboot.applyCommand((base+"/fan/9/set").c_str(), "100", 1000));
     assert(!afterReboot.applyCommand("esp32fan/untrusted/fan/1/set", "100", 1000));
+    assert(afterReboot.applyCommand((base+"/fan/1/duty/set").c_str(), "35", 1000) == dc);
+    assert(afterReboot.applyCommand((base+"/fan/1/duty/set").c_str(), "100", 1000));
+    assert(afterReboot.applyCommand((base+"/fan/1/mode/set").c_str(), "auto", 1000));
+    assert(afterReboot.applyCommand((base+"/fan/1/mode/set").c_str(), "manual", 1000));
+    assert(cooling.mode(0) == CoolingController::Mode::Manual && fans.getPercent(0) == 100);
+    assert(!afterReboot.applyCommand((base+"/fan/1/mode/set").c_str(), "calibration", 1000));
+    assert(!afterReboot.applyCommand((base+"/fan/1/mode/set").c_str(), "fixed_rpm", 1000));
+    for (const char* invalid : {"", "-1", "+1", " 10", "10 ", "10.0", "1e1", "101", "4294967296"})
+        assert(!afterReboot.applyCommand((base+"/fan/1/duty/set").c_str(), invalid, 1000));
+    assert(!afterReboot.applyCommand((base+"/fan/01/duty/set").c_str(), "100", 1000));
+    assert(!afterReboot.applyCommand((base+"/fan/1/rpm/set").c_str(), "1200", 1000)); // no TACH/calibration
     assert(!afterReboot.applyCommand((base+"/fan/1/temp/set").c_str(), "550", 1200));
     assert(cooling.temperature(0) == 0);
     assert(afterReboot.setExternalTemperatures(true));
@@ -54,6 +122,13 @@ int main() {
     assert(lights.getMode(1) == ArgbController::Mode::Solid);
     assert(!afterReboot.applyCommand((base+"/light/2/rgb/set").c_str(), "256,0,14", 1200));
     assert(afterReboot.applyCommand((base+"/light/2/set").c_str(), "OFF", 1200));
+    assert(afterReboot.applyCommand((base+"/light/2/mode/set").c_str(), "SOLID", 1200));
+    uint8_t r=0, g=0, b=0;
+    assert(lights.solidColor(1, r, g, b) && r == 255 && g == 0 && b == 14);
+    assert(lights.getMode(1) == ArgbController::Mode::Solid);
+    assert(!afterReboot.applyCommand((base+"/light/2/mode/set").c_str(), "EXTERNAL", 1200));
+    assert(!afterReboot.applyCommand((base+"/light/2/mode/set").c_str(), "SOLID ", 1200));
+    assert(afterReboot.applyCommand((base+"/light/2/mode/set").c_str(), "OFF", 1200));
     // MQTT reactive slots accept only bounded nonnegative data and never
     // change cooling or 12V outputs. Same slots as USB RVAL.
     assert(afterReboot.applyCommand((base+"/reactive/3/set").c_str(), "883", 2000));
@@ -153,5 +228,6 @@ int main() {
     assert(Preferences::writeCount() == beforeTxWrites + 1);
     assert(persisted.setDiscovery(false));
     assert(Preferences::writeCount() == beforeTxWrites + 1);
+    testQualifiedCooling(persisted, fans, cooling);
     std::cout << "PASS: MQTT NVS, fan interlock, temp and ARGB routing\n";
 }

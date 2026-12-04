@@ -35,7 +35,7 @@ until the existing 10 s stale-data safety threshold expires, then 100% duty.
 
 **v8.1 MQTT temperature safety:** Remote `temp/set` and `temp2/set` are **disabled by default**, and are enabled only from the Windows ESP32 → MQTT checkbox (or `MQTT TEMP ON`). Even then they can update a channel only after its USB/local temperature has gone stale (10 s). Fresh USB and DS18B20 readings have priority and preempt MQTT. The setting is persisted separately in ESP NVS and reported as `TEMP_ALLOW` in `MQTT CONFIG?`.
 
-Turning Home Assistant Discovery off now publishes empty retained payloads for all 8 fan, RPM and ARGB entities plus optional PC entities when MQTT remains connected. The pending cleanup is retried on MQTT reconnect; disabling MQTT or Wi-Fi prevents immediate broker cleanup.
+Turning Home Assistant Discovery off publishes empty retained payloads for its entities, including the per-channel mode and speed controls, when MQTT remains connected. The pending cleanup is retried on MQTT reconnect; disabling MQTT or Wi-Fi prevents immediate broker cleanup.
 
 **Security:** this is **unencrypted MQTT**. Use only on a trusted local LAN,
 with an authenticated broker and ACL restricting device-specific topics. Do
@@ -52,23 +52,45 @@ Each fan channel is 1–8:
 | `fan/1/pct` | state (retained) | applied PWM, 0–100 |
 | `fan/1/rpm` | state | measured RPM, 0 if unavailable |
 | `fan/1/state` | state | `ON`, `OFF` |
-| `fan/1/mode` | state | `auto`, `manual` |
+| `fan/1/mode` | state | `auto`, `manual` (duty), `fixed_rpm`, `calibration` |
+| `fan/1/duty/request` | state (retained) | last accepted duty request through the bridge, or `None` |
+| `fan/1/rpm/request` | state (retained) | last accepted fixed-RPM request through the bridge, or `None` |
 | `fan/1/fault` | state | `ON`, `OFF` |
 | `fan/1/temp` | state | latest temperature, Celsius |
-| `fan/1/set` | command | percentage 0–100 |
+| `fan/1/duty/set` or legacy `fan/1/set` | command | integer 0–100; selects manual duty |
+| `fan/1/rpm/set` | command | integer 0–20000; selects fixed RPM |
 | `fan/1/power/set` | command | `ON` (100) or `OFF` (0) |
-| `fan/1/mode/set` | command | `auto` |
+| `fan/1/mode/set` | command | `auto` or `manual`; entering manual without a duty request starts at 100% |
 | `fan/1/temp/set` | command | integer 0–1250, deci-Celsius |
 | `fan/1/temp2/set` | command | integer 0–1250, deci-Celsius |
 | `light/1/set` | command | `OFF`, `ON`, `RAINBOW` |
 | `light/1/rgb/set` | command | `R,G,B` (0–255 each) |
+| `light/1/mode` | state (retained) | `OFF`, `SOLID`, `RAINBOW`, `EFFECT`, `REACTIVE`, `AUDIO`, `EXTERNAL` |
+| `light/1/mode/set` | command | `OFF`, `SOLID`, `RAINBOW`, `EFFECT`, `REACTIVE`, `AUDIO`; `SOLID` uses the current stored-in-RAM color |
 | `availability` | state | `online`, `offline` (Last Will) |
 
 At startup/reconnect ESP automatically publishes **Home Assistant MQTT Discovery**
-for eight fans, eight RPM sensors and eight basic RGB light entities. With HA's
-MQTT integration enabled, they should appear under one `ESP32-S3 Fan/ARGB`
-device. The broker must accept retained discovery messages and the `homeassistant/`
-topic prefix. Fan power modes are not forceable through discovery.
+for fans, RPM sensors and RGB lights, plus **Cooling Mode** and **Lighting Mode**
+selectors for enabled channels. The cooling selector offers `auto` and `manual`;
+enter fixed RPM with the separate **MQTT RPM Request** number on qualified
+channels. **MQTT Duty Request** is offered where partial PWM is supported. The
+selectors show unknown when the current mode isn't selectable, such as external
+lighting or local calibration. With HA's MQTT integration enabled, these entities
+appear under the same `ESP32-S3 Fan/ARGB` device. The broker must accept retained
+discovery messages and the `homeassistant/` topic prefix.
+
+Compare `fan/N/pct` and `fan/N/rpm` (applied PWM and measured TACH) with the
+request topics; the firmware can override the request for safety. `None` means
+no accepted bridge request for that mode. These RAM-only requests are not a
+readback of a later USB change. Fixed RPM requires DC qualification, a calibrated
+fan and reliable TACH. The requested RPM isn't guaranteed to be reachable. Mode
+and speed commands never change GPIO, curves or calibration settings.
+
+Publish commands with **QoS 0 and retain disabled**. The device rejects retained
+replays on subscription/reconnect and drops queued commands from an earlier
+connection. MQTT 3.1.1 clears the retain flag when forwarding a new publish to
+an already-subscribed client, so a live command from a misconfigured publisher
+can still act once. Restrict write access to trusted publishers.
 
 **Critical safety:** ALL setpoint and power commands pass through the same
 `CoolingController` validation as USB Serial. As shipped with

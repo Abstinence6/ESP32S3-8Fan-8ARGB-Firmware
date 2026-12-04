@@ -84,11 +84,13 @@ g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
 "$out"
 
 # MQTT command routing and safe NVS configuration (no ESP hardware needed).
-g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
-  test/native/mock/Arduino.cpp src/FanController.cpp src/ArgbController.cpp \
-  src/CoolingController.cpp src/NetworkRgbBridge.cpp src/MqttBridge.cpp src/PcPowerController.cpp \
-  test/native/test_mqtt.cpp -o "$out"
-"$out"
+for validated in 0 1; do
+  g++ -std=c++17 -Wall -Wextra -Werror -DFAN_DC_PWM_VALIDATED="$validated" -Itest/native/mock -Iinclude \
+    test/native/mock/Arduino.cpp src/FanController.cpp src/ArgbController.cpp \
+    src/CoolingController.cpp src/NetworkRgbBridge.cpp src/MqttBridge.cpp src/PcPowerController.cpp \
+    test/native/test_mqtt.cpp -o "$out"
+  "$out"
+done
 
 # Master HA switches: test qualified and locked DC builds independently.
 for validated in 0 1; do

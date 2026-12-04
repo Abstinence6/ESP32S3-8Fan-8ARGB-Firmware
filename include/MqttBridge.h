@@ -45,6 +45,9 @@ public:
     const char* baseTopic() const { return baseTopic_; }
     // Pure (hardware-independent) MQTT command routing for native safety tests.
     bool applyCommand(const char* topic, const char* payload, uint32_t nowMs);
+    // Last accepted request via this bridge, not an applied output or USB setpoint.
+    int dutyRequest(uint8_t ch) const;
+    int rpmRequest(uint8_t ch) const;
 private:
     struct Settings {
         uint32_t magic;
@@ -70,6 +73,8 @@ private:
     void publishStatus(uint8_t ch);
     void publishDiscovery();
     void removeDiscovery(uint8_t channel);
+    void publishControlDiscovery(uint8_t channel, bool remove);
+    bool applyDuty(uint8_t ch, uint8_t value);
     void configureTransport();
     bool publish(const char* topic, const char* payload, bool retained);
     CoolingController& cooling_;
@@ -94,12 +99,14 @@ private:
     bool discoveryEnabled_ = true;
     bool externalTemperaturesEnabled_ = false;
     bool storageHealthy_ = true;
+    struct FanRequest { int16_t duty = -1, rpm = -1; };
+    FanRequest fanRequests_[board::kChannelCount] = {};
     Settings staged_ = {};
     bool stagedDiscovery_ = true;
     bool stagedTemperatures_ = false;
     bool transactionActive_ = false;
     uint32_t transactionStartMs_ = 0;
-    // 0..20: pending retained-entity deletion, 255: complete.
+    // Index of the next retained-entity deletion batch; 255 means none pending.
     uint8_t discoveryCleanupStep_ = 255;
 #if defined(ARDUINO_ARCH_ESP32)
     mqttio::Transport transport_;

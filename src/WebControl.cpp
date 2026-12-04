@@ -3,6 +3,7 @@
 #if FANARGB_LAN_OTA
 #include "FirmwareBuild.h"
 #include "PinMapSettings.h"
+#include "WebFaultReset.h"
 #include <sys/socket.h>
 #include <errno.h>
 #include <stdio.h>
@@ -77,7 +78,7 @@ void Service::state(FanController& fans,CoolingController& cooling,ArgbControlle
         char rpm[16]="null",temp[16]="null";
         if(fans.tachReliable(ch))snprintf(rpm,sizeof(rpm),"%lu",static_cast<unsigned long>(fans.getRpm(ch)));
         if(cooling.temperatureFresh(ch,now))snprintf(temp,sizeof(temp),"%u",static_cast<unsigned>(cooling.temperature(ch)));
-        ok=append(response_,sizeof(response_),used,"%s{\"available\":%s,\"pwm\":%u,\"rpm\":%s,\"temp\":%s,\"mode\":\"%s\",\"fault\":%s}",ch?",":"",pinmap::fanEnabled(ch)?"true":"false",static_cast<unsigned>(cooling.appliedPwm(ch)),rpm,temp,fanMode(cooling.mode(ch)),cooling.faulted(ch)?"true":"false");
+        ok=append(response_,sizeof(response_),used,"%s{\"available\":%s,\"pwm\":%u,\"rpm\":%s,\"temp\":%s,\"mode\":\"%s\",\"fault\":%s,\"resetAllowed\":%s}",ch?",":"",pinmap::fanEnabled(ch)?"true":"false",static_cast<unsigned>(cooling.appliedPwm(ch)),rpm,temp,fanMode(cooling.mode(ch)),cooling.faulted(ch)?"true":"false",faultResetEligibility(fans,cooling,ch)==FaultResetResult::Cleared?"true":"false");
     }
     ok=ok&&append(response_,sizeof(response_),used,"],\"lights\":[");
     for(uint8_t ch=0;ch<board::kChannelCount&&ok;++ch)
@@ -86,6 +87,11 @@ void Service::state(FanController& fans,CoolingController& cooling,ArgbControlle
     for(uint8_t slot=1;slot<=board::kChannelCount&&ok;++slot){
         const auto& g=leds.group(slot);
         ok=append(response_,sizeof(response_),used,"%s{\"configured\":%s,\"mask\":%u,\"pattern\":%u,\"brightness\":%u,\"speed\":%u}",slot>1?",":"",argbeffects::validGroup(g)?"true":"false",static_cast<unsigned>(leds.groupActiveMask(slot)),static_cast<unsigned>(g.scene.pattern),static_cast<unsigned>(g.scene.brightness),static_cast<unsigned>(g.scene.speed));
+    }
+    ok=ok&&append(response_,sizeof(response_),used,"],\"faultHistory\":[");
+    for(uint8_t i=0;i<cooling.faultCount()&&ok;++i){
+        const auto f=cooling.faultAt(i);
+        ok=append(response_,sizeof(response_),used,"%s{\"channel\":%u,\"code\":%u,\"uptime\":%lu}",i?",":"",static_cast<unsigned>(f.channel),static_cast<unsigned>(f.code),static_cast<unsigned long>(f.uptimeSeconds));
     }
     ok=ok&&append(response_,sizeof(response_),used,"]}");
     reply(ok?"200 OK":"500 Internal Server Error",ok?response_:"{\"error\":\"state\"}","application/json");
@@ -119,6 +125,22 @@ void Service::poll(FanController& fans,CoolingController& cooling,ArgbController
         case Request::Pending:return;
         case Request::Page:reply("200 OK",kPage,"text/html; charset=utf-8");return;
         case Request::State:state(fans,cooling,leds,now);return;
+        case Request::FaultReset:{
+            const char* error=nullptr;
+            switch(resetFanFault(fans,cooling,action.channel)){
+                case FaultResetResult::Unavailable:error="unavailable";break;
+                case FaultResetResult::NotFaulted:error="not_faulted";break;
+                case FaultResetResult::Blocked:error="blocked";break;
+                case FaultResetResult::Unconfirmed:error="unconfirmed";break;
+                case FaultResetResult::Cleared:break;
+            }
+            if(error){
+                snprintf(response_,sizeof(response_),"{\"error\":\"%s\"}",error);
+                reply("409 Conflict",response_,"application/json");return;
+            }
+            snprintf(response_,sizeof(response_),"{\"ok\":true,\"channel\":%u,\"fault\":false,\"pwm\":100}",static_cast<unsigned>(action.channel));
+            reply("200 OK",response_,"application/json");return;
+        }
         case Request::Action:{
             char topic[96];const int n=snprintf(topic,sizeof(topic),"%s/%s",mqtt.baseTopic(),action.topic);
             const bool ok=n>0&&static_cast<size_t>(n)<sizeof(topic)&&mqtt.applyCommand(topic,action.payload,now);

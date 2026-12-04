@@ -12,6 +12,11 @@
 namespace {
 constexpr uint32_t kMagic = 0x4D515435UL; // MQT5 (legacy settings)
 constexpr uint32_t kSnapshotMagic = 0x4D515436UL; // MQT6, one-record settings
+constexpr unsigned kMaxFixedRpm = 20000;
+#if defined(ARDUINO_ARCH_ESP32)
+constexpr uint8_t kControlDiscoveryStart = 21;
+constexpr uint8_t kDiscoverySteps = kControlDiscoveryStart + board::kChannelCount;
+#endif
 bool parseUInt(const char* s, unsigned max, unsigned& value) {
     if (!s || !*s) return false;
     unsigned n = 0;
@@ -292,6 +297,21 @@ void MqttBridge::printStatus(Stream& serial) {
     serial.print(F(" TOPIC=")); serial.println(baseTopic_);
 }
 
+int MqttBridge::dutyRequest(uint8_t ch) const {
+    return ch < board::kChannelCount && cooling_.mode(ch) == CoolingController::Mode::Manual
+        ? fanRequests_[ch].duty : -1;
+}
+int MqttBridge::rpmRequest(uint8_t ch) const {
+    return ch < board::kChannelCount && cooling_.mode(ch) == CoolingController::Mode::FixedRpm
+        ? fanRequests_[ch].rpm : -1;
+}
+bool MqttBridge::applyDuty(uint8_t ch, uint8_t value) {
+    if (!cooling_.setManual(ch, value)) return false;
+    fanRequests_[ch].duty = value;
+    fanRequests_[ch].rpm = -1;
+    return true;
+}
+
 bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t nowMs) {
     if (!topic || !payload) return false;
     const size_t prefix = strlen(baseTopic_);
@@ -317,14 +337,30 @@ bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t n
         number = static_cast<unsigned>(*p - '1');
         suffix = p + 2;
         unsigned value = 0;
-        if (!strcmp(suffix, "set") && parseUInt(payload, 100, value))
-            return cooling_.setManual(number, static_cast<uint8_t>(value));
-        if (!strcmp(suffix, "power/set")) {
-            if (!strcmp(payload, "ON")) return cooling_.setManual(number, 100);
-            if (!strcmp(payload, "OFF")) return cooling_.setManual(number, 0);
+        if ((!strcmp(suffix, "set") || !strcmp(suffix, "duty/set")) && parseUInt(payload, 100, value))
+            return applyDuty(number, static_cast<uint8_t>(value));
+        if (!strcmp(suffix, "rpm/set")) {
+            if (!parseUInt(payload, kMaxFixedRpm, value) ||
+                !cooling_.setFixedRpm(number, static_cast<uint16_t>(value))) return false;
+            fanRequests_[number].rpm = static_cast<int16_t>(value);
+            fanRequests_[number].duty = -1;
+            return true;
         }
-        if (!strcmp(suffix, "mode/set") && !strcmp(payload, "auto"))
-            return cooling_.setAuto(number);
+        if (!strcmp(suffix, "power/set")) {
+            if (!strcmp(payload, "ON")) return applyDuty(number, 100);
+            if (!strcmp(payload, "OFF")) return applyDuty(number, 0);
+        }
+        if (!strcmp(suffix, "mode/set")) {
+            if (!strcmp(payload, "auto")) {
+                if (!cooling_.setAuto(number)) return false;
+                fanRequests_[number] = {};
+                return true;
+            }
+            if (!strcmp(payload, "manual"))
+                return cooling_.mode(number) == CoolingController::Mode::Manual ||
+                    applyDuty(number, 100);
+            return false;
+        }
         if (externalTemperaturesEnabled_ &&
             (!strcmp(suffix, "temp/set") || !strcmp(suffix, "temp2/set")) &&
             parseUInt(payload, 1250, value))
@@ -398,12 +434,17 @@ bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t n
                 return leds_.setRainbow(number);
             return false;
         }
-        if (!strcmp(suffix, "effect/set")) {
+        if (!strcmp(suffix, "mode/set") || !strcmp(suffix, "effect/set")) {
             if (!strcmp(payload,"OFF")) return leds_.setOff(number);
             if (!strcmp(payload,"RAINBOW")) return leds_.setRainbow(number);
             if (!strcmp(payload,"EFFECT")) return leds_.startEffect(number);
             if (!strcmp(payload,"REACTIVE")) return leds_.startReactive(number);
             if (!strcmp(payload,"AUDIO")) return leds_.startAudio(number);
+            if (!strcmp(suffix, "mode/set")) {
+                uint8_t r=0, g=0, b=0;
+                return !strcmp(payload, "SOLID") && leds_.solidColor(number, r, g, b) &&
+                    leds_.setSolid(number, r, g, b);
+            }
             unsigned value=0;
             uint8_t pattern=argbeffects::patternId(payload);
             if(!pattern&&parseUInt(payload,argbeffects::kPatternCount,value))pattern=value;
@@ -471,7 +512,20 @@ void MqttBridge::publishStatus(uint8_t ch) {
     snprintf(payload, sizeof(payload), "%lu", static_cast<unsigned long>(fans_.getRpm(ch)));
     publish(topic, payload, true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/mode", baseTopic_, idx);
-    publish(topic, cooling_.mode(ch) == CoolingController::Mode::Auto ? "auto" : "manual", true);
+    switch (cooling_.mode(ch)) {
+        case CoolingController::Mode::Auto: publish(topic, "auto", true); break;
+        case CoolingController::Mode::Manual: publish(topic, "manual", true); break;
+        case CoolingController::Mode::Calibration: publish(topic, "calibration", true); break;
+        case CoolingController::Mode::FixedRpm: publish(topic, "fixed_rpm", true); break;
+    }
+    snprintf(topic, sizeof(topic), "%s/fan/%u/duty/request", baseTopic_, idx);
+    const int duty = dutyRequest(ch);
+    if (duty >= 0) snprintf(payload, sizeof(payload), "%d", duty);
+    publish(topic, duty >= 0 ? payload : "None", true);
+    snprintf(topic, sizeof(topic), "%s/fan/%u/rpm/request", baseTopic_, idx);
+    const int rpm = rpmRequest(ch);
+    if (rpm >= 0) snprintf(payload, sizeof(payload), "%d", rpm);
+    publish(topic, rpm >= 0 ? payload : "None", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/fault", baseTopic_, idx);
     publish(topic, cooling_.faulted(ch) ? "ON" : "OFF", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/temp", baseTopic_, idx);
@@ -521,9 +575,68 @@ void MqttBridge::publishStatus(uint8_t ch) {
 #endif
 }
 
+void MqttBridge::publishControlDiscovery(uint8_t ch, bool remove) {
+#if defined(ARDUINO_ARCH_ESP32)
+    const unsigned idx = static_cast<unsigned>(ch + 1);
+    const char* id = strchr(baseTopic_, '/');
+    id = id ? id + 1 : "esp32s3";
+    const bool fan = pinmap::fanEnabled(ch);
+    const bool duty = fans_.canControl(ch, 50);
+    struct Control {
+        const char* domain;
+        const char* key;
+        const char* name;
+        const char* kind;
+        const char* state;
+        const char* command;
+        const char* options;
+        unsigned maximum;
+        const char* unit;
+        bool enabled;
+    };
+    const Control controls[] = {
+        {"select", "cooling_mode", "Cooling Mode", "fan", "mode", "mode", "[\"auto\",\"manual\"]", 0, "", fan},
+        {"select", "lighting_mode", "Lighting Mode", "light", "mode", "mode", "[\"OFF\",\"SOLID\",\"RAINBOW\",\"EFFECT\",\"REACTIVE\",\"AUDIO\"]", 0, "", pinmap::argbEnabled(ch)},
+        {"number", "duty_request", "MQTT Duty Request", "fan", "duty/request", "duty", nullptr, 100, "%", duty},
+        {"number", "rpm_request", "MQTT RPM Request", "fan", "rpm/request", "rpm", nullptr, kMaxFixedRpm, "rpm", duty && fans_.hasRpmFeedback(ch)},
+    };
+    for (const auto& control : controls) {
+        char topic[120], payload[760], detail[250];
+        snprintf(topic, sizeof(topic), "homeassistant/%s/%s_ch%u_%s/config", control.domain, id, idx, control.key);
+        if (remove || !control.enabled) {
+            publish(topic, "", true);
+            continue;
+        }
+        if (control.options) {
+            snprintf(detail, sizeof(detail), "\"options\":%s,\"value_template\":\"{{ value if value in %s else 'None' }}\",",
+                     control.options, control.kind[0] == 'f' ? "['auto','manual']"
+                         : "['OFF','SOLID','RAINBOW','EFFECT','REACTIVE','AUDIO']");
+        } else {
+            snprintf(detail, sizeof(detail), "\"min\":0,\"max\":%u,\"step\":1,\"mode\":\"box\","
+                     "\"unit_of_measurement\":\"%s\",\"payload_reset\":\"None\",",
+                     control.maximum, control.unit);
+        }
+        snprintf(payload, sizeof(payload),
+            "{\"name\":\"%s %u\",\"unique_id\":\"%s_ch%u_%s\","
+            "\"command_topic\":\"%s/%s/%u/%s/set\",\"state_topic\":\"%s/%s/%u/%s\","
+            "%s\"qos\":0,\"retain\":false,\"availability_topic\":\"%s/availability\","
+            "\"device\":{\"identifiers\":[\"%s\"]}}",
+            control.name, idx, id, idx, control.key, baseTopic_, control.kind, idx, control.command,
+            baseTopic_, control.kind, idx, control.state, detail, baseTopic_, id);
+        publish(topic, payload, true);
+    }
+#else
+    (void)ch; (void)remove;
+#endif
+}
+
 void MqttBridge::removeDiscovery(uint8_t channel) {
 #if defined(ARDUINO_ARCH_ESP32)
-    if (!connected() || channel > 20U) return;
+    if (!connected() || channel >= kDiscoverySteps) return;
+    if (channel >= kControlDiscoveryStart) {
+        publishControlDiscovery(channel - kControlDiscoveryStart, true);
+        return;
+    }
     const char* id = strchr(baseTopic_, '/');
     id = id ? id + 1 : "esp32s3";
     char topic[120];
@@ -571,6 +684,11 @@ void MqttBridge::removeDiscovery(uint8_t channel) {
 }
 void MqttBridge::publishDiscovery() {
 #if defined(ARDUINO_ARCH_ESP32)
+    if (discoveryStep_ >= kControlDiscoveryStart) {
+        if (discoveryStep_ < kDiscoverySteps)
+            publishControlDiscovery(discoveryStep_++ - kControlDiscoveryStart, false);
+        return;
+    }
     char topic[120], payload[1400];
     static constexpr char options[]="[\"Off\",\"Gradient\",\"Wave\",\"Breathe\",\"Chase\",\"Comet\",\"Scanner\",\"Rainbow drift\",\"Plasma\",\"Fire\",\"Sparkle\",\"Rain\",\"Gradient flow\",\"Ripple\",\"Starfield\",\"Color wipe\",\"Lava\",\"Aurora\",\"Noise\",\"Dual comet\",\"Collision\",\"Pulse train\",\"Color bands\",\"Theater chase\",\"Twinkle fade\",\"Fireflies\",\"Meteor shower\",\"Ocean\",\"Neon trail\",\"Color shift\",\"Interference\"]";
     static constexpr char lightOptions[]="[\"RAINBOW\",\"REACTIVE\",\"AUDIO\",\"EFFECT\",\"Gradient\",\"Wave\",\"Breathe\",\"Chase\",\"Comet\",\"Scanner\",\"Rainbow drift\",\"Plasma\",\"Fire\",\"Sparkle\",\"Rain\",\"Gradient flow\",\"Ripple\",\"Starfield\",\"Color wipe\",\"Lava\",\"Aurora\",\"Noise\",\"Dual comet\",\"Collision\",\"Pulse train\",\"Color bands\",\"Theater chase\",\"Twinkle fade\",\"Fireflies\",\"Meteor shower\",\"Ocean\",\"Neon trail\",\"Color shift\",\"Interference\"]";
@@ -692,6 +810,7 @@ void MqttBridge::publishDiscovery() {
             "\"state_topic\":\"%s/fan/%u/state\","
             "\"percentage_command_topic\":\"%s/fan/%u/set\","
             "\"percentage_state_topic\":\"%s/fan/%u/pct\","
+            "\"retain\":false,"
             "\"availability_topic\":\"%s/availability\","
             "\"device\":{\"identifiers\":[\"%s\"],\"name\":\"ESP32-S3 Fan/ARGB %s\",\"manufacturer\":\"DIY\"}}",
             i, id, i, baseTopic_, i, baseTopic_, i,
@@ -762,13 +881,13 @@ void MqttBridge::update(uint32_t nowMs) {
     }
     // Retry retained discovery under queue pressure; periodic status is replaceable.
     if (nowMs - lastDiscoveryMs_ >= 300U) {
-        if (!discoveryEnabled_ && discoveryCleanupStep_ <= 20U) {
+        if (!discoveryEnabled_ && discoveryCleanupStep_ < kDiscoverySteps) {
             lastDiscoveryMs_ = nowMs;
             batchAccepted_ = true;
             removeDiscovery(discoveryCleanupStep_);
             if (batchAccepted_) ++discoveryCleanupStep_;
         } else if (discoveryEnabled_ &&
-            discoveryStep_ < 21U) {
+            discoveryStep_ < kDiscoverySteps) {
             lastDiscoveryMs_ = nowMs;
             const uint8_t before = discoveryStep_;
             batchAccepted_ = true;

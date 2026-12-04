@@ -21,7 +21,7 @@ struct Publication {
     char topic[120] = {}, payload[1400] = {};
 };
 struct Command {
-    uint32_t generation = 0, receivedMs = 0;
+    uint32_t generation = 0, connection = 0, receivedMs = 0;
     char topic[120] = {}, payload[48] = {};
 };
 template<class Broker> class Worker;
@@ -65,7 +65,8 @@ public:
     bool command(Command& result, uint32_t now) {
         for (unsigned n = 0; n < 8 && incoming_.pop(result); ++n) {
             if (result.generation == generation_.load(std::memory_order_acquire) &&
-                connected() && static_cast<uint32_t>(now - result.receivedMs) <= 1000U)
+                connected() && result.connection == connectionSerial() &&
+                static_cast<uint32_t>(now - result.receivedMs) <= 1000U)
                 return true;
         }
         return false;
@@ -94,11 +95,15 @@ private:
 template<class Broker> class Worker {
 public:
     Worker(Mailbox& box, Broker& broker) : box_(box), broker_(broker) {}
-    void receive(const char* topic, const uint8_t* bytes, unsigned length, uint32_t now) {
-        if (!current() || !topic || !bytes || !length || length >= sizeof(Command::payload) ||
+    void receive(const char* topic, const uint8_t* bytes, unsigned length, uint32_t now, int header) {
+        // A live QoS 0 PUBLISH has no flags. In particular, don't act on the
+        // broker's retained replay when subscribing/reconnecting.
+        if (header != 0x30 || !current() || !box_.connected() || !topic || !bytes ||
+            !length || length >= sizeof(Command::payload) ||
             std::strlen(topic) >= sizeof(Command::topic) || std::memchr(bytes, 0, length)) return;
         Command command;
         command.generation = config_.generation;
+        command.connection = box_.connectionSerial();
         command.receivedMs = now;
         std::strcpy(command.topic, topic);
         std::memcpy(command.payload, bytes, length);
@@ -133,8 +138,9 @@ public:
             std::snprintf(topic, sizeof(topic), "%s/availability", config_.value.base);
             if (!broker_.publish(topic, "online", true) || !current()) { fail(); return; }
             for (const char* suffix : {
-                    "fan/+/set", "fan/+/power/set", "fan/+/mode/set", "fan/+/temp/set", "fan/+/temp2/set",
-                    "light/+/set", "light/+/rgb/set", "light/+/effect/set", "light/+/brightness/set",
+                    "fan/+/set", "fan/+/power/set", "fan/+/mode/set", "fan/+/duty/set", "fan/+/rpm/set",
+                    "fan/+/temp/set", "fan/+/temp2/set", "light/+/set", "light/+/mode/set",
+                    "light/+/rgb/set", "light/+/effect/set", "light/+/brightness/set",
                     "group/+/set", "group/+/effect/set", "group/+/brightness/set", "group/+/speed/set",
                     "all/argb/set", "all/fans/set", "reactive/+/set", "pc/set", "profile/set", "audio/set"}) {
                 if (!current()) { fail(); return; }

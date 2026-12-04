@@ -16,7 +16,7 @@ struct Broker {
     uint32_t now = 0;
     std::mutex mutex;
     std::condition_variable cv;
-    std::vector<std::string> sent;
+    std::vector<std::string> sent, subscriptions;
     uint32_t nowMs() const { return now; }
     bool connected() const { return up; }
     void disconnect() { up = false; }
@@ -33,7 +33,7 @@ struct Broker {
         sent.emplace_back(std::string(topic) + "=" + payload);
         return true;
     }
-    bool subscribe(const char*) { return true; }
+    bool subscribe(const char* topic) { subscriptions.emplace_back(topic); return true; }
     bool loop() { return up; }
 };
 mqttio::Config configured() {
@@ -75,6 +75,12 @@ int main() {
     step(2);
     assert(box.connected());
     assert(broker.sent.front() == "esp32fan/test/availability=online");
+    for (const std::string topic : {"fan/+/duty/set", "fan/+/rpm/set", "light/+/mode/set"}) {
+        bool found = false;
+        for (const auto& subscribed : broker.subscriptions)
+            found |= subscribed == "esp32fan/test/" + topic;
+        assert(found);
+    }
     size_t accepted = 0;
     while (box.publish("esp32fan/test/fan/1/pct", "42", true, 3)) ++accepted;
     assert(accepted > 0 && accepted < 100);
@@ -83,16 +89,22 @@ int main() {
     assert(broker.sent.back() == "esp32fan/test/fan/1/pct=42");
 
     // The main thread alone consumes commands, with generation and age guards.
-    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("42"), 2, 10);
+    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("42"), 2, 10, 0x30);
     mqttio::Command command{};
     assert(box.command(command, 11));
     assert(std::strcmp(command.payload, "42") == 0 && command.receivedMs == 10);
-    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("99"), 2, 12);
+    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("99"), 2, 12, 0x30);
     assert(!box.command(command, 1013)); // delayed temperature/control commands expire
     const uint8_t hidden[] = {'4', '2', 0, '9'};
-    worker.receive("esp32fan/test/fan/1/set", hidden, sizeof(hidden), 1014);
+    worker.receive("esp32fan/test/fan/1/set", hidden, sizeof(hidden), 1014, 0x30);
     assert(!box.command(command, 1014));
-    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("99"), 2, 1020);
+    for (uint8_t header : {0x31, 0x38, 0x20}) { // retained, duplicate or not a PUBLISH
+        worker.receive("esp32fan/test/fan/1/duty/set", reinterpret_cast<const uint8_t*>("19"), 2, 1014, header);
+        assert(!box.command(command, 1014));
+    }
+    worker.receive("esp32fan/test/fan/1/rpm/set", reinterpret_cast<const uint8_t*>("1200"), 4, 1015, 0x30);
+    assert(box.command(command, 1015));
+    worker.receive("esp32fan/test/fan/1/set", reinterpret_cast<const uint8_t*>("99"), 2, 1020, 0x30);
     box.publish("esp32fan/test/fan/1/pct", "99", true, 1020);
     cfg.port = 1884;
     box.configure(cfg);
@@ -124,11 +136,18 @@ int main() {
     assert(!box.connected());
     step(11033);
     assert(box.connected());
+    // A remote disconnect followed by an immediate reconnect may leave a
+    // still-fresh command from the old session in the control mailbox.
+    worker.receive("esp32fan/test/fan/1/duty/set", reinterpret_cast<const uint8_t*>("41"), 2, 21032, 0x30);
+    broker.up = false;
+    step(21033);
+    assert(box.connected());
+    assert(!box.command(command, 21034)); // only 2 ms old, but different connection
     // Retained HA entity definitions must survive transport delay. Periodic
     // telemetry may expire, but silently expiring discovery loses entities.
-    assert(box.publish("homeassistant/fan/test_f1/config", "entity", true, 11034, 0));
-    assert(box.publish("esp32fan/test/fan/1/pct", "stale", true, 11034));
-    step(14035);
+    assert(box.publish("homeassistant/fan/test_f1/config", "entity", true, 21034, 0));
+    assert(box.publish("esp32fan/test/fan/1/pct", "stale", true, 21034));
+    step(24035);
     assert(broker.sent.back() == "homeassistant/fan/test_f1/config=entity");
     std::cout << "MQTT worker stall, bounded queues, stale work and reconnect tests passed\n";
 }

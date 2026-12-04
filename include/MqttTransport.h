@@ -18,6 +18,26 @@ public:
     }
     Mailbox& mailbox() { return box_; }
 private:
+    // PubSubClient 2.8 doesn't expose PUBLISH flags to its callback. Its loop
+    // reads at most one packet, byte by byte, starting with the fixed header.
+    // Capture that byte at the socket read (not a peek that can miss arrivals).
+    class HeaderClient : public WiFiClient {
+    public:
+        void arm() { header_ = -1; capture_ = true; }
+        int header() const { return header_; }
+        using WiFiClient::read;
+        int read() override {
+            const int value = WiFiClient::read();
+            if (capture_) {
+                header_ = value;
+                capture_ = false;
+            }
+            return value;
+        }
+    private:
+        int header_ = -1;
+        bool capture_ = false;
+    };
     class Broker {
     public:
         Broker() : mqtt_(tcp_) {}
@@ -25,8 +45,8 @@ private:
             if (!mqtt_.setBufferSize(1536)) return false;
             mqtt_.setKeepAlive(15);
             mqtt_.setSocketTimeout(1);
-            mqtt_.setCallback([&worker](char* topic, uint8_t* payload, unsigned bytes) {
-                worker.receive(topic, payload, bytes, millis());
+            mqtt_.setCallback([this, &worker](char* topic, uint8_t* payload, unsigned bytes) {
+                worker.receive(topic, payload, bytes, millis(), tcp_.header());
             });
             return true;
         }
@@ -47,10 +67,10 @@ private:
         bool publish(const char* topic, const char* payload, bool retained) {
             return mqtt_.publish(topic, payload, retained);
         }
-        bool subscribe(const char* topic) { return mqtt_.subscribe(topic); }
-        bool loop() { return mqtt_.loop(); }
+        bool subscribe(const char* topic) { return mqtt_.subscribe(topic, 0); }
+        bool loop() { tcp_.arm(); return mqtt_.loop(); }
     private:
-        WiFiClient tcp_;
+        HeaderClient tcp_;
         PubSubClient mqtt_;
         char host_[64] = {};
     };
