@@ -45,7 +45,7 @@ public:
     const char* baseTopic() const { return baseTopic_; }
     // Pure (hardware-independent) MQTT command routing for native safety tests.
     bool applyCommand(const char* topic, const char* payload, uint32_t nowMs);
-    // Last accepted request via this bridge, not an applied output or USB setpoint.
+    // Current controller setpoints, regardless of the command transport.
     int dutyRequest(uint8_t ch) const;
     int rpmRequest(uint8_t ch) const;
 private:
@@ -74,7 +74,6 @@ private:
     void publishDiscovery();
     void removeDiscovery(uint8_t channel);
     void publishControlDiscovery(uint8_t channel, bool remove);
-    bool applyDuty(uint8_t ch, uint8_t value);
     void configureTransport();
     bool publish(const char* topic, const char* payload, bool retained);
     CoolingController& cooling_;
@@ -99,8 +98,6 @@ private:
     bool discoveryEnabled_ = true;
     bool externalTemperaturesEnabled_ = false;
     bool storageHealthy_ = true;
-    struct FanRequest { int16_t duty = -1, rpm = -1; };
-    FanRequest fanRequests_[board::kChannelCount] = {};
     Settings staged_ = {};
     bool stagedDiscovery_ = true;
     bool stagedTemperatures_ = false;

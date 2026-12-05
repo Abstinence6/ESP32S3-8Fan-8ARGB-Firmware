@@ -355,11 +355,26 @@ int main() {
         assert(parse("POST /api/meta HTTP/1.1\r\n"+h+local+"Content-Length: "+std::to_string(meta.size())+"\r\n\r\n"+meta)==webcontrol::Request::Metadata);
         assert(!strcmp(action.metadata,meta.c_str()));
         assert(!webcontrol::allowedTopic("pc/set"));
+        assert(webcontrol::allowedTopic("fan/2/rpm/set"));
+        assert(webcontrol::allowedTopic("fan/2/duty/set"));
         assert(!webcontrol::allowedTopic("fan/1/temp/set"));
         assert(!webcontrol::allowedTopic("group/9/set"));
         assert(parse(post+body+"x")==webcontrol::Request::Invalid);
         assert(parse("GET /api/state HTTP/1.1\r\n"+h+h+"\r\n")==webcontrol::Request::Invalid);
         assert(parse("GET /api/state HTTP/1.1\r\n"+h+"Transfer-Encoding: chunked\r\n\r\n")==webcontrol::Request::Invalid);
     }
+    Serial.out.clear();
+    Serial.send("VERSION?\nREADBACK 1\n");
+    console.poll();
+    assert(Serial.out.find(" READBACK=1 ")!=std::string::npos);
+    assert(Serial.out.find("READBACK {\"schema\":1,\"channel\":1,\"uptimeMs\":")!=std::string::npos);
+    assert(Serial.out.find("\"group\":{")!=std::string::npos);
+    assert(Serial.out.find("\"channel\":2")==std::string::npos);
+    assert(Serial.out.find("READBACK_END")!=std::string::npos);
+    Serial.out.clear();
+    Serial.send("READBACK\n");
+    console.poll();
+    assert(Serial.out.find("READBACK {\"schema\":1,\"channel\":8,")!=std::string::npos);
+    assert(Serial.out.find("READBACK_END")!=std::string::npos);
     std::cout << "PASS: PWM, RPM, ARGB, serial, curves, NVS, calibration, fan types\n";
 }

@@ -1,5 +1,6 @@
 #include "MqttBridge.h"
 #include "ConfigWire.h"
+#include "DeviceReadback.h"
 #include "ArgbEffectCatalog.h"
 #include "PinMapSettings.h"
 #include <ctype.h>
@@ -298,18 +299,10 @@ void MqttBridge::printStatus(Stream& serial) {
 }
 
 int MqttBridge::dutyRequest(uint8_t ch) const {
-    return ch < board::kChannelCount && cooling_.mode(ch) == CoolingController::Mode::Manual
-        ? fanRequests_[ch].duty : -1;
+    return cooling_.manualDutyRequest(ch);
 }
 int MqttBridge::rpmRequest(uint8_t ch) const {
-    return ch < board::kChannelCount && cooling_.mode(ch) == CoolingController::Mode::FixedRpm
-        ? fanRequests_[ch].rpm : -1;
-}
-bool MqttBridge::applyDuty(uint8_t ch, uint8_t value) {
-    if (!cooling_.setManual(ch, value)) return false;
-    fanRequests_[ch].duty = value;
-    fanRequests_[ch].rpm = -1;
-    return true;
+    return cooling_.fixedRpmRequest(ch);
 }
 
 bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t nowMs) {
@@ -338,27 +331,18 @@ bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t n
         suffix = p + 2;
         unsigned value = 0;
         if ((!strcmp(suffix, "set") || !strcmp(suffix, "duty/set")) && parseUInt(payload, 100, value))
-            return applyDuty(number, static_cast<uint8_t>(value));
-        if (!strcmp(suffix, "rpm/set")) {
-            if (!parseUInt(payload, kMaxFixedRpm, value) ||
-                !cooling_.setFixedRpm(number, static_cast<uint16_t>(value))) return false;
-            fanRequests_[number].rpm = static_cast<int16_t>(value);
-            fanRequests_[number].duty = -1;
-            return true;
-        }
+            return cooling_.setManual(number, static_cast<uint8_t>(value));
+        if (!strcmp(suffix, "rpm/set"))
+            return parseUInt(payload, kMaxFixedRpm, value) && cooling_.setFixedRpm(number, static_cast<uint16_t>(value));
         if (!strcmp(suffix, "power/set")) {
-            if (!strcmp(payload, "ON")) return applyDuty(number, 100);
-            if (!strcmp(payload, "OFF")) return applyDuty(number, 0);
+            if (!strcmp(payload, "ON")) return cooling_.setManual(number, 100);
+            if (!strcmp(payload, "OFF")) return cooling_.setManual(number, 0);
         }
         if (!strcmp(suffix, "mode/set")) {
-            if (!strcmp(payload, "auto")) {
-                if (!cooling_.setAuto(number)) return false;
-                fanRequests_[number] = {};
-                return true;
-            }
+            if (!strcmp(payload, "auto")) return cooling_.setAuto(number);
             if (!strcmp(payload, "manual"))
                 return cooling_.mode(number) == CoolingController::Mode::Manual ||
-                    applyDuty(number, 100);
+                    cooling_.setManual(number, 100);
             return false;
         }
         if (externalTemperaturesEnabled_ &&
@@ -503,47 +487,42 @@ void MqttBridge::publishStatus(uint8_t ch) {
     if (!connected()) return;
     char topic[96], payload[36];
     const unsigned idx = static_cast<unsigned>(ch + 1);
+    const uint32_t now = millis();
+    const auto state = readback::capture(fans_, cooling_, ch, now);
+    char snapshot[readback::kChannelCapacity];
+    if (readback::channelJson(snapshot, sizeof(snapshot), state, leds_, ch, now)) {
+        snprintf(topic, sizeof(topic), "%s/channel/%u/readback", baseTopic_, idx);
+        publish(topic, snapshot, false);
+    }
     snprintf(topic, sizeof(topic), "%s/fan/%u/pct", baseTopic_, idx);
-    snprintf(payload, sizeof(payload), "%u", fans_.getPercent(ch));
+    snprintf(payload, sizeof(payload), "%d", state.pwm < 0 ? 0 : state.pwm);
     publish(topic, payload, true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/state", baseTopic_, idx);
-    publish(topic, fans_.getPercent(ch) ? "ON" : "OFF", true);
+    publish(topic, state.pwm > 0 ? "ON" : "OFF", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/rpm", baseTopic_, idx);
-    snprintf(payload, sizeof(payload), "%lu", static_cast<unsigned long>(fans_.getRpm(ch)));
+    snprintf(payload, sizeof(payload), "%d", state.rpm < 0 ? 0 : state.rpm);
     publish(topic, payload, true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/mode", baseTopic_, idx);
-    switch (cooling_.mode(ch)) {
-        case CoolingController::Mode::Auto: publish(topic, "auto", true); break;
-        case CoolingController::Mode::Manual: publish(topic, "manual", true); break;
-        case CoolingController::Mode::Calibration: publish(topic, "calibration", true); break;
-        case CoolingController::Mode::FixedRpm: publish(topic, "fixed_rpm", true); break;
-    }
+    publish(topic, state.mode == CoolingController::Mode::FixedRpm ? "fixed_rpm" : readback::fanMode(state.mode), true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/duty/request", baseTopic_, idx);
-    const int duty = dutyRequest(ch);
+    const int duty = state.dutyRequest;
     if (duty >= 0) snprintf(payload, sizeof(payload), "%d", duty);
     publish(topic, duty >= 0 ? payload : "None", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/rpm/request", baseTopic_, idx);
-    const int rpm = rpmRequest(ch);
+    const int rpm = state.rpmRequest;
     if (rpm >= 0) snprintf(payload, sizeof(payload), "%d", rpm);
     publish(topic, rpm >= 0 ? payload : "None", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/fault", baseTopic_, idx);
-    publish(topic, cooling_.faulted(ch) ? "ON" : "OFF", true);
+    publish(topic, state.fault ? "ON" : "OFF", true);
     snprintf(topic, sizeof(topic), "%s/fan/%u/temp", baseTopic_, idx);
-    if (cooling_.temperatureFresh(ch, millis()))
-        snprintf(payload, sizeof(payload), "%.1f", cooling_.temperature(ch) / 10.0f);
+    if (state.temp >= 0)
+        snprintf(payload, sizeof(payload), "%.1f", state.temp / 10.0f);
     else
         snprintf(payload, sizeof(payload), "unknown");
     publish(topic, payload, true);
     snprintf(topic, sizeof(topic), "%s/light/%u/mode", baseTopic_, idx);
     const auto mode = leds_.getMode(ch);
-    const char* modeText =
-        mode == ArgbController::Mode::Off ? "OFF" :
-        mode == ArgbController::Mode::Solid ? "SOLID" :
-        mode == ArgbController::Mode::Rainbow ? "RAINBOW" :
-        mode == ArgbController::Mode::External ? "EXTERNAL" :
-        mode == ArgbController::Mode::Effect ? "EFFECT" :
-        mode == ArgbController::Mode::Reactive ? "REACTIVE" :
-        mode == ArgbController::Mode::Audio ? "AUDIO" : "UNKNOWN";
+    const char* modeText = readback::lightMode(mode);
     publish(topic, modeText, true);
     snprintf(topic,sizeof(topic),"%s/light/%u/state",baseTopic_,idx);
     publish(topic,!leds_.lightingOutputEnabled()||mode==ArgbController::Mode::Off?"OFF":"ON",true);

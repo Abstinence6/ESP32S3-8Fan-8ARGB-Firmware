@@ -14,7 +14,7 @@ inline bool allowedTopic(const char* p) {
     p+=fan?4:6;
     if(*p<'1'||*p>'8'||p[1]!='/')return false;
     p+=2;
-    if(fan)return !strcmp(p,"set")||!strcmp(p,"mode/set");
+    if(fan)return !strcmp(p,"set")||!strcmp(p,"duty/set")||!strcmp(p,"rpm/set")||!strcmp(p,"mode/set");
     return !strcmp(p,"set")||!strcmp(p,"effect/set")||!strcmp(p,"brightness/set")||
         (group&&!strcmp(p,"speed/set"))||(light&&!strcmp(p,"rgb/set"));
 }

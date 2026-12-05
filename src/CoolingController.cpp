@@ -644,13 +644,25 @@ bool CoolingController::setManual(uint8_t ch, uint8_t pwm) {
     return true;
 }
 bool CoolingController::setFixedRpm(uint8_t ch, uint16_t rpm) {
-    if (ch >= board::kChannelCount || activeCalibration_ == ch ||
-        !saved_[ch].calibrated || !fans_.tachReliable(ch) ||
-        !fans_.canControl(ch, 50) || rpm > 20000) return false;
+    if (rpm > 20000 || !canSetFixedRpm(ch)) return false;
     fanMode_[ch] = Mode::FixedRpm;
     fixedRpm_[ch] = rpm;
     integral_[ch] = 0;
     return true;
+}
+bool CoolingController::canSetFixedRpm(uint8_t ch) const {
+    return ch < board::kChannelCount && activeCalibration_ != ch &&
+        saved_[ch].calibrated && fans_.tachReliable(ch) && fans_.canControl(ch, 50);
+}
+int CoolingController::manualDutyRequest(uint8_t ch) const {
+    return pinmap::fanEnabled(ch) && mode(ch) == Mode::Manual ? manualPwm_[ch] : -1;
+}
+int CoolingController::fixedRpmRequest(uint8_t ch) const {
+    return pinmap::fanEnabled(ch) && mode(ch) == Mode::FixedRpm ? fixedRpm_[ch] : -1;
+}
+bool CoolingController::spinupActive(uint8_t ch, uint32_t nowMs) const {
+    return ch < board::kChannelCount && spinupUntilMs_[ch] &&
+        static_cast<int32_t>(spinupUntilMs_[ch] - nowMs) > 0;
 }
 bool CoolingController::setAuto(uint8_t ch) {
     if (!pinmap::fanEnabled(ch) || activeCalibration_ == ch) return false;

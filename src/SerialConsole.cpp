@@ -1,4 +1,5 @@
 #include "SerialConsole.h"
+#include "DeviceReadback.h"
 #include "MetadataWire.h"
 #include "FirmwareBuild.h"
 #include "LanOta.h"
@@ -604,6 +605,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" IDENTIFY=1 LEDCAL=1 ARGB_STATE=1 ARGB_RGB=1 TARGB_FULL=1 FALLBACK=0 FALLBACK_CH=1 FAN_FLOOR=1 FXMAX="));serial_.print(argbeffects::kPatternCount);
         serial_.print(F(" FXGAME=1 FXFADE=1 RFX=1 OFFLINE=1 AIRFLOW=1 AUDIO=1 HA_EXT=1 HA_GROUP=1 HA_MASTER=1 PCSTBY=1"));
         serial_.print(F(" META_NVS=1"));
+        serial_.print(F(" READBACK="));serial_.print(readback::kSchema);
         serial_.print(F(" N16R8=")); serial_.print(board::kN16R8Safe ? 1 : 0);
         serial_.print(F(" N16R8_REROUTED=")); serial_.print(board::kN16R8Fan2Rerouted ? 1 : 0);
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
@@ -861,6 +863,24 @@ void SerialConsole::handleLine(char* line) {
     if (strcmp(command, "STATUS") == 0) {
         if (!noMore()) return error();
         printStatus();
+        return;
+    }
+    if (strcmp(command, "READBACK") == 0) {
+        const char* requested = next();
+        uint8_t first = 1, last = board::kChannelCount;
+        if (requested) {
+            if (!parseByte(requested,board::kChannelCount,first) || !first || !noMore()) return error();
+            last = first;
+        }
+        const uint32_t now = millis();
+        char json[readback::kChannelCapacity];
+        for (uint8_t n=first;n<=last;++n) {
+            const auto state = readback::capture(fans_,cooling_,n-1,now);
+            if (!readback::channelJson(json,sizeof(json),state,leds_,n-1,now)) return error();
+            serial_.print(F("READBACK "));
+            serial_.println(json);
+        }
+        serial_.println(F("READBACK_END"));
         return;
     }
     if (strcmp(command, "SELFTEST") == 0) {
@@ -1790,7 +1810,7 @@ void SerialConsole::handleLine(char* line) {
 
 void SerialConsole::printHelp() {
     serial_.println(F("Channels: 1..8, temperatures: deci-Celsius, e.g. 455 = 45.5 C"));
-    serial_.println(F("PING | STATUS | HEALTH [ch] | SELFTEST [CANCEL] | HELP | LEDS | PC STATUS|ON|OFF|FORCE"));
+    serial_.println(F("PING | STATUS | HEALTH [ch] | READBACK [ch] | SELFTEST [CANCEL] | HELP | LEDS | PC STATUS|ON|OFF|FORCE"));
     serial_.println(F("PCSTBY? | PCSTBY SET <mode:0..3> <silence:15..300s> <cooldown:30..600s> <targets:1..3>"));
     serial_.println(F("GPIO? | GPIO BEGIN | GPIO PWM|TACH|ARGB <ch> <pin|0> | GPIO PC <power|0> <sense|0> | GPIO COMMIT|CANCEL|FACTORY"));
     serial_.println(F("TPAL? <ch> | TPAL SET <ch> <count> <temp> <r> <g> <b> ... (4..8 points)"));

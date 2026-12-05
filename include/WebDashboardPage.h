@@ -20,6 +20,9 @@ button{cursor:pointer;min-height:34px}button:disabled{opacity:.53;cursor:default
 .card{border:1px solid #d5d8da;border-radius:5px;padding:11px;min-width:0}.card button{margin:3px 3px 0 0}
 .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.row>*{min-width:0}.tabs{border-bottom:1px solid #d1d1d1;padding-bottom:6px}
 .row input[type=number]{width:86px}.value{font-size:20px;color:#096eae;font-weight:600}.warn{color:#8e3500}
+.readback{line-height:1.55}.graph-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:10px}.graph-grid section{margin:0}
+.graph{display:block;width:100%;height:auto;background:#f6f8fa;border-radius:4px}.graph text{fill:#45505c;font-size:11px}.graph line{stroke:#d4dce3}.graph path{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.primary-series{--series:#086d9e}.secondary-series{--series:#9b481f}.graph path{stroke:var(--series)}.graph path.secondary-series{stroke-dasharray:4 3}.graph circle{fill:var(--series)}.legend span{color:var(--series);font-weight:650}
 .diag-list{list-style:none;padding:0;margin:8px 0}.diag-line{display:grid;grid-template-columns:minmax(110px,1.1fr) minmax(120px,2fr) minmax(120px,auto);gap:8px;align-items:center;border-top:1px solid #ddd;padding:7px 0}.diag-line strong,.diag-line span{overflow-wrap:anywhere}
 .diag-line .warn{font-weight:600}.reading{display:block;font-size:24px;font-weight:650;color:#096eae;margin-top:5px}
 .layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(250px,1fr);gap:13px;align-items:start}
@@ -32,13 +35,15 @@ svg text{font-family:system-ui,sans-serif;fill:#cfdeeb;pointer-events:none}.part
 @media(max-width:440px){.diag-line{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}.diag-line button{grid-column:1/-1;justify-self:start}}
 </style></head><body>
 <div class="shell"><aside class="sidebar"><div class="brand"><strong>FanARGB</strong><small>ESP32-S3 · локальне керування</small></div>
-<nav class="nav" aria-label="Основне меню"><button id="coolTab" aria-pressed="true">Охолодження</button><button id="lightTab" aria-pressed="false">Підсвітка</button><button id="settingsTab" aria-pressed="false">Налаштування</button></nav></aside>
+<nav class="nav" aria-label="Основне меню"><button id="coolTab" aria-pressed="true">Охолодження</button><button id="lightTab" aria-pressed="false">Підсвітка</button><button id="graphsTab" aria-pressed="false">Графіки</button><button id="settingsTab" aria-pressed="false">Налаштування</button></nav></aside>
 <div class="workspace"><header><span id="status" role="status" class="minor">Підключення…</span><span id="version" class="minor"></span><button id="faultShortcut" class="warn" hidden>Діагностика</button></header>
 <main>
+<p id="actionStatus" role="status" hidden></p>
 <div id="coolPage"><h1>Охолодження</h1><section><h2>Канали FAN</h2><p><small>Телеметрія ESP32 · ручний PWM не обходить тепловий захист.</small></p><div id="fans" class="grid"></div></section></div>
 <div id="lightPage" hidden><h1>Підсвітка</h1><section><h2>Канали ARGB</h2><div id="lights" class="grid"></div></section><section><h2>Групові ефекти</h2><p><small>Поточні ефекти; зміни тут діють у RAM.</small></p><div id="groups" class="grid"></div></section></div>
+<div id="graphsPage" hidden><h1>Графіки</h1><div class="row"><label for="graphChannel">Канал FAN</label><select id="graphChannel" style="width:auto"></select></div><p id="graphStatus" role="status">Чекаємо на зразки ESP32…</p><div id="graphs" class="graph-grid"></div><p><small>Останні 120 с у цій вкладці. Пропуски означають, що ESP32 не повідомив значення або не відповів. Історія не зберігається.</small></p></div>
 <div id="settingsPage" hidden><h1>Налаштування</h1><nav class="row tabs" aria-label="Налаштування"><button id="diagTab" aria-pressed="true">Діагностика</button><button id="firmTab" aria-pressed="false">Прошивка</button><button id="caseTab" aria-pressed="false">Макет корпуса</button></nav>
-<section id="diagPage"><h2>Діагностика FAN</h2><p id="diagSummary">Чекаємо на дані ESP32…</p><p id="resetStatus" role="status"></p><ul id="faultChannels" class="diag-list"></ul><h3>Журнал подій ESP32</h3><p><small>Час — від старту контролера на момент події. Скидання каналу не видаляє журнал.</small></p><ul id="faultHistory" class="diag-list"></ul></section>
+<section id="diagPage"><h2>Діагностика FAN</h2><p id="diagSummary">Чекаємо на дані ESP32…</p><p id="hardwareSummary" class="minor"></p><p id="resetStatus" role="status"></p><ul id="faultChannels" class="diag-list"></ul><h3>Журнал подій ESP32</h3><p><small>Час — від старту контролера на момент події. Скидання каналу не видаляє журнал.</small></p><ul id="faultHistory" class="diag-list"></ul></section>
 <section id="firmPage" hidden><h2>Прошивка</h2><p id="installedVersion">Очікуємо версію ESP32…</p><p>Оновлення з браузера недоступне. Використовуй вкладку «Прошивка» в FanARGBControl для парного Wi-Fi OTA або USB.</p></section>
 <section id="layoutPage" hidden><h2>Фізичний макет · NVS ESP32</h2><p id="syncStatus" role="status">Зчитування…</p>
 <div class="row"><button id="readMeta">Зчитати ESP</button><button id="saveMeta" class="primary" disabled>Зберегти в ESP</button><button id="createMeta" hidden>Створити макет</button></div>
@@ -168,11 +173,15 @@ async function unpack(data){check(data.length>0&&data.length<=CAP);const raw=awa
 const $=id=>document.getElementById(id);
 const names=["Gradient","Wave","Breathe","Chase","Comet","Scanner","Rainbow drift","Plasma","Fire","Sparkle","Rain","Gradient flow","Ripple","Starfield","Color wipe","Lava","Aurora","Noise","Dual comet","Collision","Pulse train","Color bands","Theater chase","Twinkle fade","Fireflies","Meteor shower","Ocean","Neon trail","Color shift","Interference"];
 let busy=false,last=null,meta=null,geometry=null,sizes=null,base=null,dirty=false,conflict=false,changedAt=0,lastWrite=-Infinity,selected=1,kind="fan",view="iso",nextMeta=0,editing=false;
-let runtimeSignature="",historySignature="",live=false,currentRun=null,resetPending=false;
+let runtimeSignature="",historySignature="",live=false,currentRun=null,resetPending=false,actionPending=false;
+let controls=[];
 const faultLabels={1:"Зупинка вентилятора",2:"Перегрів",3:"Втрачено телеметрію температури",4:"Калібрування перервано"};
 const fanModes={auto:"Авто",manual:"Ручний PWM",rpm:"Цільові оберти",calibration:"Калібрування"};
+const reasons={fault:"Зупинка вентилятора",overheat:"Перегрів",sensor:"Немає свіжих даних температури",dc_lock:"DC PWM заблоковано",pwm_fault:"Несправність PWM",spinup:"Розгін",pc_standby:"Режим очікування ПК",master_stop:"Загальна зупинка",stop_blocked:"Зупинку заблоковано захистом",calibration:"Калібрування"};
+const sources={usb:"USB / LAN Control",ds18b20:"DS18B20",ntc:"NTC",mqtt:"MQTT"};
 function el(tag,text,parent){const e=document.createElement(tag);if(text!==null)e.textContent=text;if(parent)parent.append(e);return e}
 function button(p,text,fn){const b=el("button",text,p);b.onclick=fn;return b}
+function control(p,text,fn,allowed=()=>true){const b=button(p,text,fn);controls.push([b,allowed]);return b}
 function field(p,label,min,max,value){const e=el("input",null,el("label",label,p));e.type="number";e.min=min;e.max=max;e.value=value;return e}
 function effectSelect(p,label){const e=el("select",null,el("label",label,p));names.forEach((n,i)=>{const o=el("option",n,e);o.value=i+1});return e}
 function card(p,name){const c=el("div",null,p);c.className="card";el("strong",name,c);return c}
@@ -186,7 +195,8 @@ function updateButtons(){
     $("readMeta").disabled=busy;
     $("createMeta").hidden=meta!==null||base!==0;
     $("createMeta").disabled=busy;
-    for(const n of SLOT_NAMES){const b=$("reset"+n);if(b)b.disabled=resetPending||!live||last?.fans[n-1]?.resetAllowed!==true}
+    for(const [b,allowed]of controls)b.disabled=!live||resetPending||actionPending||!allowed(last);
+    for(const n of SLOT_NAMES){const b=$("reset"+n);if(b)b.disabled=resetPending||actionPending||!live||last?.fans[n-1]?.resetAllowed!==true}
 }
 async function request(path,body){
     const ac=new AbortController(),timer=setTimeout(()=>ac.abort(),6000);
@@ -207,26 +217,127 @@ async function run(fn){
     currentRun=Promise.resolve().then(fn).catch(e=>{$("status").textContent=e.message}).finally(()=>{busy=false;currentRun=null;updateButtons()});
     await currentRun
 }
-async function action(topic,value,input){
-    if(input&&(!integer(Number(input.value),Number(input.min),Number(input.max))||input.value==="")){$("status").textContent="Некоректне значення";return}
-    await run(async()=>{await request("/api/action",topic+"="+value);await refreshState()})
+async function action(topic,value,matches,input){
+    if(!live||actionPending||resetPending)return;
+    const out=$("actionStatus");out.hidden=false;
+    if(input&&(!integer(Number(value),Number(input.min),Number(input.max))||value==="")){out.textContent="Некоректне значення";return}
+    actionPending=true;updateButtons();out.textContent="Очікуємо підтвердження ESP32…";
+    try{
+        if(currentRun)await currentRun;
+        await run(async()=>{
+            try{
+                check(live,"Немає актуального зв’язку з ESP32");
+                const ack=await request("/api/action",topic+"="+value);
+                check(ack.ok===true,"Неочікувана відповідь ESP32");
+                check(matches(await refreshState(),value),"Поточний стан ESP32 не збігається із запитом");
+                out.textContent="Запит підтверджено станом ESP32. Захист може обмежувати вихід."
+            }catch(e){out.textContent="Запит не підтверджено: "+e.message}
+        })
+    }finally{actionPending=false;updateButtons()}
 }
 function build(data){
+    controls=[];
     for(const id of ["fans","lights","groups","faultChannels"])$(id).replaceChildren();
+    const picker=$("graphChannel"),before=picker.value;picker.replaceChildren();
     data.fans.forEach((f,i)=>{
         const n=i+1,name=title("FAN",n),line=el("li",null,$("faultChannels"));line.className="diag-line";
         el("strong",name,line);el("span","",line).id="fault"+n;
         if(f.available){const b=button(line,"Скинути аварію",()=>resetFault(n));b.id="reset"+n;b.setAttribute("aria-label","Скинути аварію · "+name);b.disabled=true;b.hidden=true}
         if(!present("fan",n))return;
-        const c=card($("fans"),name),r=el("span","",c);r.id="rpm"+n;r.className="reading";el("p","",c).id="f"+n;
+        const c=card($("fans"),name),r=el("span","",c);r.id="rpm"+n;r.className="reading";
+        const info=el("p","",c);info.id="f"+n;info.className="readback";
         if(!f.available)return;
-        const p=field(c,"PWM, %",0,100,f.pwm);
-        button(c,"Авто",()=>action("fan/"+n+"/mode/set","auto"));button(c,"Застосувати PWM",()=>action("fan/"+n+"/set",p.value,p))
+        el("option",name,picker).value=n;
+        const base="fan/"+n+"/",p=field(c,"Ручний PWM, %",0,100,f.dutyRequest??""),q=field(c,"Цільові оберти, об/хв",0,20000,f.rpmRequest??"");
+        p.id="dutyInput"+n;q.id="rpmInput"+n;
+        el("small","",c).id="limits"+n;
+        control(c,"Авто",()=>action(base+"mode/set","auto",d=>d.fans[i].mode==="auto"),d=>d.fans[i].canSetAuto);
+        control(c,"Застосувати PWM",()=>action(base+"duty/set",p.value,(d,v)=>d.fans[i].dutyRequest===Number(v),p),d=>d.fans[i].canSetDuty);
+        control(c,"Застосувати RPM",()=>action(base+"rpm/set",q.value,(d,v)=>d.fans[i].rpmRequest===Number(v),q),d=>d.fans[i].canSetRpm)
     });
-    data.lights.forEach((l,i)=>{const n=i+1;if(!present("argb",n))return;const c=card($("lights"),title("ARGB",n));el("p","",c).id="l"+n;if(!l.available)return;const s=effectSelect(c,"Ефект");s.value=l.pattern;button(c,"Застосувати",()=>action("light/"+n+"/effect/set",s.value));button(c,"Веселка",()=>action("light/"+n+"/set","RAINBOW"));button(c,"Вимкнути",()=>action("light/"+n+"/set","OFF"));const b=field(c,"Яскравість 0–255",0,255,l.brightness);button(c,"Записати",()=>action("light/"+n+"/brightness/set",b.value,b));const color=el("input",null,c);color.type="color";color.value="#26aaff";color.setAttribute("aria-label","Колір · "+title("ARGB",n));button(c,"Колір",()=>{const h=color.value;action("light/"+n+"/rgb/set",[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)).join(","))})});
+    if([...picker.options].some(o=>o.value===before))picker.value=before;
+    data.lights.forEach((l,i)=>{
+        const n=i+1,base="light/"+n+"/";if(!present("argb",n))return;
+        const c=card($("lights"),title("ARGB",n));el("p","",c).id="l"+n;if(!l.available)return;
+        const s=effectSelect(c,"Ефект");s.value=l.pattern;
+        control(c,"Застосувати ефект",()=>action(base+"effect/set",s.value,(d,v)=>d.lights[i].mode==="EFFECT"&&!d.lights[i].group&&d.lights[i].pattern===Number(v)));
+        for(const [label,mode]of [["Веселка","RAINBOW"],["Вимкнути","OFF"],["Реактивний","REACTIVE"],["Аудіо","AUDIO"]])
+            control(c,label,()=>action(base+"effect/set",mode,(d,v)=>d.lights[i].mode===v));
+        const b=field(c,"Яскравість 0–255",0,255,l.brightness);
+        control(c,"Застосувати яскравість",()=>action(base+"brightness/set",b.value,(d,v)=>d.lights[i].brightness===Number(v),b),
+            d=>!d.lights[i].group&&!["EXTERNAL","REACTIVE","AUDIO"].includes(d.lights[i].mode));
+        const color=el("input",null,c);color.type="color";
+        if(l.solidColor)color.value="#"+hex(l.solidColor);
+        color.setAttribute("aria-label","Колір · "+title("ARGB",n));
+        control(c,"Застосувати колір",()=>action(base+"rgb/set",[1,3,5].map(i=>parseInt(color.value.slice(i,i+2),16)).join(","),
+            (d,v)=>d.lights[i].mode==="SOLID"&&d.lights[i].solidColor?.join(",")===v))
+    });
     let groupNames=[];try{groupNames=JSON.parse(meta?.settings.caseGroupNamesV28||"[]")}catch{}
-    data.groups.forEach((g,i)=>{const n=i+1,c=card($("groups"),groupNames[i]||"Група "+n);el("p","",c).id="g"+n;if(!g.configured)return;const s=effectSelect(c,"Ефект");s.value=g.pattern;button(c,"Застосувати",()=>action("group/"+n+"/effect/set",s.value));button(c,"On",()=>action("group/"+n+"/set","ON"));button(c,"Off",()=>action("group/"+n+"/set","OFF"));const b=field(c,"Яскравість",0,255,g.brightness),v=field(c,"Швидкість 1–10",1,10,g.speed);button(c,"Яскравість",()=>action("group/"+n+"/brightness/set",b.value,b));button(c,"Швидкість",()=>action("group/"+n+"/speed/set",v.value,v))})
+    data.groups.forEach((g,i)=>{
+        const n=i+1,base="group/"+n+"/",c=card($("groups"),groupNames[i]||"Група "+n);el("p","",c).id="g"+n;if(!g.configured)return;
+        const s=effectSelect(c,"Ефект");s.value=g.pattern;
+        control(c,"Застосувати ефект",()=>action(base+"effect/set",s.value,(d,v)=>d.groups[i].fullActive&&d.groups[i].pattern===Number(v)));
+        control(c,"Увімкнути",()=>action(base+"set","ON",d=>d.groups[i].fullActive));
+        control(c,"Вимкнути",()=>action(base+"set","OFF",d=>!d.groups[i].mask));
+        const b=field(c,"Яскравість",0,255,g.brightness),v=field(c,"Швидкість 1–10",1,10,g.speed),active=d=>d.groups[i].fullActive;
+        control(c,"Застосувати яскравість",()=>action(base+"brightness/set",b.value,(d,x)=>d.groups[i].brightness===Number(x),b),active);
+        control(c,"Застосувати швидкість",()=>action(base+"speed/set",v.value,(d,x)=>d.groups[i].speed===Number(x),v),active)
+    })
 }
+const graphWindow=120000, samples=[];
+let chartGap=false;
+const plots=[
+    {label:"PWM, %",max:100,step:1,lines:[["pwm","pwmTrace","Застосовано"],["dutyRequest","dutyTrace","Запит"]]},
+    {label:"Оберти, об/хв",max:0,step:500,lines:[["rpm","rpmTrace","Вимір TACH"],["rpmRequest","rpmRequestTrace","Запит"]]},
+    {label:"Температура, °C",max:0,step:10,lines:[["temp","tempTrace","Основна"],["temp2","temp2Trace","Додаткова"]]}
+];
+function collectSample(data){
+    const now=data.uptimeMs??data.uptime*1000,prev=samples.at(-1)?.time;
+    if(!Number.isFinite(now)||now===prev)return;
+    if(now<prev)samples.length=0;
+    samples.push({time:now,fans:data.fans,gap:chartGap||now-prev>3500});chartGap=false;
+    while(samples.length>180||samples[0].time<now-graphWindow)samples.shift()
+}
+function renderGraphs(){
+    if($("graphsPage").hidden)return;
+    const i=Number($("graphChannel").value)-1,windowEnd=samples.at(-1)?.time??0;
+    const status=!live?"Немає зв’язку з ESP32 · показано останні отримані дані":i<0?"Немає доступних каналів FAN":
+        "Зразки ESP32: "+samples.length+" · "+title("FAN",i+1);
+    $("graphStatus").textContent=status;
+    for(const plot of plots){
+        if(!plot.svg){
+            const box=el("section",null,$("graphs"));el("h2",plot.label,box);
+            plot.svg=svg("svg",{class:"graph",viewBox:"0 0 360 150",role:"img","aria-label":plot.label},box);
+            plot.svg.innerHTML='<line x1="39" x2="348" y1="15" y2="15"/><line x1="39" x2="348" y1="67" y2="67"/><line x1="39" x2="348" y1="119" y2="119"/><text x="39" y="140">−120 с</text><text x="348" y="140" text-anchor="end">0 с</text>';
+            plot.scale=[19,71,123].map(y=>svg("text",{x:35,y,"text-anchor":"end"},plot.svg));
+            const legend=el("p",null,box);legend.className="row legend";
+            plot.lines.forEach((line,k)=>{
+                const [_,id,label]=line,cls=k?"secondary-series":"primary-series";
+                svg("path",{id,class:cls,d:""},plot.svg);
+                line.push(svg("circle",{class:cls,r:3,hidden:""},plot.svg),el("span",label,legend));line[4].className=cls
+            });
+        }
+        const readings=plot.lines.map(([key])=>samples.map(s=>{
+            const f=s.fans[i],n=f?.available?f[key]:null;return Number.isFinite(n)?(key.startsWith("temp")?n/10:n):null
+        }));
+        const max=plot.max||Math.max(2*plot.step,Math.ceil(Math.max(0,...readings.flat())/(2*plot.step))*2*plot.step);
+        plot.scale.forEach((t,k)=>t.textContent=max*(1-k/2));
+        plot.lines.forEach(([_,id,label,dot,legend],k)=>{
+            let joined=false,path="",point=null;
+            readings[k].forEach((n,j)=>{
+                if(n===null){joined=false;return}
+                const s=samples[j],x=(348-(windowEnd-s.time)*309/graphWindow).toFixed(1),y=(119-104*n/max).toFixed(1);
+                path+=(joined&&!s.gap?"L":"M")+x+" "+y;joined=true;point=[x,y]
+            });
+            $(id).setAttribute("d",path);dot.toggleAttribute("hidden",!point);
+            if(point){dot.setAttribute("cx",point[0]);dot.setAttribute("cy",point[1])}
+            const current=live?readings[k].at(-1):null;
+            legend.textContent=label+": "+(current??"—")
+        })
+    }
+}
+function reading(value,unit){return Number.isFinite(value)?value+unit:"—"}
+function temperature(value,source){return Number.isFinite(value)?value/10+" °C"+(sources[source]?" · "+sources[source]:""):"—"}
 function refreshView(d){
     const signature=JSON.stringify([d.groups.map(x=>x.configured),d.fans.map(x=>x.available),d.lights.map(x=>x.available),mask("fan"),mask("argb"),["FAN","ARGB"].flatMap(k=>SLOT_NAMES.map(c=>channelName(k,c))),meta?.settings.caseGroupNamesV28]);
     if(signature!==runtimeSignature){runtimeSignature=signature;build(d)}
@@ -235,13 +346,25 @@ function refreshView(d){
     let faults=0;
     d.fans.forEach((f,i)=>{
         const n=i+1,p=$("f"+n),r=$("rpm"+n),status=$("fault"+n),reset=$("reset"+n);
-        if(r)r.textContent=f.available?(f.rpm===null?"—":f.rpm)+" об/хв":"—";
-        if(p){p.className=f.fault?"warn":"";p.textContent=f.available?f.pwm+"% PWM · "+(f.temp===null?"—":f.temp/10+" °C")+" · "+(f.fault?"АВАРІЯ":fanModes[f.mode]||f.mode):"Недоступно"}
+        const reason=reasons[f.reason],limits=$("limits"+n);
+        if(r)r.textContent=f.available?(f.rpm??"—")+" об/хв":"—";
+        if(p){
+            p.classList.toggle("warn",f.fault||Boolean(reason));
+            p.textContent=f.available?[fanModes[f.mode]||"—", "Застосовано PWM: "+reading(f.pwm,"%"), "Запит PWM: "+reading(f.dutyRequest,"%"),
+                "Запит RPM: "+reading(f.rpmRequest," об/хв"), "Темп.: "+temperature(f.temp,f.tempSource),
+                ...(Number.isFinite(f.temp2)?["Темп. 2: "+temperature(f.temp2,f.temp2Source)]:[]), ...(reason?[reason]:[])].join(" · "):"Недоступно"
+        }
+        if(limits){
+            $("dutyInput"+n).min=f.partialPwm?0:100;$("dutyInput"+n).disabled=!f.canSetDuty;
+            $("rpmInput"+n).disabled=!f.canSetRpm;
+            limits.textContent=[!f.partialPwm&&f.canSetDuty?"PWM лише 100%":null,!f.canSetRpm?"RPM потребує калібрування, TACH і доступного PWM":null].filter(Boolean).join(" · ")
+        }
         if(f.fault)faults++;
-        if(status){status.className=f.fault?"warn":"";status.textContent=!f.available?"Канал недоступний":f.fault?(f.resetAllowed?"Аварія зафіксована":"Аварія · скидання заблоковано"):"Немає зафіксованої аварії"}
+        if(status){status.className=f.fault||reason?"warn":"";status.textContent=!f.available?"Канал недоступний":[f.fault?(f.resetAllowed?"Аварія зафіксована":"Аварія · скидання заблоковано"):"Немає зафіксованої аварії",reason].filter(Boolean).join(" · ")}
         if(reset)reset.hidden=!f.fault;
     });
     $("diagSummary").textContent=!live?"Немає актуального зв’язку з ESP32. Скидання недоступне.":faults?"Каналів із зафіксованою аварією: "+faults:"Активних зафіксованих аварій немає";
+    $("hardwareSummary").textContent="Частота PWM: "+(d.pwmFrequency?d.pwmFrequency+" Гц":"—")+" · DC PWM: "+(d.dcReady===true?"доступний":d.dcReady===false?"заблокований":"—")+" · Вихід ARGB: "+(d.lightingOutputEnabled===true?"дозволений":d.lightingOutputEnabled===false?"призупинений":"—");
     $("faultShortcut").hidden=!live||!faults;$("faultShortcut").textContent="Аварії FAN: "+faults;
     const history=d.faultHistory||[],key=JSON.stringify(history);
     if(key!==historySignature){
@@ -251,15 +374,16 @@ function refreshView(d){
             const row=el("li",null,list);row.className="diag-line";el("strong","FAN "+String(f.channel).padStart(2,"0"),row);el("span",faultLabels[f.code]||"Код "+f.code,row);el("span",f.uptime+" с",row)
         }
     }
-    d.lights.forEach((l,i)=>{const p=$("l"+(i+1));if(p)p.textContent=l.available?l.mode+" · "+l.brightness+"/255"+(l.group?" · група "+l.group:""):"Недоступно"});
-    d.groups.forEach((g,i)=>{const p=$("g"+(i+1));if(p)p.textContent=g.configured?(g.mask?names[g.pattern-1]+" · ARGB "+SLOT_NAMES.filter(n=>g.mask&(1<<(n-1))).join(", "):"Зупинено")+" · "+g.brightness+"/255 · швидкість "+g.speed:"Не налаштовано"});last=d;$("status").textContent=live?"ESP32 на зв’язку":"Дані ESP32 застаріли";updateButtons();if(meta&&!$("settingsPage").hidden&&!$("layoutPage").hidden)draw()
+    d.lights.forEach((l,i)=>{const p=$("l"+(i+1));if(p)p.textContent=l.available?[l.mode,l.mode==="EFFECT"&&!l.group?names[l.pattern-1]:null,l.brightness+"/255",l.group?"група "+l.group:null,l.mode==="SOLID"&&l.solidColor?"#"+hex(l.solidColor):null,l.outputEnabled===false&&l.mode!=="OFF"?"вихід призупинений":null].filter(Boolean).join(" · "):"Недоступно"});
+    d.groups.forEach((g,i)=>{const p=$("g"+(i+1));if(p)p.textContent=g.configured?(g.mask?names[g.pattern-1]+" · ARGB "+SLOT_NAMES.filter(n=>g.mask&(1<<(n-1))).join(", ")+(g.outputEnabled===false?" · вихід призупинений":""):"Зупинено")+" · "+g.brightness+"/255 · швидкість "+g.speed:"Не налаштовано"});
+    last=d;$("status").textContent=live?"ESP32 на зв’язку":"Дані ESP32 застаріли";updateButtons();renderGraphs();if(meta&&!$("settingsPage").hidden&&!$("layoutPage").hidden)draw()
 }
 async function refreshState(){
-    try{const data=await request("/api/state");live=true;refreshView(data);return data}
-    catch(e){live=false;$("status").textContent="Дані ESP32 застаріли";$("diagSummary").textContent="Немає актуального зв’язку з ESP32. Скидання недоступне.";$("faultShortcut").hidden=true;updateButtons();throw e}
+    try{const data=await request("/api/state");collectSample(data);live=true;refreshView(data);return data}
+    catch(e){live=false;chartGap=true;$("status").textContent="Дані ESP32 застаріли";$("diagSummary").textContent="Немає актуального зв’язку з ESP32. Скидання недоступне.";$("faultShortcut").hidden=true;updateButtons();renderGraphs();throw e}
 }
 async function resetFault(n){
-    if(resetPending||!live||last?.fans[n-1]?.resetAllowed!==true)return;
+    if(resetPending||actionPending||!live||last?.fans[n-1]?.resetAllowed!==true)return;
     resetPending=true;updateButtons();
     try{
         if(currentRun)await currentRun;
@@ -417,10 +541,11 @@ $("barLength").onchange=()=>edit(()=>{const item=geometry.strips[selected-1];ite
 for(const [id,k,key]of [["fanInstalled","fan","installedChannelMaskV1"],["argbInstalled","argb","installedArgbMaskV1"]])$(id).onchange=()=>edit(()=>{const bit=1<<(selected-1);meta.settings[key]=String($(id).checked?mask(k)|bit:mask(k)&~bit)});
 for(const [id,k]of [["fanName","FAN"],["argbName","ARGB"]])$(id).onchange=()=>edit(()=>{const name=$(id).value.trim();check(!/[\u0000-\u001f]/.test(name)&&Array.from(name).length<=32,"Некоректна назва");meta.settings["channelNames/"+k+"/"+selected]=name});
 $("caseFields").addEventListener("focusin",()=>editing=true);$("caseFields").addEventListener("focusout",()=>setTimeout(()=>{editing=$("caseFields").contains(document.activeElement)},0));
-const sections=[["coolTab","coolPage"],["lightTab","lightPage"],["settingsTab","settingsPage"]];
+const sections=[["coolTab","coolPage"],["lightTab","lightPage"],["graphsTab","graphsPage"],["settingsTab","settingsPage"]];
 const settings=[["diagTab","diagPage"],["firmTab","firmPage"],["caseTab","layoutPage"]];
 function navigate(items,active){for(const [tab,page]of items){$(tab).setAttribute("aria-pressed",String(tab===active));$(page).hidden=tab!==active}}
-for(const [tab]of sections)$(tab).onclick=()=>{navigate(sections,tab);if(tab==="settingsTab"&&!$("layoutPage").hidden)draw()};
+for(const [tab]of sections)$(tab).onclick=()=>{navigate(sections,tab);if(tab==="settingsTab"&&!$("layoutPage").hidden)draw();if(tab==="graphsTab")renderGraphs()};
+$("graphChannel").onchange=renderGraphs;
 for(const [tab]of settings)$(tab).onclick=()=>{navigate(settings,tab);if(tab==="caseTab")draw()};
 $("faultShortcut").onclick=()=>{navigate(sections,"settingsTab");navigate(settings,"diagTab");$("diagTab").focus()};
 $("createMeta").onclick=()=>run(async()=>{if(base!==0||meta)return;const st=await state();if(st.crc!==0){await readMetadata(true);return}accept(defaultMeta(),0);touch();await saveMetadata()});
@@ -428,7 +553,7 @@ $("readMeta").onclick=()=>{if(dirty&&!confirm("Відкинути незбере
 $("saveMeta").onclick=()=>run(saveMetadata);
 async function pump(){
     if(!busy)await run(async()=>{
-        try{await refreshState()}catch(e){$("status").textContent=e.message}
+        try{await refreshState()}catch{} // refreshState owns stale-data indicators
         const now=performance.now();
         try{
             if(now>=nextMeta){nextMeta=now+3000;if(!conflict&&(!editing||!meta))await readMetadata(false)}

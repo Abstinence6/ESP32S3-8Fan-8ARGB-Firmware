@@ -17,11 +17,14 @@ PAGE = Path(__file__).resolve().parents[2].joinpath('include', 'WebDashboardPage
 def dashboard_fixture():
     html = PAGE.read_text(encoding='utf-8').split('R"WEBPAGE(', 1)[1].split(')WEBPAGE"', 1)[0]
     state = {
-        'release': 'browser-test', 'uptime': 42,
+        'schema': 1, 'release': 'browser-test', 'uptime': 42, 'pwmFrequency': 1000,
+        'dcReady': True, 'lightingOutputEnabled': True,
         'fans': [dict(available=i != 3, fault=i in (1, 4, 5), resetAllowed=i in (1, 5),
-                      pwm=100, rpm=None, temp=None, mode='auto') for i in range(1, 9)],
-        'lights': [dict(available=True, mode='OFF', brightness=64, pattern=1, group=0)],
-        'groups': [dict(configured=True, mask=3, pattern=2, brightness=64, speed=2)],
+                      pwm=100, rpm=None, temp=None, mode='auto', canSetAuto=True, canSetDuty=True,
+                      partialPwm=i != 2, canSetRpm=i == 1, dutyRequest=None, rpmRequest=None) for i in range(1, 9)],
+        'lights': [dict(available=True, mode='OFF', brightness=64, pattern=1, group=0,
+                        outputEnabled=False, solidColor=[21, 32, 43])],
+        'groups': [dict(configured=True, mask=3, pattern=2, brightness=64, speed=2, fullActive=True, outputEnabled=True)],
         'faultHistory': [dict(channel=1, code=1, uptime=34)],
     }
     requests = []
@@ -54,8 +57,20 @@ def dashboard_fixture():
             if self.path == '/api/meta':
                 return self.send_body(200, 'META STATE 0 0', 'text/plain')
             requests.append((self.path, body, self.headers.get('Origin'), self.headers.get('X-FanARGB-Local')))
-            if self.path == '/api/action' and body == 'light/1/set=RAINBOW':
-                state['lights'][0]['mode'] = 'RAINBOW'
+            if self.path == '/api/action':
+                if self.headers.get('Origin') != fixture['origin'] or self.headers.get('X-FanARGB-Local') != '1':
+                    return self.send_body(403, {})
+                if body == 'light/1/effect/set=RAINBOW':
+                    state['lights'][0].update(mode='RAINBOW', outputEnabled=True)
+                elif match := re.fullmatch(r'light/1/rgb/set=(\d+),(\d+),(\d+)', body):
+                    state['lights'][0].update(mode='SOLID', solidColor=list(map(int, match.groups())))
+                elif body == 'group/1/set=OFF':
+                    state['groups'][0].update(mask=0, fullActive=False, outputEnabled=False)
+                elif match := re.fullmatch(r'fan/1/rpm/set=(\d+)', body):
+                    if not fixture.get('mismatch'):
+                        state['fans'][0].update(mode='rpm', rpmRequest=int(match[1]), dutyRequest=None)
+                else:
+                    return self.send_body(409, {'ok': False})
                 return self.send_body(200, {'ok': True})
             match = re.fullmatch(r'channel=([1-8])&confirm=1', body)
             if self.path != '/api/fault/reset' or not match:
@@ -82,6 +97,72 @@ def dashboard_fixture():
 
 
 class DashboardBrowserTests(unittest.TestCase):
+    def test_cooling_checks_capability_and_confirms_requested_not_applied(self):
+        with dashboard_fixture() as fixture, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={'width': 1024, 'height': 760})
+            page.goto(fixture['origin'])
+            expect(page.locator('#rpmInput2')).to_be_disabled()
+            expect(page.locator('#dutyInput2')).to_have_attribute('min', '100')
+            expect(page.locator('#limits2')).to_contain_text('PWM лише 100%')
+            page.locator('#rpmInput1').fill('1400')
+            apply = page.get_by_role('button', name='Застосувати RPM').first
+            self.assertEqual(fixture['requests'], [])
+            apply.click()
+            expect(page.locator('#f1')).to_contain_text('Запит RPM: 1400 об/хв')
+            expect(page.locator('#f1')).to_contain_text('Застосовано PWM: 100%')
+            expect(page.locator('#rpm1')).to_have_text('— об/хв')
+            expect(page.locator('#actionStatus')).to_contain_text('Запит підтверджено')
+            fixture['mismatch'] = True
+            page.locator('#rpmInput1').fill('1500')
+            apply.click()
+            expect(page.locator('#actionStatus')).to_contain_text('не збігається із запитом')
+            expect(page.locator('#f1')).to_contain_text('Запит RPM: 1400 об/хв')
+            self.assertEqual([r[1] for r in fixture['requests']], ['fan/1/rpm/set=1400', 'fan/1/rpm/set=1500'])
+            fixture['online'] = False
+            expect(apply).to_be_disabled()
+            browser.close()
+
+    def test_rolling_graphs_use_only_reported_samples(self):
+        with dashboard_fixture() as fixture, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={'width': 360, 'height': 760})
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            first = fixture['state']['fans'][0]
+            first.update(dutyRequest=42, rpmRequest=None, reason='sensor', tempSource=None)
+            page.goto(fixture['origin'])
+            expect(page.locator('#f1')).to_contain_text('Запит PWM: 42%')
+            page.locator('#graphsTab').click()
+            expect(page.locator('#graphsPage')).to_be_visible()
+            expect(page.locator('#rpmTrace')).to_have_attribute('d', '')
+            expect(page.locator('#tempTrace')).to_have_attribute('d', '')
+            first.update(rpm=1200, temp=455)
+            fixture['state']['uptime'] = 43
+            expect(page.locator('#rpmTrace')).to_have_attribute('d', re.compile(r'M[\d .]+'))
+            first.update(rpm=1500, temp=480)
+            fixture['state']['uptime'] = 44
+            expect(page.locator('#rpmTrace')).to_have_attribute('d', re.compile(r'.*L.*'))
+            first.update(rpm=None, temp=None)
+            fixture['state']['uptime'] = 45
+            expect(page.locator('#graphStatus')).to_contain_text('Зразки ESP32: 4')
+            first.update(rpm=1700, temp=490)
+            fixture['state']['uptime'] = 46
+            expect(page.locator('#rpmTrace')).to_have_attribute('d', re.compile(r'^M[^M]+L[^M]+M[^LM]+$'))
+            page.locator('#graphChannel').select_option('2')
+            expect(page.locator('#rpmTrace')).to_have_attribute('d', '')
+            page.locator('#graphChannel').select_option('1')
+            expect(page.locator('#rpmTrace')).to_have_attribute('d', re.compile(r'.*L.*'))
+            fixture['online'] = False
+            expect(page.locator('#graphStatus')).to_contain_text('Немає зв’язку')
+            fixture['state']['uptime'] = 1 # reboot: do not concatenate old uptime with new
+            fixture['online'] = True
+            expect(page.locator('#graphStatus')).to_contain_text('Зразки ESP32: 1')
+            expect(page.locator('#rpmTrace')).to_have_attribute('d', re.compile(r'^M[^LM]+$'))
+            self.assertEqual(page.evaluate('document.documentElement.scrollWidth'), 360)
+            self.assertEqual(errors, [])
+            browser.close()
+
     def test_navigation_confirmation_readback_and_connection_loss(self):
         with dashboard_fixture() as fixture, sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -98,6 +179,15 @@ class DashboardBrowserTests(unittest.TestCase):
             page.wait_for_function('!busy')
             page.get_by_role('button', name='Веселка').click()
             expect(page.locator('#l1')).to_contain_text('RAINBOW')
+            color = page.get_by_label('Колір · ARGB 01')
+            expect(color).to_have_value('#15202b')
+            color.fill('#107ab2')
+            page.get_by_role('button', name='Застосувати колір').click()
+            expect(page.locator('#l1')).to_contain_text('#107ab2')
+            expect(page.locator('#actionStatus')).to_contain_text('Запит підтверджено')
+            page.locator('#groups').get_by_role('button', name='Вимкнути').click()
+            expect(page.locator('#g1')).to_contain_text('Зупинено')
+            expect(page.locator('#groups').get_by_role('button', name='Застосувати швидкість')).to_be_disabled()
             page.locator('#settingsTab').click()
             page.locator('#firmTab').click()
             expect(page.locator('#firmPage')).to_contain_text('Оновлення з браузера недоступне')

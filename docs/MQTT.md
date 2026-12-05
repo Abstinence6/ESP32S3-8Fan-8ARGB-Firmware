@@ -53,8 +53,9 @@ Each fan channel is 1–8:
 | `fan/1/rpm` | state | measured RPM, 0 if unavailable |
 | `fan/1/state` | state | `ON`, `OFF` |
 | `fan/1/mode` | state | `auto`, `manual` (duty), `fixed_rpm`, `calibration` |
-| `fan/1/duty/request` | state (retained) | last accepted duty request through the bridge, or `None` |
-| `fan/1/rpm/request` | state (retained) | last accepted fixed-RPM request through the bridge, or `None` |
+| `fan/1/duty/request` | state (retained) | current manual duty request in the ESP, or `None` |
+| `fan/1/rpm/request` | state (retained) | current fixed-RPM request in the ESP, or `None` |
+| `channel/1/readback` | state (not retained) | canonical schema-1 fan, lighting and group state; see [readback contract](WEB_DASHBOARD.md#canonical-readback-schema-1) |
 | `fan/1/fault` | state | `ON`, `OFF` |
 | `fan/1/temp` | state | latest temperature, Celsius |
 | `fan/1/duty/set` or legacy `fan/1/set` | command | integer 0–100; selects manual duty |
@@ -81,8 +82,9 @@ discovery messages and the `homeassistant/` topic prefix.
 
 Compare `fan/N/pct` and `fan/N/rpm` (applied PWM and measured TACH) with the
 request topics; the firmware can override the request for safety. `None` means
-no accepted bridge request for that mode. These RAM-only requests are not a
-readback of a later USB change. Fixed RPM requires DC qualification, a calibrated
+the corresponding mode isn't active. These RAM-only requests reflect the
+controller even after a USB, LAN Control or Web change. They do not indicate
+who issued a command. Fixed RPM requires DC qualification, a calibrated
 fan and reliable TACH. The requested RPM isn't guaranteed to be reachable. Mode
 and speed commands never change GPIO, curves or calibration settings.
 

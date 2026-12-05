@@ -1,6 +1,26 @@
 # ESP32 web dashboard
 
-Open `http://<controller IPv4>:8080/` on the trusted local network, when the firmware build supports Web Control and it is enabled. The dashboard has three workspaces aligned with desktop navigation: Cooling, Lighting and Settings. Cooling displays RPM and temperature only when firmware reports usable readings, and offers automatic mode and manual PWM. Lighting controls per-output effects, color and brightness and existing group scenes. Settings contains live diagnostics, installed firmware information and the existing 2.5D case layout synchronized to portable metadata in ESP32 NVS. This is not full Windows feature parity.
+Open `http://<controller IPv4>:8080/` on the trusted local network, when the firmware build supports Web Control and it is enabled. The dashboard has four workspaces: **Cooling** shows mode, requested versus applied PWM, requested versus measured RPM, and fresh temperature and its observed source. It offers Auto, manual PWM and fixed RPM when the controller allows them. **Lighting** controls per-output modes, color and brightness and existing group scenes; controls do not save scenes to NVS. **Graphs** plots the selected channel's PWM, RPM and temperatures from the last 120 seconds of real ESP32 responses received in that tab. Missing readings and interrupted polling leave gaps; a backwards controller clock clears the history. **Settings** contains diagnostics and fault reset, installed firmware information and the existing 2.5D case layout synchronized with portable metadata in ESP32 NVS. This is not full Windows feature parity.
+
+## Canonical readback (schema 1)
+
+- **HTTP:** `GET /api/state` returns `schema`, `release`, `uptime` (seconds), `uptimeMs`, `pwmFrequency` (Hz, `0` if the PWM driver reports a fault), `dcReady`, `lightingOutputEnabled`, `fans`, `lights`, `groups` and `faultHistory`. Arrays are indexed by channel or group slot minus one. `faultHistory` contains one-based `channel`, numeric `code` and event `uptime` in seconds.
+- **MQTT:** `<device>/channel/N/readback` publishes `{"schema":1,"channel":N,"uptimeMs":…, "fan":{…},"light":{…},"group":{…}}` per channel, about every two seconds when connected, without retention. `fan`, `light` and group slot `N` have the same fields as the corresponding HTTP entries. Use local receipt age and `<device>/availability`; a missing update is not an unchanged value. Legacy MQTT topics remain available.
+- **USB / LAN Control:** Probe `VERSION?` for `READBACK=1`; `READBACK N` returns one `READBACK <JSON>` line with the same channel object as MQTT and a `READBACK_END` terminator. `READBACK` without an argument returns eight one-based channel records with a common `uptimeMs` before the terminator. Accept only the requested record(s) with the terminator; do not mistake command acknowledgment or buffered data for a verified snapshot. Older firmware can retain its existing `STATUS` / `HEALTH` behavior; do not infer missing setpoints from applied values. `uptimeMs` is a 32-bit device clock and can reset or wrap; it is not wall-clock time.
+
+| Fan field | Meaning |
+| --- | --- |
+| `mode` | `auto`, `manual`, `rpm`, `calibration`, or `null` when unavailable (legacy MQTT spells fixed RPM `fixed_rpm`) |
+| `dutyRequest`, `rpmRequest` | Controller's actual manual-duty percent or fixed RPM setpoint, respectively, across transports. `null` outside the respective mode. Not a client identity or evidence of which command won. |
+| `pwm`, `rpm` | Driver's applied duty percent and latest reliable TACH measurement. `rpm: null` means unavailable, not zero RPM; `pwm: null` means channel unavailable. No independent electrical measurement of PWM is implied. |
+| `temp`, `temp2` | Latest fresh sensor samples, in tenths of a degree Celsius; absent/stale sample is `null`. |
+| `tempSource`, `temp2Source` | `usb` (console input via USB **or** LAN Control), `ds18b20`, `ntc`, `mqtt`, or `null` when no fresh sample exists. These sources describe temperature only. No command owner/source is reported. |
+| `reason` | Observable guard or operating state, not telemetry-derived attribution for the last PWM write: `unavailable`, `calibration`, `pwm_fault`, `pc_standby`, `master_stop`, `fault`, `overheat`, `sensor`, `dc_lock`, `spinup`, `stop_blocked`, or `null` when no listed guard is observed. No conclusion about convergence, ramping, or motors is implied by `null`. |
+| `available`, `canSetAuto`, `canSetDuty`, `partialPwm`, `canSetRpm`, `fault`, `resetAllowed` | Live availability and qualification hints. Mutating handlers always recheck controller guards. |
+
+Lighting reports `available`, `mode`, `brightness`, `pattern`, `group`, `solidColor` (the controller's solid RGB setting, not measured pixels), and `outputEnabled` (logical output gate and mode, not actual light emission). Group state reports `configured`, `outputEnabled`, `fullActive`, active `mask`, and configured scene `pattern`, `brightness` and `speed`. Scene fields are not telemetry of external frames, transient overlays or current-limited output.
+
+Browser writes use the existing allowlisted `POST /api/action` and check matching state after the acknowledgment. A matching setpoint is not proof that protection allowed that output. On a failed state read, controls are disabled until a successful read; uncertain POSTs are not retried automatically.
 
 ## Reset a fan fault
 
@@ -10,7 +30,6 @@ The browser reads fresh state before confirmation, makes one POST, checks the ex
 
 ### Local HTTP contract
 
-- `GET /api/state` returns the existing live readings, per-channel `resetAllowed`, and read-only `faultHistory` (`channel`, numeric `code` and event `uptime` in seconds). Channel numbers are one-based.
 - `POST /api/fault/reset` accepts exactly `channel=N&confirm=1` with a single digit `N` (1–8), exact numeric `Host: <controller IPv4>:8080`, exact `Origin: http://<controller IPv4>:8080`, `X-FanARGB-Local: 1` and a matching `Content-Length`. It is not an MQTT command or a generic serial-console bridge. The server does not support CORS.
 - `200` includes `ok: true`, the one-based `channel`, `fault: false` and `pwm: 100` after reading back the internal latch and commanded duty. This does not prove actual fan speed; verify RPM and physical operation separately. `409` includes one of `unavailable`, `not_faulted`, `blocked` or `unconfirmed`. Missing or wrong origin/host/local header is forbidden; invalid framing or body is rejected.
 - These guards are for browser request integrity; they are not authentication. A LAN client can construct raw HTTP requests. Do not expose Web Control to the Internet or untrusted networks.

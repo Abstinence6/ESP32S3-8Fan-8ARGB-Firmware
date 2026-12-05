@@ -3,6 +3,7 @@
 #include <string>
 #include "Arduino.h"
 #include "MqttBridge.h"
+#include "DeviceReadback.h"
 
 static void testQualifiedCooling(MqttBridge& mqtt, FanController& fans, CoolingController& cooling) {
     if (!fans.dcHardwareAvailable()) return;
@@ -39,6 +40,9 @@ static void testQualifiedCooling(MqttBridge& mqtt, FanController& fans, CoolingC
     update(17);
     update(17);
     assert(cooling.rpmTarget(ch) == 1200 && fans.getRpm(ch) != 1200);
+    const auto rpmSnapshot = readback::capture(fans,cooling,ch,millis());
+    assert(rpmSnapshot.canSetRpm && rpmSnapshot.rpmRequest == 1200);
+    assert(rpmSnapshot.rpm == static_cast<int>(fans.getRpm(ch)) && rpmSnapshot.rpm != rpmSnapshot.rpmRequest);
 
     assert(command("/duty/set", "42"));
     assert(cooling.mode(ch) == CoolingController::Mode::Manual && fans.getPercent(ch) == 42);
@@ -52,11 +56,46 @@ static void testQualifiedCooling(MqttBridge& mqtt, FanController& fans, CoolingC
     cooling.update(millis());
     assert(fans.getPercent(ch) == 100);
     assert(mqtt.rpmRequest(ch) == 1000);
+    assert(cooling.setFixedRpm(ch, 1300)); // e.g. a subsequent USB or LAN command
+    assert(mqtt.rpmRequest(ch) == 1300);
+    assert(cooling.setManual(ch, 27));
+    assert(mqtt.dutyRequest(ch) == 27 && mqtt.rpmRequest(ch) == -1);
+    auto snapshot = readback::capture(fans, cooling, ch, millis());
+    assert(snapshot.dutyRequest == 27 && snapshot.pwm == 100);
+    assert(std::string(snapshot.reason) == "overheat" && std::string(snapshot.tempSource) == "usb");
+    snapshot = readback::capture(fans, cooling, ch, millis()+CoolingController::kSensorTimeoutMs+1);
+    assert(snapshot.temp == -1 && snapshot.tempSource == nullptr);
     const size_t afterFaultLog = Preferences::writeCount(); // normal safety history may persist
     assert(command("/mode/set", "auto"));
     assert(cooling.mode(ch) == CoolingController::Mode::Auto);
     assert(mqtt.rpmRequest(ch) == -1 && mqtt.dutyRequest(ch) == -1);
     assert(Preferences::writeCount() == afterFaultLog);
+}
+
+static void testReadbackJson(FanController& fans, CoolingController& cooling, ArgbController& lights) {
+    const uint32_t now = millis();
+    const auto state = readback::capture(fans,cooling,0,now);
+    assert(state.rpm == -1 && state.partialPwm == fans.dcHardwareAvailable());
+    assert(!state.canSetRpm);
+    const auto unavailable = readback::capture(fans,cooling,board::kChannelCount,now);
+    assert(!unavailable.available && unavailable.pwm == -1 && unavailable.rpm == -1 && !unavailable.canSetAuto);
+    assert(lights.setSolid(0,25,0,99));
+    lights.setLightingEnabled(false);
+    char channel[readback::kChannelCapacity], dashboard[6144], shortBuffer[12];
+    assert(!readback::channelJson(shortBuffer,sizeof(shortBuffer),state,lights,0,now));
+    assert(!readback::dashboardJson(shortBuffer,sizeof(shortBuffer),fans,cooling,lights,"native",now));
+    assert(readback::channelJson(channel,sizeof(channel),state,lights,0,now));
+    assert(readback::dashboardJson(dashboard,sizeof(dashboard),fans,cooling,lights,"native",now));
+    const std::string wire(channel), http(dashboard);
+    assert(wire.find("\"rpm\":null") != std::string::npos);
+    assert(wire.find("\"mode\":\"SOLID\"") != std::string::npos);
+    assert(wire.find("\"solidColor\":[25,0,99]") != std::string::npos);
+    assert(wire.find("\"outputEnabled\":false") != std::string::npos);
+    for (const char* key : {"\"fan\":", "\"light\":", "\"group\":"}) {
+        const size_t first=wire.find(key)+strlen(key);
+        assert(http.find(wire.substr(first,wire.find('}',first)-first+1)) != std::string::npos);
+    }
+    lights.setLightingEnabled(true);
 }
 
 int main() {
@@ -66,6 +105,7 @@ int main() {
     assert(lights.begin());
     CoolingController cooling(fans, Serial);
     assert(cooling.begin());
+    testReadbackJson(fans,cooling,lights);
     NetworkRgbBridge network(lights);
     MqttBridge mqtt(cooling, fans, lights, network);
     assert(mqtt.begin());

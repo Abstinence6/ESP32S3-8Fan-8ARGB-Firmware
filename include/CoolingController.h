@@ -53,6 +53,10 @@ public:
     bool setManual(uint8_t ch, uint8_t pwm);
     bool canSetManual(uint8_t ch, uint8_t pwm) const;
     bool setFixedRpm(uint8_t ch, uint16_t rpm);
+    bool canSetFixedRpm(uint8_t ch) const;
+    int manualDutyRequest(uint8_t ch) const;
+    int fixedRpmRequest(uint8_t ch) const;
+    bool spinupActive(uint8_t ch, uint32_t nowMs) const;
     bool setAuto(uint8_t ch);
     // Preflight every selected channel before any mutation. Mask bit 0 = fan 1.
     bool setManualMask(uint8_t mask, uint8_t pwm);
