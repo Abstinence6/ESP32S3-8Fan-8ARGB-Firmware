@@ -16,6 +16,9 @@ struct Fan {
     bool canSetAuto = false, canSetDuty = false, partialPwm = false, canSetRpm = false;
     int pwm = -1, rpm = -1, dutyRequest = -1, rpmRequest = -1, temp = -1, temp2 = -1;
     CoolingController::Mode mode = CoolingController::Mode::Auto;
+    CoolingController::PumpState pumpState = CoolingController::PumpState::Off;
+    uint16_t pumpMinRpm = 0;
+    uint8_t pumpRunPwm = 0;
     const char* reason = "unavailable";
     const char* tempSource = nullptr;
     const char* temp2Source = nullptr;
@@ -27,7 +30,13 @@ inline Fan capture(const FanController& fans,const CoolingController& cooling,ui
     f.available = true;
     f.mode = cooling.mode(ch);
     f.pwm = cooling.appliedPwm(ch);
-    if (fans.tachReliable(ch)) f.rpm = static_cast<int>(fans.getRpm(ch));
+    if (f.mode == CoolingController::Mode::Pump) {
+        f.pumpState = cooling.pumpState(ch);
+        f.pumpMinRpm = cooling.pumpMinRpm(ch);
+        f.pumpRunPwm = cooling.pumpRunPwm(ch);
+        if (f.pumpState != CoolingController::PumpState::Paused && fans.tachFresh(ch, now))
+            f.rpm = static_cast<int>(fans.getRpm(ch));
+    } else if (fans.tachReliable(ch)) f.rpm = static_cast<int>(fans.getRpm(ch));
     f.dutyRequest = cooling.manualDutyRequest(ch);
     f.rpmRequest = cooling.fixedRpmRequest(ch);
     if (cooling.temperatureFresh(ch,now)) {
@@ -40,7 +49,7 @@ inline Fan capture(const FanController& fans,const CoolingController& cooling,ui
     }
     f.fault = cooling.faulted(ch);
     f.resetAllowed = webcontrol::faultResetEligibility(fans,cooling,ch) == webcontrol::FaultResetResult::Cleared;
-    f.canSetAuto = f.mode != CoolingController::Mode::Calibration;
+    f.canSetAuto = cooling.canSetAuto(ch);
     f.canSetDuty = cooling.canSetManual(ch,100);
     f.partialPwm = cooling.canSetManual(ch,50);
     f.canSetRpm = cooling.canSetFixedRpm(ch);
@@ -66,6 +75,19 @@ inline const char* fanMode(CoolingController::Mode mode) {
         case CoolingController::Mode::Manual: return "manual";
         case CoolingController::Mode::FixedRpm: return "rpm";
         case CoolingController::Mode::Calibration: return "calibration";
+        case CoolingController::Mode::Pump: return "pump";
+    }
+    return "unknown";
+}
+inline const char* pumpState(CoolingController::PumpState state) {
+    using State = CoolingController::PumpState;
+    switch (state) {
+        case State::Off: return "off";
+        case State::Starting: return "starting";
+        case State::Running: return "running";
+        case State::Fault: return "fault";
+        case State::Paused: return "paused";
+        case State::ConfigFault: return "config_fault";
     }
     return "unknown";
 }
@@ -125,6 +147,11 @@ inline void fanJson(Json& out,const Fan& f) {
     out.token("reason",f.reason);
     out.token("tempSource",f.tempSource);
     out.token("temp2Source",f.temp2Source);
+    if (f.mode == CoolingController::Mode::Pump) {
+        out.token("pumpState",readback::pumpState(f.pumpState));
+        out.number("pumpMinRpm",f.pumpMinRpm ? f.pumpMinRpm : -1);
+        out.number("pumpRunPwm",f.pumpRunPwm ? f.pumpRunPwm : -1);
+    }
     out.append("}");
 }
 inline void lightJson(Json& out,const ArgbController& leds,uint8_t ch) {

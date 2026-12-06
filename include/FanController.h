@@ -38,6 +38,8 @@ public:
     // Valid RPM is derived from the most recent complete measurement window.
     // No TACH / implausible pulse rate -> false; no closed-loop decisions.
     bool tachReliable(uint8_t channel) const;
+    bool tachFresh(uint8_t channel, uint32_t nowMs) const;
+    uint32_t tachWindowStartMs() const { return previousSampleMs_ - sampleDurationMs_; }
     uint32_t tachPulseCount(uint8_t channel) const;
     // True only after user explicitly validates the DC power switch in firmware.
     bool dcHardwareAvailable() const;
@@ -56,6 +58,7 @@ private:
     bool tachReliable_[board::kChannelCount] = {};
     uint8_t percent_[board::kChannelCount] = {};
     uint32_t previousSampleMs_ = 0;
+    uint32_t sampleDurationMs_ = 0;
     uint32_t pwmFrequencyHz_ = board::kFanPwmFrequencyHz;
     bool pwmInitialized_ = false;
     bool pwmHealthy_ = false;

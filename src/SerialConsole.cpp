@@ -395,6 +395,7 @@ void SerialConsole::handleLine(char* line) {
         return;
     }
     if (strcmp(command, "GPIO") == 0) {
+        if (cooling_.benchmarkOwnsCooling()) { serial_.println(F("ERR benchmark owns cooling")); return; }
         char* op = next();
         if (!op) return error();
         for (char* c = op; *c; ++c)
@@ -542,7 +543,7 @@ void SerialConsole::handleLine(char* line) {
         if((cfg.mode==PcStandbyPolicy::Pled||cfg.mode==PcStandbyPolicy::Both)&&(!pc_||!pc_->enabled())) {
             serial_.println(F("ERR PCSTBY PLED GPIO not applied"));return;
         }
-        if(cooling_.calibrationActive()||!standby_.configure(cfg,millis())) {
+        if(cooling_.benchmarkOwnsCooling()||cooling_.calibrationActive()||!standby_.configure(cfg,millis())) {
             serial_.println(F("ERR PCSTBY settings or NVS"));return;
         }
         updateStandby(millis());serial_.println(F("OK PCSTBY"));return;
@@ -565,6 +566,7 @@ void SerialConsole::handleLine(char* line) {
         else if (!strcmp(op, "OFF")) action = PcPowerController::Action::Off;
         else if (!strcmp(op, "FORCE")) action = PcPowerController::Action::ForceOff;
         else return error();
+        cooling_.abortBenchmarkLease();
         if (!pc_->request(action, millis())) {
             serial_.println(F("ERR PC disabled, unknown, busy or invalid state"));
             return;
@@ -611,7 +613,7 @@ void SerialConsole::handleLine(char* line) {
         serial_.print(F(" N16R8_PROTOTYPE=")); serial_.print(board::kN16R8Prototype ? 1 : 0);
         if (board::kN16R8Prototype) serial_.print(F(" PROTO_REV=2"));
         if (board::kLc25) serial_.print(F(" HW_PROFILE=LC25"));
-        serial_.print(F(" RESONANCE=1 FAN_PWM_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
+        serial_.print(F(" RESONANCE=1 FAN_PWM_NVS=1 PUMP_NVS=1 OTA_LAN=")); serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" LAN_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" WEB_CONTROL="));serial_.print(FANARGB_LAN_OTA);
         serial_.print(F(" WEB_KEYLESS="));serial_.print(FANARGB_LAN_OTA);
@@ -645,6 +647,38 @@ void SerialConsole::handleLine(char* line) {
         }
         return;
     }
+    if (strcmp(command, "PUMP?") == 0) {
+        const char* token = next();
+        uint32_t ch = 0;
+        if (token && (!parseU32(token, board::kChannelCount, ch) || !ch || !noMore())) return error();
+        for (uint8_t i = 0; i < board::kChannelCount; ++i) {
+            if (ch && i + 1U != ch) continue;
+            serial_.print(F("PUMP CH=")); serial_.print(i + 1);
+            serial_.print(F(" AVAILABLE=")); serial_.print(pinmap::fanEnabled(i) ? 1 : 0);
+            serial_.print(F(" STATE=")); serial_.print(readback::pumpState(cooling_.pumpState(i)));
+            serial_.print(F(" MIN_RPM=")); serial_.print(cooling_.pumpMinRpm(i));
+            serial_.print(F(" RUN_PWM=")); serial_.println(cooling_.pumpRunPwm(i));
+        }
+        serial_.println(F("PUMP_END"));
+        return;
+    }
+    if (strcmp(command, "PUMP") == 0) {
+        const char* op = next();
+        uint32_t ch = 0, minRpm = 0, runPwm = 0;
+        if (!op || !parseU32(next(), board::kChannelCount, ch) || !ch) return error();
+        if (!strcmp(op, "SET")) {
+            if (!parseU32(next(), board::kMaxValidRpm, minRpm) || minRpm < board::kMinValidRpm ||
+                !parseU32(next(), 100, runPwm) || !runPwm) return error();
+        } else if (strcmp(op, "OFF")) return error();
+        const char* confirm = next();
+        if (!confirm || strcmp(confirm, "CONFIRM") || !noMore()) return error();
+        if (!cooling_.setPump(ch - 1, minRpm, runPwm)) {
+            serial_.println(F("ERR PUMP configuration, hardware, power, fault or NVS guard"));
+            return;
+        }
+        serial_.println(F("OK PUMP"));
+        return;
+    }
     if (strcmp(command, "FANPWM?") == 0) {
         if (!noMore()) return error();
         if (!cooling_.pwmFrequency()) {
@@ -669,7 +703,7 @@ void SerialConsole::handleLine(char* line) {
             return;
         }
         if (!cooling_.setPwmFrequency(hz)) {
-            serial_.println(F("ERR FANPWM hardware or NVS write failed; read settings"));
+            serial_.println(F("ERR FANPWM pump role, hardware or NVS guard; read settings"));
             return;
         }
         serial_.println(F("OK FANPWM"));
@@ -696,7 +730,7 @@ void SerialConsole::handleLine(char* line) {
     if (strcmp(command, "DS18B20") == 0) {
         uint8_t pin = 0;
         if (!parseByte(next(), 48, pin) || !noMore()) return error();
-        if (!hw_ || cooling_.calibrationActive() || !hw_->setDsPin(pin)) {
+        if (!hw_ || cooling_.benchmarkOwnsCooling() || cooling_.calibrationActive() || !hw_->setDsPin(pin)) {
             serial_.println(F("ERR DS18B20 invalid/conflicting GPIO, calibration busy or NVS"));
             return;
         }
@@ -720,7 +754,7 @@ void SerialConsole::handleLine(char* line) {
             !parseU32(next(), 10000, config.beta) ||
             !parseU32(next(), 1000000, config.pull) ||
             !parseU32(next(), 3300, config.supplyMv) || !noMore()) return error();
-        if (!hw_ || cooling_.calibrationActive() || !hw_->setNtcConfig(config)) {
+        if (!hw_ || cooling_.benchmarkOwnsCooling() || cooling_.calibrationActive() || !hw_->setNtcConfig(config)) {
             serial_.println(F("ERR NTC invalid/conflicting GPIO, calibration busy or NVS"));
             return;
         }
@@ -729,7 +763,7 @@ void SerialConsole::handleLine(char* line) {
     }
     if (strcmp(command, "HTSCAN") == 0) {
         if (!noMore()) return error();
-        if (!hw_ || !hw_->enabled() || !hw_->rescan()) {
+        if (!hw_ || cooling_.benchmarkOwnsCooling() || !hw_->enabled() || !hw_->rescan()) {
             serial_.println(F("ERR hardware sensor scan unavailable"));
             return;
         }
@@ -782,7 +816,7 @@ void SerialConsole::handleLine(char* line) {
         if (!address || !noMore()) return error();
         for (char* p = address; *p; ++p)
             *p = static_cast<char>(toupper(static_cast<unsigned char>(*p)));
-        if (!hw_->setAddress(ch - 1, address)) {
+        if (cooling_.benchmarkOwnsCooling() || !hw_->setAddress(ch - 1, address)) {
             serial_.println(F("ERR invalid/unavailable sensor ID or NVS failure"));
             return;
         }
@@ -822,7 +856,7 @@ void SerialConsole::handleLine(char* line) {
         else if (!strcmp(value, "LOCAL")) mode = HardwareTemperature::Mode::Local;
         else if (!strcmp(value, "BACKUP")) mode = HardwareTemperature::Mode::Backup;
         else return error();
-        if (!hw_->setMode(channel-1, mode)) {
+        if (cooling_.benchmarkOwnsCooling() || !hw_->setMode(channel-1, mode)) {
             serial_.println(F("ERR hardware sensor disabled / NVS unavailable"));
             return;
         }
@@ -921,7 +955,9 @@ void SerialConsole::handleLine(char* line) {
             !parseU16(next(), 1250, deciC) || !noMore()) return error();
         const uint32_t now = millis();
         if (secondary || !hw_ || hw_->acceptsPc(ch-1)) {
-            cooling_.setTemperature(ch-1, deciC, now, secondary);
+            if (!cooling_.setTemperature(ch-1, deciC, now, secondary)) {
+                serial_.println(F("ERR TEMP benchmark owns cooling")); return;
+            }
             if (!secondary && hw_) hw_->notePc(ch-1, now);
         }
         serial_.println(F("OK"));
@@ -944,7 +980,7 @@ void SerialConsole::handleLine(char* line) {
         else if (!strcmp(op, "COMMIT") && noMore()) ok = cooling_.runtimeCommit(now);
         else if (!strcmp(op, "KEEPALIVE") && noMore()) ok = cooling_.runtimeKeepalive(now);
         else if (!strcmp(op, "CLEAR") && noMore()) {
-            cooling_.runtimeClear(); ok = true;
+            ok = cooling_.runtimeClear();
         } else if (!strcmp(op, "SET")) {
             uint8_t ch = 0;
             if (!parseByte(next(), board::kChannelCount, ch) || !ch) return error();
@@ -1023,12 +1059,13 @@ void SerialConsole::handleLine(char* line) {
         if (strcmp(command, "ALLAUTO") == 0) {
             if (!noMore()) return error();
             if (cooling_.calibrationActive()) { serial_.println(F("ERR calibration busy")); return; }
+            if (cooling_.benchmarkOwnsCooling()) { serial_.println(F("ERR benchmark owns cooling")); return; }
             for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) cooling_.setAuto(ch);
             serial_.println(F("OK")); return;
         }
         uint8_t ch = 0;
         if (!parseByte(next(), board::kChannelCount, ch) || ch == 0 || !noMore()) return error();
-        if (!cooling_.setAuto(ch-1)) { serial_.println(F("ERR calibration busy")); return; }
+        if (!cooling_.setAuto(ch-1)) { serial_.println(F("ERR fan auto blocked")); return; }
         serial_.println(F("OK")); return;
     }
     if (strcmp(command, "MQTT?") == 0 || strcmp(command, "MQTT") == 0) {
@@ -1818,6 +1855,7 @@ void SerialConsole::printHelp() {
     serial_.println(F("VERSION? | HTEMP? | HTLIST? | HTSCAN | HTMAP? <ch> | HTMAP <ch> AUTO|ROMHEX"));
     serial_.println(F("META? | META READ <crc> <offset> | META BEGIN <base> <size> <crc> | META CHUNK <crc> <offset> <hex> | META COMMIT <crc> | META CANCEL <crc>"));
     serial_.println(F("FANPWM? | FANPWM <Hz> (LEDC limits from FANPWM?; all fans; saves NVS, clears RPM calibration/PID)"));
+    serial_.println(F("PUMP? [ch] | USB only: PUMP SET <ch> <minRPM> <runPWM> CONFIRM | PUMP OFF <ch> CONFIRM"));
     serial_.println(F("RESON? <ch> | RESON <ch> <low1> <high1> <low2> <high2> (0 0 disables a band)"));
     serial_.println(F("HTMODE? <ch> | HTMODE <ch> PC|LOCAL|BACKUP"));
     serial_.println(F("DS18B20? | DS18B20 <gpio|0>"));
@@ -1889,9 +1927,7 @@ void SerialConsole::finishSelfTest() {
 void SerialConsole::printHealth(uint8_t ch) {
     const uint32_t now = millis();
     const auto mode = cooling_.mode(ch);
-    const char* modeLabel = mode == CoolingController::Mode::Manual ? "manual" :
-                            mode == CoolingController::Mode::Calibration ? "cal" :
-                            mode == CoolingController::Mode::FixedRpm ? "rpm" : "auto";
+    const char* modeLabel = mode == CoolingController::Mode::Calibration ? "cal" : readback::fanMode(mode);
     const char* tachLabel = !fans_.hasRpmFeedback(ch) ? "na" :
                             fans_.tachObserved(ch) ? "seen" : "unseen";
     const bool sensorFresh = cooling_.temperatureFresh(ch, now) &&
@@ -1902,7 +1938,10 @@ void SerialConsole::printHealth(uint8_t ch) {
     serial_.print(F(" PWM=")); serial_.print(fans_.getPercent(ch));
     serial_.print(F(" RPM=")); serial_.print(fans_.getRpm(ch));
     serial_.print(F(" TACH=")); serial_.print(tachLabel);
-    serial_.print(F(" TACH_VALID=")); serial_.print(fans_.tachReliable(ch) ? 1 : 0);
+    const bool validTach = cooling_.hasPumpRole(ch) ?
+        cooling_.pumpState(ch) != CoolingController::PumpState::Paused && fans_.tachFresh(ch, now) :
+        fans_.tachReliable(ch);
+    serial_.print(F(" TACH_VALID=")); serial_.print(validTach ? 1 : 0);
     serial_.print(F(" SENSOR=")); serial_.print(sensorFresh ? F("ok") : F("stale"));
     serial_.print(F(" SOURCE=")); serial_.print(cooling_.temperatureSourceName(ch));
     serial_.print(F(" AGE_MS="));
@@ -1918,10 +1957,8 @@ void SerialConsole::printHealth(uint8_t ch) {
 void SerialConsole::printStatus() {
     const uint32_t now = millis();
     for (uint8_t i = 0; i < board::kChannelCount; ++i) {
-        const char* mode = "auto";
-        if (cooling_.mode(i) == CoolingController::Mode::Manual) mode = "manual";
-        if (cooling_.mode(i) == CoolingController::Mode::Calibration) mode = "cal";
-        if (cooling_.mode(i) == CoolingController::Mode::FixedRpm) mode = "rpm";
+        const auto fanMode = cooling_.mode(i);
+        const char* mode = fanMode == CoolingController::Mode::Calibration ? "cal" : readback::fanMode(fanMode);
         const char* sensor = (!cooling_.temperatureFresh(i, now) ||
             (cooling_.dualSensor(i) && !cooling_.temperatureFresh(i, now, true))) ? "stale" : "ok";
         serial_.print(F("CH ")); serial_.print(i + 1);

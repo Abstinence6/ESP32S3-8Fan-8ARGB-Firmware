@@ -18,6 +18,39 @@ g++ -std=c++17 -Wall -Wextra -Werror -DFAN_DC_PWM_VALIDATED=1 -Itest/native/mock
   test/native/test_fan_start_threshold.cpp -o "$out"
 "$out"
 
+# Pump verification and fail-on behavior in DC-locked and DC-qualified builds.
+for dc in 0 1; do
+  g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_N16R8_SAFE=1 -DFAN_DC_PWM_VALIDATED="$dc" \
+    -Itest/native/mock -Iinclude test/native/mock/Arduino.cpp src/FanController.cpp \
+    src/CoolingController.cpp test/native/test_pump.cpp -o "$out"
+  "$out"
+done
+g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_N16R8_SAFE=1 -Itest/native/mock -Iinclude \
+  test/native/mock/Arduino.cpp src/FanController.cpp src/ArgbController.cpp \
+  src/CoolingController.cpp src/NetworkRgbBridge.cpp src/MqttBridge.cpp \
+  src/PcPowerController.cpp src/HardwareTemperature.cpp src/SerialConsole.cpp \
+  test/native/test_pump_protocol.cpp -o "$out"
+"$out"
+
+# Benchmark lease acquisition is only wired into the native harness. Test
+# controller behavior unlocked, DC-locked, and with the default test gate off.
+for mode in enabled dc_locked gate_off; do
+  dc=1; benchmark=1
+  case "$mode" in dc_locked) dc=0;; gate_off) benchmark=0;; esac
+  g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_BENCHMARK_LEASE_NATIVE_TEST="$benchmark" \
+    -DFANARGB_N16R8_SAFE=1 -DFAN_DC_PWM_VALIDATED="$dc" -Itest/native/mock -Iinclude \
+    test/native/mock/Arduino.cpp src/FanController.cpp src/CoolingController.cpp \
+    test/native/test_benchmark_lease.cpp -o "$out"
+  "$out"
+done
+g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_BENCHMARK_LEASE_NATIVE_TEST=1 \
+  -DFANARGB_N16R8_SAFE=1 -DFANARGB_N16R8_FAN2_REROUTED=1 -DFAN_DC_PWM_VALIDATED=1 \
+  -Itest/native/mock -Iinclude test/native/mock/Arduino.cpp src/FanController.cpp \
+  src/ArgbController.cpp src/CoolingController.cpp src/NetworkRgbBridge.cpp src/MqttBridge.cpp \
+  src/PcPowerController.cpp src/HardwareTemperature.cpp src/SerialConsole.cpp \
+  test/native/test_benchmark_routes.cpp -o "$out"
+"$out"
+
 # Persistent offline cooling and RGB profiles, including NVS rollback.
 g++ -std=c++17 -Wall -Wextra -Werror -Itest/native/mock -Iinclude \
   test/native/mock/Arduino.cpp src/FanController.cpp src/ArgbController.cpp \

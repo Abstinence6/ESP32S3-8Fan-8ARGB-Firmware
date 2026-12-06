@@ -14,12 +14,16 @@ constexpr uint32_t kControlIntervalMs = 250;
 constexpr uint32_t kCalWarmupMs = 1200;
 constexpr uint32_t kCalPointMs = 3500;
 constexpr uint8_t kCalStopWindows = 4; // bounded wait at zero duty
-constexpr uint16_t kCalMinRpm = 60; // FanController's minimum plausible TACH RPM
+constexpr uint16_t kCalMinRpm = board::kMinValidRpm;
 constexpr uint32_t kStallDelayMs = 4000;
 constexpr uint32_t kRestartDurationMs = 2200;
+constexpr uint32_t kPumpStartupMs = 4000;
 
 void fanKey(uint8_t ch, char* key, size_t size) {
     snprintf(key, size, "fan%u", static_cast<unsigned>(ch + 1));
+}
+void pumpKey(uint8_t ch, char (&key)[8]) {
+    snprintf(key, sizeof(key), "pump%u", static_cast<unsigned>(ch + 1));
 }
 uint8_t clampPercent(int32_t value) {
     return static_cast<uint8_t>(value < 0 ? 0 : value > 100 ? 100 : value);
@@ -35,7 +39,7 @@ const PidGainsSettings::Gains& CoolingController::pidGains(uint8_t ch) const {
 bool CoolingController::setPidGains(uint8_t ch, const PidGainsSettings::Gains& gains) {
     // Passive fitting can be done on PC; actual coefficients are applied only
     // to a calibrated, physically validated, safely running TACH-controlled fan.
-    if (!pidGains_ || ch >= board::kChannelCount || !hasCalibration(ch) ||
+    if (benchmarkOwnsCooling() || !pidGains_ || ch >= board::kChannelCount || hasPumpRole(ch) || !hasCalibration(ch) ||
         !fans_.canControl(ch, 50) || !fans_.tachReliable(ch) ||
         !freshPair(ch, millis()) || overTemperature(ch) ||
         faultLatched_[ch] || activeCalibration_ >= 0 ||
@@ -47,7 +51,7 @@ bool CoolingController::setPidGains(uint8_t ch, const PidGainsSettings::Gains& g
     return true;
 }
 bool CoolingController::configureAssist(const CoolingAssistSettings::Config& config) {
-    return assist_ && assist_->set(config);
+    return !benchmarkOwnsCooling() && assist_ && assist_->set(config);
 }
 const CoolingAssistSettings::Config& CoolingController::assistConfig() const {
     static const CoolingAssistSettings::Config disabled = CoolingAssistSettings::defaults();
@@ -152,7 +156,7 @@ bool CoolingController::readFan(uint8_t ch, StoredFan& fan) {
 }
 
 bool CoolingController::writeFan(uint8_t ch, StoredFan& value) {
-    if (ch >= board::kChannelCount) return false;
+    if (benchmarkOwnsCooling() || ch >= board::kChannelCount) return false;
     value.magic = kMagic;
     value.version = kVersion;
     value.checksum = calculateChecksum(value);
@@ -167,6 +171,7 @@ bool CoolingController::writeFan(uint8_t ch, StoredFan& value) {
 }
 
 bool CoolingController::begin() {
+    abortBenchmarkLease();
     initialized_ = false;
     masterFansEnabled_=true;
     masterFansStopped_=false;
@@ -238,6 +243,7 @@ bool CoolingController::begin() {
         if (!writePwmFrequency(savedPwmFrequencyHz_)) return false;
     }
     if (!fans_.setPwmFrequency(savedPwmFrequencyHz_)) return false;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) loadPump(ch);
     FaultStore savedHistory = {};
     if (storage_.getBytesLength("faults") == sizeof(savedHistory) &&
         storage_.getBytes("faults", &savedHistory, sizeof(savedHistory)) == sizeof(savedHistory) &&
@@ -310,10 +316,13 @@ void CoolingController::enforceFrequencyChangeSafety() {
 }
 
 bool CoolingController::setPwmFrequency(uint32_t hz) {
-    if (!initialized_ || calibrationActive() || !FanController::pwmFrequencySupported(hz))
+    if (benchmarkOwnsCooling() || !initialized_ || calibrationActive() || !FanController::pwmFrequencySupported(hz))
         return false;
     if (pwmRecordValid_ && savedPwmFrequencyHz_ == hz && fans_.pwmFrequency() == hz)
         return true;
+    // Pump duty is commissioned at a specific waveform, not LEDC capability.
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (hasPumpRole(ch)) return false;
     // Ordering is intentional: a reset or a partial NVS failure may discard
     // calibration, but can never revive old RPM samples at the new frequency.
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
@@ -365,7 +374,7 @@ const CoolingController::CurvePoint* CoolingController::curve(uint8_t ch, bool s
 
 bool CoolingController::setOfflineCurves(
     const CurvePoint (&curves)[board::kChannelCount][kCurvePoints]) {
-    if (activeCalibration_ >= 0) return false;
+    if (benchmarkOwnsCooling() || activeCalibration_ >= 0) return false;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
         if (!validCurve(curves[ch])) return false;
     memcpy(offlineCurves_, curves, sizeof(offlineCurves_));
@@ -373,8 +382,115 @@ bool CoolingController::setOfflineCurves(
     return true;
 }
 
+bool CoolingController::clearOfflineCurves() {
+    if (benchmarkOwnsCooling()) return false;
+    offlineEnabled_ = false;
+    return true;
+}
+
+CoolingController::BenchmarkEligibility CoolingController::benchmarkEligibility(uint8_t ch, uint32_t nowMs) const {
+    using Result = BenchmarkEligibility;
+    if (!initialized_ || !pinmap::fanEnabled(ch)) return Result::Unavailable;
+    if (!fans_.canControl(ch, 50)) return Result::PwmUnavailable;
+    if (mode(ch) != Mode::Auto) return Result::NotAuto;
+    if (calibrationActive() || runtimeProfileActive(nowMs) || runtimeTransaction_) return Result::Busy;
+    if (!fanOutputRequestedEnabled() || masterFansStopped_) return Result::Power;
+    if (faulted(ch)) return Result::Fault;
+    // The routed console cannot vouch for physical USB telemetry. This
+    // foundation only accepts a local probe and does not bypass dual-sensor,
+    // assist, PID or resonance policies that would change the requested duty.
+    if (dualSensor(ch) || closedLoop(ch) || assistConfig().enabled ||
+        resonance_[ch].low1 || resonance_[ch].low2) return Result::ControlPolicy;
+    if (!freshPair(ch, nowMs) || (primarySource_[ch] != TemperatureSource::Local &&
+                                 primarySource_[ch] != TemperatureSource::Ntc) ||
+        nowMs - lastProbeSampleMs_[ch] >= kBenchmarkProbeMaxAgeMs ||
+        lastTemp_[ch] + 100U >= saved_[ch].criticalC * 10U) return Result::Temperature;
+    if (spinupActive(ch, nowMs)) return Result::Spinup;
+    if (stallSinceMs_[ch] || !fans_.tachFresh(ch, nowMs) ||
+        fans_.getRpm(ch) < saved_[ch].stallRpm) return Result::Tach;
+    return Result::Ready;
+}
+
+bool CoolingController::validBenchmarkDuty(uint8_t mask, const BenchmarkDuty& duty, uint32_t nowMs) const {
+    if (!mask || (mask & ~pinmap::fanMask())) return false;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (pinmap::fanEnabled(ch) && (overTemperature(ch) || faulted(ch) ||
+            pumpState(ch) == PumpState::ConfigFault || (hasTemperature(ch) && !freshPair(ch, nowMs)))) return false;
+        if (!(mask & (1U << ch))) {
+            if (duty[ch]) return false;
+            continue;
+        }
+        if (benchmarkEligibility(ch, nowMs) != BenchmarkEligibility::Ready ||
+            duty[ch] < saved_[ch].minStart || duty[ch] < effectivePwmFloors(ch).start ||
+            !duty[ch] || !fans_.canControl(ch, duty[ch])) return false;
+    }
+    return true;
+}
+
+uint32_t CoolingController::startBenchmarkLease(uint32_t owner, uint8_t mask, const BenchmarkDuty& duty, uint32_t nowMs) {
+    if (!kBenchmarkLeaseTestEnabled || !owner) return 0;
+    checkBenchmarkLease(nowMs);
+    if (benchmarkOwnsCooling() || lastBenchmarkId_ == UINT32_MAX || !validBenchmarkDuty(mask, duty, nowMs)) return 0;
+    benchmark_.owner = owner;
+    benchmark_.id = ++lastBenchmarkId_;
+    benchmark_.startedMs = nowMs;
+    benchmark_.mask = mask;
+    benchmark_.duty = duty;
+    return benchmark_.id;
+}
+
+bool CoolingController::benchmarkOwnerMatches(uint32_t owner, uint32_t id) const {
+    return benchmarkOwnsCooling() && owner == benchmark_.owner && id == benchmark_.id;
+}
+
+void CoolingController::checkBenchmarkLease(uint32_t nowMs) {
+    if (benchmarkOwnsCooling() && (nowMs - benchmark_.startedMs >= kBenchmarkLeaseMs ||
+        !validBenchmarkDuty(benchmark_.mask, benchmark_.duty, nowMs))) abortBenchmarkLease();
+}
+
+bool CoolingController::setBenchmarkDuty(uint32_t owner, uint32_t id, const BenchmarkDuty& duty, uint32_t nowMs) {
+    checkBenchmarkLease(nowMs);
+    if (!benchmarkOwnerMatches(owner, id) || !validBenchmarkDuty(benchmark_.mask, duty, nowMs)) return false;
+    benchmark_.duty = duty;
+    return true;
+}
+
+CoolingController::BenchmarkReadback CoolingController::benchmarkReadback(uint32_t owner, uint32_t id) {
+    checkBenchmarkLease(millis());
+    BenchmarkReadback state;
+    if (!benchmarkOwnerMatches(owner, id)) return state;
+    state.id = id;
+    state.mask = benchmark_.mask;
+    state.requested = benchmark_.duty;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (state.mask & (1U << ch)) state.applied[ch] = appliedPwm(ch);
+    return state;
+}
+
+bool CoolingController::cancelBenchmarkLease(uint32_t owner, uint32_t id) {
+    if (!benchmarkOwnerMatches(owner, id)) return false;
+    abortBenchmarkLease();
+    return true;
+}
+
+void CoolingController::benchmarkOwnerDisconnected(uint32_t owner) {
+    if (benchmarkOwnsCooling() && owner == benchmark_.owner) abortBenchmarkLease();
+}
+
+void CoolingController::abortBenchmarkLease() {
+    if (!benchmarkOwnsCooling()) return;
+    const uint8_t mask = benchmark_.mask;
+    benchmark_ = {};
+    // Do not replay stale physical duty. Restore the still-selected Auto
+    // policy from a safe full-drive handoff, without touching any saved mode.
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!(mask & (1U << ch))) continue;
+        fans_.setPercent(ch, 100);
+    }
+}
+
 bool CoolingController::runtimeBegin(uint32_t nowMs) {
-    if (activeCalibration_ >= 0 || runtimeTransaction_) return false;
+    if (benchmarkOwnsCooling() || activeCalibration_ >= 0 || runtimeTransaction_) return false;
     runtimeTransaction_ = true;
     runtimeTransactionMs_ = nowMs;
     runtimeStageMask_ = 0;
@@ -405,13 +521,15 @@ bool CoolingController::runtimeKeepalive(uint32_t nowMs) {
     runtimeRefreshMs_ = nowMs;
     return true;
 }
-void CoolingController::runtimeClear() {
+bool CoolingController::runtimeClear() {
+    if (benchmarkOwnsCooling()) return false;
     runtimeEnabled_ = false;
     runtimeTransaction_ = false;
     runtimeStageMask_ = 0;
+    return true;
 }
 bool CoolingController::setFanType(uint8_t ch, FanController::Type type) {
-    if (ch >= board::kChannelCount || activeCalibration_ == ch) return false;
+    if (benchmarkOwnsCooling() || ch >= board::kChannelCount || activeCalibration_ == ch || hasPumpRole(ch)) return false;
     if (type != FanController::Type::TwoPin && type != FanController::Type::ThreePin) return false;
     const auto oldType = fans_.configuredType(ch);
     if (!fans_.setType(ch, type)) return false;
@@ -443,8 +561,8 @@ FanController::Type CoolingController::detectedFanType(uint8_t ch) const {
 }
 
 bool CoolingController::canSetManual(uint8_t ch, uint8_t pwm) const {
-    return ch < board::kChannelCount && pwm <= 100 && activeCalibration_ != ch &&
-           fans_.canControl(ch, pwm);
+    return !benchmarkOwnsCooling() && ch < board::kChannelCount && pwm <= 100 && activeCalibration_ != ch &&
+           !hasPumpRole(ch) && fans_.canControl(ch, pwm);
 }
 
 fanpwm::Floors CoolingController::pwmFloorSettings(uint8_t ch) const {
@@ -456,7 +574,7 @@ fanpwm::Floors CoolingController::effectivePwmFloors(uint8_t ch) const {
                            saved_[ch].minStart,saved_[ch].minRun);
 }
 bool CoolingController::setPwmFloors(uint8_t ch, const fanpwm::Floors& floors) {
-    if (!initialized_ || calibrationActive() || !pinmap::fanEnabled(ch) || !fanpwm::valid(floors)) return false;
+    if (benchmarkOwnsCooling() || !initialized_ || calibrationActive() || !pinmap::fanEnabled(ch) || !fanpwm::valid(floors)) return false;
     if (pwmFloors_[ch].start == floors.start && pwmFloors_[ch].run == floors.run) return true;
     char key[12];snprintf(key,sizeof(key),"pwmflr%u",static_cast<unsigned>(ch+1));
     uint8_t record[5];fanpwm::encode(floors,record);
@@ -478,6 +596,7 @@ uint8_t CoolingController::fallbackPwm() const {
 }
 
 bool CoolingController::writeFallbackPwm(const uint8_t* values) {
+    if (benchmarkOwnsCooling()) return false;
     if (memcmp(values, fallbackPwm_, sizeof(fallbackPwm_)) == 0) return true;
     uint8_t record[1 + 2 * board::kChannelCount] = {};
     record[0] = 2;
@@ -540,7 +659,7 @@ bool CoolingController::resonanceReady(uint8_t ch) const {
         activeCalibration_!=ch;
 }
 bool CoolingController::setResonance(uint8_t ch,const resonance::Bands& bands) {
-    if(!initialized_||!pinmap::fanEnabled(ch)||activeCalibration_==ch||!resonance::valid(bands))return false;
+    if(benchmarkOwnsCooling()||!initialized_||!pinmap::fanEnabled(ch)||activeCalibration_==ch||!resonance::valid(bands))return false;
     if((bands.low1||bands.low2)&&!fans_.hasRpmFeedback(ch))return false;
     if(!memcmp(&resonance_[ch],&bands,sizeof(bands)))return true;
     struct Record {resonance::Bands bands;uint32_t crc;};
@@ -554,8 +673,8 @@ bool CoolingController::masterStopSafe(uint32_t nowMs) const {
     if(!initialized_||calibrationActive()||!pinmap::fanMask()||!fans_.dcHardwareAvailable())return false;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
         if(!pinmap::fanEnabled(ch))continue;
-        if(!fans_.canControl(ch,0)||faultLatched_[ch]||
-           overTemperature(ch)||(spinupUntilMs_[ch]&&static_cast<int32_t>(spinupUntilMs_[ch]-nowMs)>0))
+        if(!fans_.canControl(ch,0)||faultLatched_[ch]||pumpState(ch)==PumpState::ConfigFault||
+           overTemperature(ch)||spinupActive(ch,nowMs))
             return false;
         // Stop below 40 C, restart at 45 C, or earlier for a lower
         // configured critical threshold. Use raw (not smoothed) sensors.
@@ -580,9 +699,14 @@ bool CoolingController::masterStopSafe(uint32_t nowMs) const {
     }
     return true;
 }
+void CoolingController::applyGlobalFanOutput(uint8_t ch) {
+    fans_.setPercent(ch, masterFansStopped_ ? 0 : 100);
+    if (masterFansStopped_ && hasPumpRole(ch)) pumpStates_[ch] = PumpState::Paused;
+}
 void CoolingController::setPcStandby(bool paused,bool trustedOff,uint8_t localMask,uint32_t nowMs) {
     trustedOff=paused&&trustedOff;
     if(pcStandby_==paused&&pcStandbyTrustedOff_==trustedOff&&pcStandbyLocalMask_==localMask)return;
+    abortBenchmarkLease();
     const bool waking=pcStandby_&&!paused;
     pcStandby_=paused;pcStandbyTrustedOff_=trustedOff;pcStandbyLocalMask_=localMask;
     if(!initialized_)return;
@@ -599,13 +723,14 @@ void CoolingController::setPcStandby(bool paused,bool trustedOff,uint8_t localMa
     }
     masterFansStopped_=masterStopSafe(nowMs);
     for(uint8_t ch=0;ch<board::kChannelCount;++ch)if(pinmap::fanEnabled(ch)&&activeCalibration_!=ch) {
-        fans_.setPercent(ch,masterFansStopped_?0:100);
+        applyGlobalFanOutput(ch);
         integral_[ch]=0;lastError_[ch]=0;
         if(masterFansStopped_){desiredRpm_[ch]=0;stallSinceMs_[ch]=0;}
     }
 }
 bool CoolingController::setMasterFansEnabled(bool enabled,uint32_t nowMs) {
     if(!initialized_||!pinmap::fanMask())return false;
+    abortBenchmarkLease();
     if(enabled) {
         masterFansEnabled_=true;
         if(!pcStandby_)masterFansStopped_=false;
@@ -618,7 +743,7 @@ bool CoolingController::setMasterFansEnabled(bool enabled,uint32_t nowMs) {
     masterFansStopped_=masterStopSafe(nowMs);
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
         if(!pinmap::fanEnabled(ch))continue;
-        fans_.setPercent(ch,masterFansStopped_?0:100);
+        applyGlobalFanOutput(ch);
         integral_[ch]=0;lastError_[ch]=0;
         if(masterFansStopped_){desiredRpm_[ch]=0;stallSinceMs_[ch]=0;}
     }
@@ -651,7 +776,7 @@ bool CoolingController::setFixedRpm(uint8_t ch, uint16_t rpm) {
     return true;
 }
 bool CoolingController::canSetFixedRpm(uint8_t ch) const {
-    return ch < board::kChannelCount && activeCalibration_ != ch &&
+    return !benchmarkOwnsCooling() && ch < board::kChannelCount && activeCalibration_ != ch && !hasPumpRole(ch) &&
         saved_[ch].calibrated && fans_.tachReliable(ch) && fans_.canControl(ch, 50);
 }
 int CoolingController::manualDutyRequest(uint8_t ch) const {
@@ -661,11 +786,15 @@ int CoolingController::fixedRpmRequest(uint8_t ch) const {
     return pinmap::fanEnabled(ch) && mode(ch) == Mode::FixedRpm ? fixedRpm_[ch] : -1;
 }
 bool CoolingController::spinupActive(uint8_t ch, uint32_t nowMs) const {
+    if (hasPumpRole(ch)) return pumpState(ch) == PumpState::Starting;
     return ch < board::kChannelCount && spinupUntilMs_[ch] &&
         static_cast<int32_t>(spinupUntilMs_[ch] - nowMs) > 0;
 }
+bool CoolingController::canSetAuto(uint8_t ch) const {
+    return !benchmarkOwnsCooling() && pinmap::fanEnabled(ch) && activeCalibration_ != ch && !hasPumpRole(ch);
+}
 bool CoolingController::setAuto(uint8_t ch) {
-    if (!pinmap::fanEnabled(ch) || activeCalibration_ == ch) return false;
+    if (!canSetAuto(ch)) return false;
     fanMode_[ch] = Mode::Auto;
     integral_[ch] = 0;
     if(!fanOutputRequestedEnabled())fans_.setPercent(ch,masterStopSafe(millis())?0:100);
@@ -686,14 +815,125 @@ bool CoolingController::setAutoMask(uint8_t mask) {
     if (!mask || activeCalibration_ >= 0 ||
         (mask & ~pinmap::fanMask())) return false;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if ((mask & (1U << ch)) && !canSetAuto(ch)) return false;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
         if (mask & (1U << ch)) setAuto(ch);
     return true;
 }
 
-void CoolingController::setTemperatureFrom(uint8_t ch, uint16_t deciC,
-                                            uint32_t nowMs, bool secondary,
-                                            TemperatureSource source) {
+CoolingController::PumpState CoolingController::pumpState(uint8_t ch) const {
+    return ch < board::kChannelCount ? pumpStates_[ch] : PumpState::Off;
+}
+uint16_t CoolingController::pumpMinRpm(uint8_t ch) const {
+    return ch < board::kChannelCount ? pumps_[ch].minRpm : 0;
+}
+uint8_t CoolingController::pumpRunPwm(uint8_t ch) const {
+    return ch < board::kChannelCount ? pumps_[ch].runPwm : 0;
+}
+bool CoolingController::validPumpSettings(uint16_t minRpm, uint8_t runPwm) {
+    return minRpm >= board::kMinValidRpm && minRpm <= board::kMaxValidRpm &&
+        runPwm >= 1 && runPwm <= 100;
+}
+void CoolingController::loadPump(uint8_t ch) {
+    pumps_[ch] = {};
+    pumpStates_[ch] = PumpState::Off;
+    char key[8]; pumpKey(ch, key);
+    const size_t length = storage_.getBytesLength(key);
+    if (!length) return;
+    StoredPump record = {};
+    if (length != sizeof(record) || storage_.getBytes(key, &record, sizeof(record)) != sizeof(record) ||
+        record.version != 1 || record.checksum != checksum(&record, offsetof(StoredPump, checksum))) {
+        pumpStates_[ch] = PumpState::ConfigFault;
+        return; // A damaged record must not resurrect ordinary fan stop behavior.
+    }
+    if (!record.minRpm && !record.runPwm) return; // Explicitly deprovisioned.
+    pumps_[ch] = record;
+    if (!validPumpSettings(record.minRpm, record.runPwm) || !fans_.hasRpmFeedback(ch) ||
+        record.ppr != saved_[ch].ppr || record.hz != fans_.pwmFrequency() ||
+        record.pwmPin != pinmap::pwmPin(ch) || record.tachPin != pinmap::tachPin(ch)) {
+        pumpStates_[ch] = PumpState::ConfigFault;
+        return; // Do not enable a disabled GPIO or reuse qualification on another output.
+    }
+    startPump(ch, millis());
+}
+bool CoolingController::setPump(uint8_t ch, uint16_t minRpm, uint8_t runPwm) {
+    if (benchmarkOwnsCooling() || !initialized_ || ch >= board::kChannelCount || calibrationActive() ||
+        !fanOutputRequestedEnabled()) return false;
+    const bool removing = !minRpm && !runPwm;
+    if (removing && !hasPumpRole(ch)) return true;
+    StoredPump record = {};
+    record.version = 1;
+    if (!removing) {
+        if (!validPumpSettings(minRpm, runPwm) || !fans_.hasRpmFeedback(ch) ||
+            !fans_.pwmFrequency() || !fans_.canControl(ch, runPwm) ||
+            pumpState(ch) == PumpState::ConfigFault) return false;
+        const auto& nextPins = pinmap::settings().saved();
+        if (nextPins.pwm[ch] != pinmap::pwmPin(ch) || nextPins.tach[ch] != pinmap::tachPin(ch)) return false;
+        if (hasPumpRole(ch) && minRpm == pumpMinRpm(ch) && runPwm == pumpRunPwm(ch)) return true;
+        if (faultLatched_[ch]) return false;
+        record.hz = fans_.pwmFrequency();
+        record.minRpm = minRpm;
+        record.runPwm = runPwm;
+        record.ppr = saved_[ch].ppr;
+        record.pwmPin = pinmap::pwmPin(ch);
+        record.tachPin = pinmap::tachPin(ch);
+    }
+    record.checksum = checksum(&record, offsetof(StoredPump, checksum));
+    char key[8]; pumpKey(ch, key);
+    if (storage_.putBytes(key, &record, sizeof(record)) != sizeof(record)) return false;
+    pumps_[ch] = record;
+    fanMode_[ch] = Mode::Auto;
+    desiredRpm_[ch] = 0;
+    integral_[ch] = 0;
+    stallSinceMs_[ch] = 0;
+    restartAttempts_[ch] = 0;
+    if (!removing) startPump(ch, millis());
+    else {
+        pumpStates_[ch] = PumpState::Off;
+        if (pinmap::fanEnabled(ch)) {
+            fans_.setPercent(ch, 100);
+            spinupUntilMs_[ch] = millis() + kPumpStartupMs;
+        }
+    }
+    return true;
+}
+void CoolingController::startPump(uint8_t ch, uint32_t nowMs) {
+    fans_.setPercent(ch, 100);
+    pumpStartedMs_[ch] = nowMs;
+    pumpStates_[ch] = PumpState::Starting;
+}
+void CoolingController::updatePump(uint8_t ch, uint32_t nowMs, bool forceFull) {
+    const auto state = pumpState(ch);
+    if (state == PumpState::ConfigFault || state == PumpState::Fault) {
+        fans_.setPercent(ch, 100);
+        return;
+    }
+    if (state == PumpState::Paused) {
+        startPump(ch, nowMs);
+        return;
+    }
+    const bool starting = state == PumpState::Starting;
+    if (starting && nowMs - pumpStartedMs_[ch] < kPumpStartupMs) return;
+    const auto& pump = pumps_[ch];
+    if (!fans_.tachFresh(ch, nowMs) || fans_.getRpm(ch) < pump.minRpm ||
+        (starting && static_cast<int32_t>(fans_.tachWindowStartMs() - pumpStartedMs_[ch]) < 0)) {
+        abortBenchmarkLease();
+        fans_.setPercent(ch, 100);
+        pumpStates_[ch] = PumpState::Fault;
+        faultLatched_[ch] = true;
+        recordFault(ch, starting ? Fault::PumpStartup : Fault::PumpTach, nowMs);
+        return;
+    }
+    pumpStates_[ch] = PumpState::Running;
+    // A verified duty is not a flow guarantee. A low/invalid RPM is never
+    // followed by a power cycle or another low-duty attempt before reset.
+    fans_.setPercent(ch, forceFull || !fans_.canControl(ch, pump.runPwm) ? 100 : pump.runPwm);
+}
+
+void CoolingController::setTemperatureFrom(uint8_t ch, uint16_t deciC, uint32_t nowMs,
+                                            bool secondary, TemperatureSource source, uint32_t probeSampleMs) {
     if (ch >= board::kChannelCount || deciC > 1250) return;
+    checkBenchmarkLease(nowMs); // never refresh over a temperature gap
     uint16_t& raw = secondary ? lastTemp2_[ch] : lastTemp_[ch];
     uint16_t& filtered = secondary ? filteredTemp2_[ch] : filteredTemp_[ch];
     uint32_t& stamp = secondary ? lastTemp2Ms_[ch] : lastTempMs_[ch];
@@ -705,18 +945,36 @@ void CoolingController::setTemperatureFrom(uint8_t ch, uint16_t deciC,
     stamp = nowMs;
     valid = true;
     (secondary ? secondarySource_[ch] : primarySource_[ch]) = source;
+    if (source == TemperatureSource::Local || source == TemperatureSource::Ntc)
+        lastProbeSampleMs_[ch] = probeSampleMs;
     timeoutRecorded_[ch] = false;
+    if (benchmarkOwnsCooling() && (!secondary || dualSensor(ch)) && overTemperature(ch)) abortBenchmarkLease();
+    checkBenchmarkLease(nowMs);
 }
-void CoolingController::setTemperature(uint8_t ch, uint16_t deciC,
+bool CoolingController::setTemperature(uint8_t ch, uint16_t deciC,
                                        uint32_t nowMs, bool secondary) {
+    if (ch >= board::kChannelCount || deciC > 1250) return false;
+    checkBenchmarkLease(nowMs);
+    if (benchmarkOwnsCooling() && (benchmark_.mask & (1U << ch))) {
+        // A competing console producer may never replace selected probe
+        // telemetry with a cooler reading. Keep legacy hot reports safe.
+        if (secondary || deciC + 100U < saved_[ch].criticalC * 10U) return false;
+        abortBenchmarkLease();
+    }
     setTemperatureFrom(ch, deciC, nowMs, secondary, TemperatureSource::Usb);
+    return true;
 }
 void CoolingController::setHardwareTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool ntc) {
-    setTemperatureFrom(ch, deciC, nowMs, false, ntc ? TemperatureSource::Ntc : TemperatureSource::Local);
+    setHardwareTemperature(ch, deciC, nowMs, ntc, nowMs);
 }
-bool CoolingController::setMqttTemperature(uint8_t ch, uint16_t deciC,
-                                            uint32_t nowMs, bool secondary) {
+void CoolingController::setHardwareTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool ntc,
+                                               uint32_t sampleMs) {
+    setTemperatureFrom(ch, deciC, nowMs, false, ntc ? TemperatureSource::Ntc : TemperatureSource::Local, sampleMs);
+}
+bool CoolingController::setMqttTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool secondary) {
     if (ch >= board::kChannelCount || deciC > 1250) return false;
+    checkBenchmarkLease(nowMs);
+    if (benchmarkOwnsCooling() && (benchmark_.mask & (1U << ch))) return false;
     const TemperatureSource source = secondary ? secondarySource_[ch] : primarySource_[ch];
     // Fresh USB or DS18B20 temperatures always preempt remote telemetry.
     if (temperatureFresh(ch, nowMs, secondary) && source != TemperatureSource::Mqtt)
@@ -744,6 +1002,8 @@ uint32_t CoolingController::temperatureAgeMs(uint8_t ch, uint32_t nowMs, bool se
 }
 const char* CoolingController::failSafeReason(uint8_t ch, uint32_t nowMs) const {
     if (ch >= board::kChannelCount) return "invalid";
+    if (pumpState(ch) == PumpState::ConfigFault) return "pump_config";
+    if (pumpState(ch) == PumpState::Fault) return "pump_fault";
     if (faultLatched_[ch]) return "fault";
     if (overTemperature(ch)) return "overheat";
     if (!freshPair(ch, nowMs)) return "sensor";
@@ -766,8 +1026,8 @@ bool CoolingController::overTemperature(uint8_t ch) const {
 }
 
 bool CoolingController::startCalibration(uint8_t ch, uint32_t nowMs, bool smart) {
-    if (!fanOutputRequestedEnabled() || ch >= board::kChannelCount || calibrationActive() || faultLatched_[ch] ||
-        !fans_.tachReliable(ch) || !fans_.canControl(ch, 50) ||
+    if (benchmarkOwnsCooling() || !fanOutputRequestedEnabled() || ch >= board::kChannelCount || calibrationActive() || faultLatched_[ch] ||
+        hasPumpRole(ch) || !fans_.tachReliable(ch) || !fans_.canControl(ch, 50) ||
         !freshPair(ch, nowMs) || overTemperature(ch)) return false;
     previousCalibrationMode_ = fanMode_[ch];
     activeCalibration_ = static_cast<int8_t>(ch);
@@ -941,6 +1201,7 @@ void CoolingController::updateStall(uint8_t ch, uint32_t nowMs) {
     }
     if (!stallSinceMs_[ch]) stallSinceMs_[ch] = nowMs;
     if (nowMs - stallSinceMs_[ch] < kStallDelayMs) return;
+    abortBenchmarkLease();
     stallSinceMs_[ch] = 0;
     ++restartAttempts_[ch];
     fans_.setPercent(ch, 100);
@@ -1018,6 +1279,7 @@ void CoolingController::updateCalibration(uint32_t nowMs) {
 }
 
 void CoolingController::update(uint32_t nowMs) {
+    checkBenchmarkLease(nowMs);
     if (runtimeEnabled_ && !runtimeProfileActive(nowMs)) runtimeClear();
     if (runtimeTransaction_ && nowMs - runtimeTransactionMs_ > 10000U)
         runtimeTransaction_ = false;
@@ -1028,30 +1290,36 @@ void CoolingController::update(uint32_t nowMs) {
     masterFansStopped_=!fanOutputRequestedEnabled()&&masterStopSafe(nowMs);
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
         if (!pinmap::fanEnabled(ch) || activeCalibration_ == ch) continue;
-        if(pcStandby_&&masterFansStopped_) {
-            fans_.setPercent(ch,0);
+        const bool pump = hasPumpRole(ch);
+        if ((pcStandby_ || pump) && masterFansStopped_) {
+            applyGlobalFanOutput(ch);
             integral_[ch]=0;lastError_[ch]=0;desiredRpm_[ch]=0;stallSinceMs_[ch]=0;
             continue;
         }
         if (!freshPair(ch, nowMs)) {
-            fans_.setPercent(ch,fanOutputRequestedEnabled()?sensorFallbackDuty(ch,nowMs):100);
+            if (gotTemp_[ch] && !timeoutRecorded_[ch]) abortBenchmarkLease();
+            fans_.setPercent(ch,!pump&&fanOutputRequestedEnabled()?sensorFallbackDuty(ch,nowMs):100);
             if (gotTemp_[ch] && !timeoutRecorded_[ch]) {
                 recordFault(ch, Fault::SensorTimeout, nowMs);
                 timeoutRecorded_[ch] = true;
             }
-            updateStall(ch, nowMs);
+            if (pump) updatePump(ch, nowMs, true);
+            else updateStall(ch, nowMs);
             continue;
         }
         if (overTemperature(ch)) {
+            abortBenchmarkLease();
             fans_.setPercent(ch, 100);
             if (!overheatRecorded_[ch]) {
                 recordFault(ch, Fault::Overheat, nowMs);
                 overheatRecorded_[ch] = true;
             }
-            updateStall(ch, nowMs);
+            if (pump) updatePump(ch, nowMs, true);
+            else updateStall(ch, nowMs);
             continue;
         }
         overheatRecorded_[ch] = false;
+        if (pump) { updatePump(ch, nowMs, !fanOutputRequestedEnabled()); continue; }
         if (faultLatched_[ch]) { fans_.setPercent(ch, 100); continue; }
         if (spinupUntilMs_[ch] && static_cast<int32_t>(spinupUntilMs_[ch] - nowMs) > 0) {
             fans_.setPercent(ch, 100);
@@ -1066,6 +1334,7 @@ void CoolingController::update(uint32_t nowMs) {
             updateStall(ch,nowMs);
             continue;
         }
+        if (benchmarkOwnsCooling() && (benchmark_.mask & (1U << ch))) continue;
         uint8_t targetPwm = 100;
         bool regulate = false;
         if (fanMode_[ch] == Mode::Manual) {
@@ -1173,6 +1442,15 @@ void CoolingController::update(uint32_t nowMs) {
         }
         updateStall(ch, nowMs);
     }
+    // Finish arbitration across *all* ordinary channels before applying any
+    // benchmark duty. An unselected fan/pump can revoke it in this same tick.
+    if (!benchmarkOwnsCooling()) return;
+    for (uint8_t ch = 0; ch < board::kChannelCount && benchmarkOwnsCooling(); ++ch) {
+        if (!(benchmark_.mask & (1U << ch))) continue;
+        desiredRpm_[ch] = 0;
+        if (!fans_.setPercent(ch, benchmark_.duty[ch])) abortBenchmarkLease();
+        else updateStall(ch, nowMs);
+    }
 }
 
 bool CoolingController::hasCalibration(uint8_t ch) const { return ch < board::kChannelCount && saved_[ch].calibrated; }
@@ -1187,12 +1465,13 @@ uint16_t CoolingController::temperature(uint8_t ch, bool secondary) const {
     return secondary ? lastTemp2_[ch] : lastTemp_[ch];
 }
 CoolingController::Mode CoolingController::mode(uint8_t ch) const {
+    if (hasPumpRole(ch)) return Mode::Pump;
     if (activeCalibration_ == ch) return Mode::Calibration;
     return ch < board::kChannelCount ? fanMode_[ch] : Mode::Auto;
 }
 bool CoolingController::closedLoop(uint8_t ch) const { return ch < board::kChannelCount && saved_[ch].pidEnabled; }
 bool CoolingController::setClosedLoop(uint8_t ch, bool enabled) {
-    if (ch >= board::kChannelCount || (enabled && (!saved_[ch].calibrated ||
+    if (benchmarkOwnsCooling() || ch >= board::kChannelCount || (enabled && (hasPumpRole(ch) || !saved_[ch].calibrated ||
         !fans_.hasRpmFeedback(ch) || !fans_.canControl(ch, 50)))) return false;
     StoredFan value = saved_[ch]; value.pidEnabled = enabled; integral_[ch] = 0;
     return writeFan(ch, value);
@@ -1206,7 +1485,7 @@ bool CoolingController::dualSensor(uint8_t ch) const { return ch < board::kChann
 bool CoolingController::setPulsesPerRevolution(uint8_t ch, uint8_t ppr) {
     if (ch >= board::kChannelCount || ppr == 0 || ppr > 12) return false;
     if (saved_[ch].ppr == ppr) return true;
-    if (activeCalibration_ == ch) return false;
+    if (activeCalibration_ == ch || hasPumpRole(ch)) return false;
     StoredFan value = saved_[ch];
     value.ppr = ppr;
     // The previously measured PWM-to-RPM curve was calibrated with a
@@ -1237,7 +1516,7 @@ bool CoolingController::setFanThresholds(uint8_t ch, uint8_t ppr,
     if (saved_[ch].ppr == ppr && saved_[ch].criticalC == criticalC &&
         saved_[ch].stallRpm == stallRpm) return true;
     const bool pprChanged = saved_[ch].ppr != ppr;
-    if (pprChanged && activeCalibration_ == ch) return false;
+    if (pprChanged && (activeCalibration_ == ch || hasPumpRole(ch))) return false;
     StoredFan value = saved_[ch];
     value.ppr = ppr;
     value.criticalC = criticalC;
@@ -1265,6 +1544,15 @@ uint16_t CoolingController::stallThreshold(uint8_t ch) const { return ch < board
 bool CoolingController::faulted(uint8_t ch) const { return ch < board::kChannelCount && faultLatched_[ch]; }
 bool CoolingController::clearFault(uint8_t ch) {
     if (ch >= board::kChannelCount) return false;
+    if (hasPumpRole(ch)) {
+        if (pumpState(ch) != PumpState::Fault || !pinmap::fanEnabled(ch) ||
+            !fanOutputRequestedEnabled() || calibrationActive()) return false;
+        abortBenchmarkLease();
+        faultLatched_[ch] = false;
+        startPump(ch, millis());
+        return true;
+    }
+    abortBenchmarkLease();
     faultLatched_[ch] = false;
     restartAttempts_[ch] = 0;
     stallSinceMs_[ch] = 0;
@@ -1276,6 +1564,7 @@ CoolingController::FaultRecord CoolingController::faultAt(uint8_t i) const {
     return i < faultCount_ ? faultHistory_[i] : FaultRecord{};
 }
 bool CoolingController::clearHistory() {
+    if (benchmarkOwnsCooling()) return false;
     faultCount_ = 0;
     memset(faultHistory_, 0, sizeof(faultHistory_));
     FaultStore store = {};

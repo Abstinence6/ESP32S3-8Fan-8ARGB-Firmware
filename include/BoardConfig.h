@@ -134,6 +134,7 @@ static_assert(FAN_SUPPLY_PWM_HZ > 0 && FAN_SUPPLY_PWM_HZ <= UINT32_MAX,
 static_assert(!kLc25 || FAN_SUPPLY_PWM_HZ == 25000,
               "The LC25 filter requires the dedicated 25000 Hz profile");
 static constexpr uint32_t kFanPwmFrequencyHz = FAN_SUPPLY_PWM_HZ;
+static constexpr uint32_t kMinValidRpm = 60;
 static constexpr uint32_t kMaxValidRpm = 25000;
 static constexpr uint8_t kFanPwmResolutionBits = 8;
 static constexpr uint8_t kTachPulsesPerRevolution = 2;

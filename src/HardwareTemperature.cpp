@@ -401,7 +401,7 @@ void HardwareTemperature::update(uint32_t nowMs, CoolingController& cooling) {
         const Probe& probe = probes_[index];
         if (probe.valid && nowMs - probe.sampleMs <= 3000U &&
             lastInjectMs_[ch] != probe.sampleMs) {
-            cooling.setHardwareTemperature(ch, probe.deciC, nowMs, isNtc(static_cast<uint8_t>(index)));
+            cooling.setHardwareTemperature(ch, probe.deciC, nowMs, isNtc(static_cast<uint8_t>(index)), probe.sampleMs);
             lastInjectMs_[ch] = probe.sampleMs;
         }
     }

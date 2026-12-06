@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <array>
 #include "FanController.h"
 #include "CoolingAssistSettings.h"
 #include "PidGainsSettings.h"
@@ -20,9 +21,11 @@ public:
     static constexpr uint8_t kFaultCapacity = 16;
 
     struct CurvePoint { uint8_t tempC; uint8_t pwm; };
-    enum class Mode : uint8_t { Auto, Manual, Calibration, FixedRpm };
+    enum class Mode : uint8_t { Auto, Manual, Calibration, FixedRpm, Pump };
+    enum class PumpState : uint8_t { Off, Starting, Running, Fault, Paused, ConfigFault };
     enum class TemperatureSource : uint8_t { None, Usb, Local, Mqtt, Ntc };
-    enum class Fault : uint8_t { Stall = 1, Overheat = 2, SensorTimeout = 3, CalibrationAborted = 4 };
+    enum class Fault : uint8_t { Stall = 1, Overheat = 2, SensorTimeout = 3, CalibrationAborted = 4,
+                                 PumpStartup = 5, PumpTach = 6 };
     struct FaultRecord { uint32_t uptimeSeconds; uint8_t channel; uint8_t code; };
 
     explicit CoolingController(FanController& fans, Stream& events, CoolingAssistSettings* assist = nullptr, PidGainsSettings* gains = nullptr);
@@ -40,8 +43,9 @@ public:
     bool assistSupported() const { return assist_ != nullptr; }
     void setPowerTelemetry(uint16_t cpuW, uint16_t gpuW, uint32_t nowMs);
     void update(uint32_t nowMs);
-    void setTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool secondary = false);
+    bool setTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool secondary = false);
     void setHardwareTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool ntc = false);
+    void setHardwareTemperature(uint8_t ch, uint16_t deciC, uint32_t nowMs, bool ntc, uint32_t sampleMs);
     const char* temperatureSourceName(uint8_t ch, bool secondary = false) const;
     bool hasTemperature(uint8_t ch, bool secondary = false) const;
     uint32_t temperatureAgeMs(uint8_t ch, uint32_t nowMs, bool secondary = false) const;
@@ -58,6 +62,13 @@ public:
     int fixedRpmRequest(uint8_t ch) const;
     bool spinupActive(uint8_t ch, uint32_t nowMs) const;
     bool setAuto(uint8_t ch);
+    bool canSetAuto(uint8_t ch) const;
+    // Both zero removes the role; no ordinary fan command can remove it.
+    bool setPump(uint8_t ch, uint16_t minRpm, uint8_t runPwm);
+    PumpState pumpState(uint8_t ch) const;
+    uint16_t pumpMinRpm(uint8_t ch) const;
+    uint8_t pumpRunPwm(uint8_t ch) const;
+    bool hasPumpRole(uint8_t ch) const { return pumpState(ch) != PumpState::Off; }
     // Preflight every selected channel before any mutation. Mask bit 0 = fan 1.
     bool setManualMask(uint8_t mask, uint8_t pwm);
     bool setAutoMask(uint8_t mask);
@@ -69,17 +80,45 @@ public:
     void setPcStandby(bool paused,bool trustedOff,uint8_t localMask,uint32_t nowMs);
     bool pcStandby() const {return pcStandby_;}
     bool fanOutputRequestedEnabled() const {return masterFansEnabled_&&!pcStandby_;}
+    // Hardware-loop foundation only. No transport may acquire a lease until
+    // it can prove a distinct physical USB session and detect its disconnect.
+#if defined(FANARGB_BENCHMARK_LEASE_NATIVE_TEST) && FANARGB_BENCHMARK_LEASE_NATIVE_TEST && !defined(ARDUINO) && !defined(ARDUINO_ARCH_ESP32)
+    static constexpr bool kBenchmarkLeaseTestEnabled = true;
+#else
+    static constexpr bool kBenchmarkLeaseTestEnabled = false;
+#endif
+    static constexpr uint32_t kBenchmarkLeaseMs = 5000;
+    static constexpr uint32_t kBenchmarkProbeMaxAgeMs = 3000;
+    using BenchmarkDuty = std::array<uint8_t, board::kChannelCount>;
+    enum class BenchmarkEligibility : uint8_t {
+        Ready, Unavailable, PwmUnavailable, NotAuto, Busy, Power, Fault, Temperature,
+        Spinup, Tach, ControlPolicy
+    };
+    struct BenchmarkReadback {
+        uint32_t id = 0;
+        uint8_t mask = 0;
+        BenchmarkDuty requested{}, applied{};
+    };
+    BenchmarkEligibility benchmarkEligibility(uint8_t ch, uint32_t nowMs) const;
+    uint32_t startBenchmarkLease(uint32_t owner, uint8_t mask, const BenchmarkDuty& duty, uint32_t nowMs);
+    bool setBenchmarkDuty(uint32_t owner, uint32_t id, const BenchmarkDuty& duty, uint32_t nowMs);
+    BenchmarkReadback benchmarkReadback(uint32_t owner, uint32_t id);
+    bool cancelBenchmarkLease(uint32_t owner, uint32_t id);
+    void benchmarkOwnerDisconnected(uint32_t owner);
+    // Safety actions may preempt; ordinary cooling mutations must not.
+    void abortBenchmarkLease();
+    bool benchmarkOwnsCooling() const { return kBenchmarkLeaseTestEnabled && benchmark_.id; }
     // Full eight-channel RAM-only transaction; no Preferences/NVS writes.
     bool runtimeBegin(uint32_t nowMs);
     bool runtimeStage(uint8_t ch, const CurvePoint* points, uint32_t nowMs);
     bool runtimeCommit(uint32_t nowMs);
     bool runtimeKeepalive(uint32_t nowMs);
-    void runtimeClear();
+    bool runtimeClear();
     bool runtimeProfileActive(uint32_t nowMs) const;
     // Persistent offline profile override: never changes the saved base curve,
     // sensor freshness, manual-mode precedence, or driver interlock.
     bool setOfflineCurves(const CurvePoint (&curves)[board::kChannelCount][kCurvePoints]);
-    void clearOfflineCurves() { offlineEnabled_ = false; }
+    bool clearOfflineCurves();
     bool offlineProfileActive() const { return offlineEnabled_; }
     bool startCalibration(uint8_t ch, uint32_t nowMs, bool smart = false);
     bool cancelCalibration();
@@ -179,6 +218,14 @@ private:
         uint32_t hz;
         uint32_t checksum;
     };
+    struct StoredPump {
+        uint32_t version;
+        uint32_t hz;
+        uint16_t minRpm;
+        uint8_t runPwm, ppr, pwmPin, tachPin;
+        uint8_t reserved[2];
+        uint32_t checksum;
+    };
 
     static uint32_t checksum(const void* ptr, size_t size);
     static uint32_t calculateChecksum(const StoredFan& fan);
@@ -188,7 +235,7 @@ private:
     bool writePwmFrequency(uint32_t hz);
     void enforceFrequencyChangeSafety();
     void setTemperatureFrom(uint8_t ch, uint16_t deciC, uint32_t nowMs,
-                            bool secondary, TemperatureSource source);
+                            bool secondary, TemperatureSource source, uint32_t probeSampleMs = 0);
     bool readFan(uint8_t ch, StoredFan& fan);
     void updateCalibration(uint32_t nowMs);
     void endCalibration(bool cancelled, bool validRpm, const char* failure = "UNRELIABLE_TACH");
@@ -198,11 +245,19 @@ private:
     uint8_t controlPwm(uint8_t ch, uint8_t feedforward, uint16_t targetRpm, uint32_t nowMs);
     void recordFault(uint8_t ch, Fault code, uint32_t nowMs);
     void updateStall(uint8_t ch, uint32_t nowMs);
+    static bool validPumpSettings(uint16_t minRpm, uint8_t runPwm);
+    void loadPump(uint8_t ch);
+    void startPump(uint8_t ch, uint32_t nowMs);
+    void updatePump(uint8_t ch, uint32_t nowMs, bool forceFull);
+    void applyGlobalFanOutput(uint8_t ch);
     bool overTemperature(uint8_t ch) const;
     bool freshPair(uint8_t ch, uint32_t nowMs) const;
     bool masterStopSafe(uint32_t nowMs) const;
     uint8_t sensorFallbackDuty(uint8_t ch, uint32_t nowMs) const;
     bool writeFallbackPwm(const uint8_t* values);
+    bool validBenchmarkDuty(uint8_t mask, const BenchmarkDuty& duty, uint32_t nowMs) const;
+    bool benchmarkOwnerMatches(uint32_t owner, uint32_t id) const;
+    void checkBenchmarkLease(uint32_t nowMs);
 
     CoolingAssistSettings* assist_ = nullptr;
     PidGainsSettings* pidGains_ = nullptr;
@@ -224,7 +279,16 @@ private:
     bool masterFansStopped_ = false;
     bool pcStandby_ = false, pcStandbyTrustedOff_ = false;
     uint8_t pcStandbyLocalMask_ = 0;
+    struct {
+        uint32_t owner = 0, id = 0, startedMs = 0;
+        uint8_t mask = 0;
+        BenchmarkDuty duty{};
+    } benchmark_;
+    uint32_t lastBenchmarkId_ = 0;
     StoredFan saved_[board::kChannelCount] = {};
+    StoredPump pumps_[board::kChannelCount] = {};
+    PumpState pumpStates_[board::kChannelCount] = {};
+    uint32_t pumpStartedMs_[board::kChannelCount] = {};
     CurvePoint runtimeCurves_[board::kChannelCount][kCurvePoints] = {};
     CurvePoint runtimeStaging_[board::kChannelCount][kCurvePoints] = {};
     uint8_t runtimeStageMask_ = 0;
@@ -243,6 +307,7 @@ private:
     uint16_t filteredTemp2_[board::kChannelCount] = {};
     uint32_t lastTempMs_[board::kChannelCount] = {};
     uint32_t lastTemp2Ms_[board::kChannelCount] = {};
+    uint32_t lastProbeSampleMs_[board::kChannelCount] = {};
     bool gotTemp_[board::kChannelCount] = {};
     bool gotTemp2_[board::kChannelCount] = {};
     TemperatureSource primarySource_[board::kChannelCount] = {};

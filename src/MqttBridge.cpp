@@ -319,10 +319,13 @@ bool MqttBridge::applyCommand(const char* topic, const char* payload, uint32_t n
         return cooling_.setMasterFansEnabled(enabled,nowMs);
     }
     if (!strcmp(p, "pc/set") && pc_ && pc_->enabled()) {
-        if (!strcmp(payload, "ON")) return pc_->request(PcPowerController::Action::On, nowMs);
-        if (!strcmp(payload, "OFF")) return pc_->request(PcPowerController::Action::Off, nowMs);
-        if (!strcmp(payload, "FORCE")) return pc_->request(PcPowerController::Action::ForceOff, nowMs);
-        return false;
+        PcPowerController::Action action;
+        if (!strcmp(payload, "ON")) action = PcPowerController::Action::On;
+        else if (!strcmp(payload, "OFF")) action = PcPowerController::Action::Off;
+        else if (!strcmp(payload, "FORCE")) action = PcPowerController::Action::ForceOff;
+        else return false;
+        cooling_.abortBenchmarkLease();
+        return pc_->request(action, nowMs);
     }
     if (!strncmp(p, "fan/", 4)) {
         p += 4;

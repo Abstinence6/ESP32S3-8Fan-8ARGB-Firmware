@@ -35,7 +35,7 @@ public:
     uint8_t boot() const { return bank_.boot; }
 
     bool capture(uint8_t slot) {
-        if (slot < 1 || slot > kSlots || cooling_.calibrationActive()) return false;
+        if (slot < 1 || slot > kSlots || cooling_.calibrationActive() || cooling_.benchmarkOwnsCooling()) return false;
         Bank next = bank_;
         Saved& data = next.slots[slot-1];
         data = {};
@@ -59,7 +59,7 @@ public:
     }
 
     bool setBoot(uint8_t slot) {
-        if (slot > kSlots || (slot && !valid(slot))) return false;
+        if (slot > kSlots || (slot && !valid(slot)) || cooling_.benchmarkOwnsCooling()) return false;
         Bank next = bank_;
         next.boot = slot;
         return persist(next);
@@ -89,8 +89,7 @@ public:
     }
 
     bool clear() {
-        if (cooling_.calibrationActive()) return false;
-        cooling_.clearOfflineCurves();
+        if (cooling_.calibrationActive() || !cooling_.clearOfflineCurves()) return false;
         active_ = 0;
         // Existing ARGB output is intentionally unchanged until a new scene
         // is selected. Clear never silently disables fault indication.

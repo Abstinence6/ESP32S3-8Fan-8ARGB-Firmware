@@ -175,9 +175,10 @@ const names=["Gradient","Wave","Breathe","Chase","Comet","Scanner","Rainbow drif
 let busy=false,last=null,meta=null,geometry=null,sizes=null,base=null,dirty=false,conflict=false,changedAt=0,lastWrite=-Infinity,selected=1,kind="fan",view="iso",nextMeta=0,editing=false;
 let runtimeSignature="",historySignature="",live=false,currentRun=null,resetPending=false,actionPending=false;
 let controls=[];
-const faultLabels={1:"Зупинка вентилятора",2:"Перегрів",3:"Втрачено телеметрію температури",4:"Калібрування перервано"};
-const fanModes={auto:"Авто",manual:"Ручний PWM",rpm:"Цільові оберти",calibration:"Калібрування"};
-const reasons={fault:"Зупинка вентилятора",overheat:"Перегрів",sensor:"Немає свіжих даних температури",dc_lock:"DC PWM заблоковано",pwm_fault:"Несправність PWM",spinup:"Розгін",pc_standby:"Режим очікування ПК",master_stop:"Загальна зупинка",stop_blocked:"Зупинку заблоковано захистом",calibration:"Калібрування"};
+const faultLabels={1:"Зупинка вентилятора",2:"Перегрів",3:"Втрачено телеметрію температури",4:"Калібрування перервано",5:"Не підтверджено запуск помпи",6:"Втрачено TACH помпи або оберти надто низькі"};
+const fanModes={auto:"Авто",manual:"Ручний PWM",rpm:"Цільові оберти",calibration:"Калібрування",pump:"Помпа"};
+const pumpStates={starting:"Перевірка запуску",running:"Обертання підтверджено",fault:"Аварія помпи",paused:"Призупинено",config_fault:"Помилка конфігурації"};
+const reasons={fault:"Зупинка вентилятора",overheat:"Перегрів",sensor:"Немає свіжих даних температури",dc_lock:"DC PWM заблоковано",pwm_fault:"Несправність PWM",spinup:"Розгін",pc_standby:"Режим очікування ПК",master_stop:"Загальна зупинка",stop_blocked:"Зупинку заблоковано захистом",calibration:"Калібрування",pump_fault:"Не підтверджено оберти помпи",pump_config:"Перевірте конфігурацію помпи через USB"};
 const sources={usb:"USB / LAN Control",ds18b20:"DS18B20",ntc:"NTC",mqtt:"MQTT"};
 function el(tag,text,parent){const e=document.createElement(tag);if(text!==null)e.textContent=text;if(parent)parent.append(e);return e}
 function button(p,text,fn){const b=el("button",text,p);b.onclick=fn;return b}
@@ -350,14 +351,15 @@ function refreshView(d){
         if(r)r.textContent=f.available?(f.rpm??"—")+" об/хв":"—";
         if(p){
             p.classList.toggle("warn",f.fault||Boolean(reason));
-            p.textContent=f.available?[fanModes[f.mode]||"—", "Застосовано PWM: "+reading(f.pwm,"%"), "Запит PWM: "+reading(f.dutyRequest,"%"),
-                "Запит RPM: "+reading(f.rpmRequest," об/хв"), "Темп.: "+temperature(f.temp,f.tempSource),
+            const requests=f.mode==="pump"?[pumpStates[f.pumpState],"Мін. оберти: "+reading(f.pumpMinRpm," об/хв"),"Робочий PWM: "+reading(f.pumpRunPwm,"%")]:
+                ["Запит PWM: "+reading(f.dutyRequest,"%"),"Запит RPM: "+reading(f.rpmRequest," об/хв")];
+            p.textContent=f.available?[fanModes[f.mode]||"—", "Застосовано PWM: "+reading(f.pwm,"%"), ...requests, "Темп.: "+temperature(f.temp,f.tempSource),
                 ...(Number.isFinite(f.temp2)?["Темп. 2: "+temperature(f.temp2,f.temp2Source)]:[]), ...(reason?[reason]:[])].join(" · "):"Недоступно"
         }
         if(limits){
             $("dutyInput"+n).min=f.partialPwm?0:100;$("dutyInput"+n).disabled=!f.canSetDuty;
             $("rpmInput"+n).disabled=!f.canSetRpm;
-            limits.textContent=[!f.partialPwm&&f.canSetDuty?"PWM лише 100%":null,!f.canSetRpm?"RPM потребує калібрування, TACH і доступного PWM":null].filter(Boolean).join(" · ")
+            limits.textContent=f.mode==="pump"?"Налаштування помпи лише через USB":[!f.partialPwm&&f.canSetDuty?"PWM лише 100%":null,!f.canSetRpm?"RPM потребує калібрування, TACH і доступного PWM":null].filter(Boolean).join(" · ")
         }
         if(f.fault)faults++;
         if(status){status.className=f.fault||reason?"warn":"";status.textContent=!f.available?"Канал недоступний":[f.fault?(f.resetAllowed?"Аварія зафіксована":"Аварія · скидання заблоковано"):"Немає зафіксованої аварії",reason].filter(Boolean).join(" · ")}

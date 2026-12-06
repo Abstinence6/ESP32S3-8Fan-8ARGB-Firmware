@@ -79,7 +79,8 @@ bool Transport::validPayload(const uint8_t* b,size_t n)const{
     char* start=line;while(*start==' ')++start;
     char* second=strchr(start,' ');
     if(second){*second++=0;while(*second==' ')++second;}
-    if(!strcmp(start,"LAN")||!strcmp(start,"OTA")||!strcmp(start,"WEB"))return false;
+    // Pump commissioning is physical USB only; allow read-only PUMP?.
+    if(!strcmp(start,"LAN")||!strcmp(start,"OTA")||!strcmp(start,"WEB")||!strcmp(start,"PUMP"))return false;
     if(!strcmp(start,"WIFI"))return second&&(!strcmp(second,"STATUS")||!strcmp(second,"CONFIG?"));
     if(!strcmp(start,"MQTT"))return second&&!strcmp(second,"CONFIG?");
     return *start!=0;

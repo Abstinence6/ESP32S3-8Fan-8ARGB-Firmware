@@ -82,6 +82,7 @@ const esp_partition_t* otherSlot() {
 bool safeToStart(FanController& fans, CoolingController& cooling, PcPowerController& pc) {
     if (cooling.calibrationActive() || pc.busy() ||
         pc.state()==PcPowerController::State::On || !fans.pwmFrequency()) return false;
+    cooling.abortBenchmarkLease();
     for (uint8_t ch=0; ch<board::kChannelCount; ++ch)
         if (pinmap::fanEnabled(ch) &&
             (!fans.setPercent(ch,100) || fans.getPercent(ch)!=100)) return false;

@@ -10,12 +10,13 @@ Open `http://<controller IPv4>:8080/` on the trusted local network, when the fir
 
 | Fan field | Meaning |
 | --- | --- |
-| `mode` | `auto`, `manual`, `rpm`, `calibration`, or `null` when unavailable (legacy MQTT spells fixed RPM `fixed_rpm`) |
+| `mode` | `auto`, `manual`, `rpm`, `calibration`, `pump`, or `null` when unavailable (legacy MQTT spells fixed RPM `fixed_rpm`) |
+| `pumpState`, `pumpMinRpm`, `pumpRunPwm` | Present only in pump mode: live verification state and commissioned minimum RPM / running duty. Provisioning is USB-only. See [Dedicated pump mode](PROTOCOL.md#dedicated-pump-mode). |
 | `dutyRequest`, `rpmRequest` | Controller's actual manual-duty percent or fixed RPM setpoint, respectively, across transports. `null` outside the respective mode. Not a client identity or evidence of which command won. |
 | `pwm`, `rpm` | Driver's applied duty percent and latest reliable TACH measurement. `rpm: null` means unavailable, not zero RPM; `pwm: null` means channel unavailable. No independent electrical measurement of PWM is implied. |
 | `temp`, `temp2` | Latest fresh sensor samples, in tenths of a degree Celsius; absent/stale sample is `null`. |
 | `tempSource`, `temp2Source` | `usb` (console input via USB **or** LAN Control), `ds18b20`, `ntc`, `mqtt`, or `null` when no fresh sample exists. These sources describe temperature only. No command owner/source is reported. |
-| `reason` | Observable guard or operating state, not telemetry-derived attribution for the last PWM write: `unavailable`, `calibration`, `pwm_fault`, `pc_standby`, `master_stop`, `fault`, `overheat`, `sensor`, `dc_lock`, `spinup`, `stop_blocked`, or `null` when no listed guard is observed. No conclusion about convergence, ramping, or motors is implied by `null`. |
+| `reason` | Observable guard or operating state, not attribution for the last PWM write: `unavailable`, `calibration`, `pwm_fault`, `pc_standby`, `master_stop`, `fault`, `pump_fault`, `pump_config`, `overheat`, `sensor`, `dc_lock`, `spinup`, `stop_blocked`, or `null` when no listed guard is observed. No conclusion about convergence, ramping, or motors is implied by `null`. |
 | `available`, `canSetAuto`, `canSetDuty`, `partialPwm`, `canSetRpm`, `fault`, `resetAllowed` | Live availability and qualification hints. Mutating handlers always recheck controller guards. |
 
 Lighting reports `available`, `mode`, `brightness`, `pattern`, `group`, `solidColor` (the controller's solid RGB setting, not measured pixels), and `outputEnabled` (logical output gate and mode, not actual light emission). Group state reports `configured`, `outputEnabled`, `fullActive`, active `mask`, and configured scene `pattern`, `brightness` and `speed`. Scene fields are not telemetry of external frames, transient overlays or current-limited output.
@@ -24,7 +25,7 @@ Browser writes use the existing allowlisted `POST /api/action` and check matchin
 
 ## Reset a fan fault
 
-Open **Налаштування → Діагностика** (or the alert in the header). Fix the physical cause first, then select **Скинути аварію** on the affected FAN channel and read the confirmation. The controller clears only that channel's current latched stall and uses the existing 100% spin-up routine. It does not change the configured operating mode or erase fault history. The thermal, sensor, and stall protections remain active; the fault can recur if the underlying cause persists. A blocked or unavailable channel cannot be reset. Calibration and master/standby pauses block the operation. Historical overheat or sensor events are not resettable latches.
+Open **Налаштування → Діагностика** (or the alert in the header). Fix the physical cause first, then select **Скинути аварію** on the affected channel and read the confirmation. The controller clears only that channel's current stall or pump startup/TACH latch and starts a new 100% spin-up, including fresh startup verification for a pump. It does not change the configured operating mode or erase fault history. The thermal, sensor, and stall protections remain active; the fault can recur if the underlying cause persists. A blocked or unavailable channel cannot be reset. Calibration and master/standby pauses block the operation. Historical overheat or sensor events are not resettable latches.
 
 The browser reads fresh state before confirmation, makes one POST, checks the exact channel and readback in the acknowledgement, then fetches `/api/state` again to verify the same channel is no longer latched. A timeout or inconsistent response is not shown as success and is never retried automatically. Firmware also checks availability and latch state immediately before mutation in the single hardware-control task.
 

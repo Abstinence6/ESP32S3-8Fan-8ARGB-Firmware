@@ -44,6 +44,9 @@ All regular commands and responses are single-line ASCII, except for multiple-li
 | `ALLFAN <percent>` | `ALLFAN 100` | Manual override on all channels |
 | `FANPWM?` | `FANPWM?` | Read the global fan supply PWM frequency, limits and build default |
 | `FANPWM <Hz>` | `FANPWM 1000` | Apply and save a shared frequency within the reported LEDC hardware range |
+| `PUMP? [ch]` | `PUMP? 1` | Read provisioned pump settings and live verification state |
+| `PUMP SET <ch> <minRPM> <runPWM> CONFIRM` | USB only | Persist a pump role for an electrically qualified channel |
+| `PUMP OFF <ch> CONFIRM` | USB only | Remove the pump role and return the channel to ordinary fan auto control |
 | `LED`, `ALLLED`, `OFF`, `ALLOFF`, `RAINBOW`, `BRIGHT` | `LED 3 255 0 0` | ARGB commands (unchanged) |
 
 Temperatures must be integers from 0 to 1250 (0.0–125.0 °C). Each curve has five temperature points in 0–125 °C, strictly ascending, and PWM 0–100%, nondecreasing. NVS is written for explicit configuration changes or completed calibration, never by streaming temperatures or `STATUS`.
@@ -230,6 +233,49 @@ outputs remain at full duty and `FANPWM?` reports hardware unavailable until
 recovery. Clients must re-read configuration after errors and report success
 only after `OK FANPWM` followed by matching readback. The existing DC hardware
 interlock, temperature watchdog and fault handling remain in force.
+
+## Dedicated pump mode
+
+Probe `VERSION?` for `PUMP_NVS=1` before showing pump controls. Select a one-based
+channel with available PWM/TACH and `TYPE 3`, configure its PPR first, and require
+explicit confirmation that the actual pump/driver, active frequency, and running
+duty are electrically qualified (see [Fan Modes](FAN_MODES.md#dedicated-pump-mode-opt-in)).
+Run `PUMP SET <ch> <minRPM> <runPWM> CONFIRM` only over physical USB, with
+the master/standby gate enabled and no calibration in progress. `minRPM` is
+60–25000 and `runPWM` 1–100 percent; if `DC_READY=0` only 100 is accepted.
+`PUMP OFF <ch> CONFIRM` removes the role; it does **not** turn off pump power.
+LAN Control accepts the read-only query, not writes (a forbidden command closes
+the session). Disconnect LAN Control before commissioning over USB.
+
+Both writes return `OK PUMP` only after acceptance, or `ERR ...`. Read the
+same channel again and require matching settings and `PUMP_END` before reporting
+success. Acceptance is independent of whether startup has been verified. The
+query returns all eight channels without an argument or exactly one with one:
+
+```text
+PUMP? 1
+PUMP CH=1 AVAILABLE=1 STATE=starting MIN_RPM=900 RUN_PWM=100
+PUMP_END
+```
+
+`STATE` is `off`, `starting`, `running`, `fault`, `paused`, or `config_fault`.
+`off` has both numeric settings zero; `AVAILABLE=0` always means no physical
+actuation, even if a stored role is invalid. `STATUS`/`HEALTH` report `MODE=pump`.
+`READBACK`/Web/MQTT expose `mode:"pump"` and `pumpState`, `pumpMinRpm`, `pumpRunPwm`
+when the channel is available and provisioned; use applied `pwm` and valid `rpm`
+separately from persisted values. Fault code `5` is unverified startup and `6`
+is missing, invalid, stale or below-floor running TACH. Existing `CLEARFAULT <ch>`
+and Web diagnostic reset re-arm a runtime latch at full power, not a corrupt
+configuration. Diagnose the underlying fault before any re-arm.
+
+Windows should disable ordinary Auto, manual PWM, fixed RPM and calibration on
+a pump and exclude it from scheduled, grouped, benchmark and one-shot ordinary
+fan writes. The firmware rejects ordinary targeted writes; an `ALLFAN` or
+`FANMASK` operation that includes a pump fails preflight as a group. `ALLAUTO`
+leaves the pump untouched. Changing `TYPE`/PPR on a pump or changing shared
+`FANPWM` while a pump role exists requires deprovisioning first. The existing
+intentional global master OFF and PC standby remain separate from ordinary fan
+control: they can still stop pumps on qualified hardware when safety permits.
 
 ## Replies
 

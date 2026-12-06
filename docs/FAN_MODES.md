@@ -57,4 +57,49 @@ PID; recalibrate at the chosen frequency. See the
 - A missing PC/MQTT temperature still forces 100% demand after 10 s in every
   firmware mode. At reset, only correctly designed hardware can deliver power.
 
-See [PCB_NEXT.md](PCB_NEXT.md), [MQTT.md](MQTT.md).
+## Dedicated pump mode (opt-in)
+
+A pump is a **control role**, not a new connector type. It requires an enabled
+PWM/TACH pair and `TYPE 3`. `PUMP_NVS=1` means the firmware supports the role;
+it does **not** qualify a board, connector or pump. Provision only after
+validating the exact pump and power stage for supply voltage, steady and inrush
+current, MOSFET/filter heating, transients, TACH levels/PPR and noise, run duty
+at the **active** switching frequency, and fail-ON behavior at reset. Never use
+this as a 4-wire pump control interface or chop the supply of a pump not rated
+for it. `DC_READY=0` allows only `RUN_PWM=100`, with the same TACH checks; even
+100% requires electrical qualification. LC25 retains its fixed 25 kHz profile
+and locked partial-duty interlock.
+
+- On boot, provisioning, unpause or fault reset: command 100% for at least
+  four seconds; require a fresh, valid TACH window measured after that start
+  at or above `MIN_RPM` before reducing duty. No observed edges is a failure,
+  not an exemption. The firmware then applies the commissioned `RUN_PWM` if
+  thermal telemetry and hardware allow it. This is a fixed running duty with
+  a monitored RPM floor, not PID control and not proof of coolant flow.
+- A missing, stale, implausible or below-floor TACH window after startup
+  immediately commands 100% on the control tick and latches a pump fault.
+  No power cycling, automatic re-arm or ordinary fan stall retry. Fix the
+  cause before an explicit reset; a reboot also rechecks from full duty.
+  Missing temperature telemetry or overheat independently forces 100%,
+  regardless of any configured ordinary fan reserve. All of these are
+  commanded duty, not an electrical guarantee or a substitute for a separate
+  flow/thermal shutdown protection.
+- Per-channel off/duty, auto/fixed RPM, calibration, and cooling curves
+  (including offline and leased profiles) do not control a pump. The **explicit
+  global master OFF and configured PC standby** can still stop it if the
+  existing whole-device safety checks pass, including DC qualification,
+  completed pump startup, no latched fault, and safe temperatures or the
+  existing trusted-PLED exception. An actual stop suspends TACH faulting;
+  resumed power starts a new verification. Do not configure a global stop or
+  standby for a system that requires continuous circulation through those states.
+- Pump settings have separate versioned, checksummed per-channel NVS records;
+  existing fan records are unchanged. Enrollment is bound to PWM/TACH GPIOs,
+  PPR and PWM frequency. A recognized but corrupt/incompatible record blocks
+  ordinary control and leaves an existing enabled output at 100%; it never
+  enables a deliberately unassigned GPIO. Disconnect/unpower the pump before
+  removing the role to rewire or change switching conditions. Do not downgrade
+  to firmware without `PUMP_NVS=1` with a pump still attached: older firmware
+  ignores the pump role and can apply ordinary fan settings.
+
+See [pump provisioning and Windows readback](PROTOCOL.md#dedicated-pump-mode),
+[PCB_NEXT.md](PCB_NEXT.md), and [MQTT.md](MQTT.md).

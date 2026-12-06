@@ -97,6 +97,27 @@ def dashboard_fixture():
 
 
 class DashboardBrowserTests(unittest.TestCase):
+    def test_pump_shows_verified_role_and_disables_ordinary_fan_controls(self):
+        with dashboard_fixture() as fixture, sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={'width': 360, 'height': 760})
+            fixture['state']['fans'][0].update(
+                mode='pump', pumpState='starting', pumpMinRpm=900, pumpRunPwm=60,
+                fault=False, resetAllowed=False, canSetAuto=False,
+                canSetDuty=False, canSetRpm=False, partialPwm=False)
+            page.goto(fixture['origin'])
+            expect(page.locator('#f1')).to_contain_text('Перевірка запуску')
+            expect(page.locator('#f1')).to_contain_text('Мін. оберти: 900 об/хв')
+            expect(page.locator('#f1')).to_contain_text('Застосовано PWM: 100%')
+            expect(page.locator('#limits1')).to_contain_text('лише через USB')
+            expect(page.locator('#dutyInput1')).to_be_disabled()
+            expect(page.locator('#rpmInput1')).to_be_disabled()
+            fixture['state']['fans'][0].update(pumpState='fault', fault=True, reason='pump_fault')
+            expect(page.locator('#f1')).to_contain_text('Не підтверджено оберти помпи')
+            self.assertEqual(fixture['requests'], [])
+            self.assertEqual(page.evaluate('document.documentElement.scrollWidth'), 360)
+            browser.close()
+
     def test_cooling_checks_capability_and_confirms_requested_not_applied(self):
         with dashboard_fixture() as fixture, sync_playwright() as playwright:
             browser = playwright.chromium.launch()

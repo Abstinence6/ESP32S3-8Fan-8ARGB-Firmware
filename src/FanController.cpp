@@ -51,6 +51,7 @@ bool FanController::begin() {
                            reinterpret_cast<void*>(static_cast<uintptr_t>(i)), FALLING);
     }
     previousSampleMs_ = millis();
+    sampleDurationMs_ = 0;
     pwmInitialized_ = true;
     pwmHealthy_ = true;
     return true;
@@ -131,6 +132,7 @@ bool FanController::setPwmFrequency(uint32_t hz) {
         tachReliable_[ch] = false;
     }
     previousSampleMs_ = millis();
+    sampleDurationMs_ = 0;
     return applied;
 }
 
@@ -179,6 +181,12 @@ bool FanController::hasRpmFeedback(uint8_t channel) const {
 
 bool FanController::tachReliable(uint8_t channel) const {
     return channel < board::kChannelCount && hasRpmFeedback(channel) && tachReliable_[channel];
+}
+
+bool FanController::tachFresh(uint8_t channel, uint32_t nowMs) const {
+    return tachReliable(channel) && sampleDurationMs_ &&
+        sampleDurationMs_ <= 2U * board::kRpmUpdateMs &&
+        nowMs - previousSampleMs_ < 2U * board::kRpmUpdateMs;
 }
 
 bool FanController::tachObserved(uint8_t channel) const {
@@ -231,16 +239,16 @@ void FanController::update(uint32_t nowMs) {
     for (uint8_t i = 0; i < board::kChannelCount; ++i) {
         const uint32_t delta = currentPulses[i] - previousPulses_[i];
         previousPulses_[i] = currentPulses[i];
-        const uint32_t candidate = static_cast<uint32_t>(
-            (static_cast<uint64_t>(delta) * 60000ULL) /
-            (static_cast<uint64_t>(elapsedMs) * ppr_[i]));
+        const uint64_t candidate = (static_cast<uint64_t>(delta) * 60000ULL) /
+            (static_cast<uint64_t>(elapsedMs) * ppr_[i]);
         // An interrupted supply may generate spurious TACH transitions.
         // This sanity guard catches obvious noise, but oscilloscope validation
         // is still required before closed-loop power modulation is enabled.
         tachReliable_[i] = hasRpmFeedback(i) && delta > 0 &&
-                           candidate >= 60 && candidate <= board::kMaxValidRpm;
+                           candidate >= board::kMinValidRpm && candidate <= board::kMaxValidRpm;
         if (tachReliable_[i]) tachObserved_[i] = true;
         rpm_[i] = tachReliable_[i] ? candidate : 0;
     }
     previousSampleMs_ = nowMs;
+    sampleDurationMs_ = elapsedMs;
 }
