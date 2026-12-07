@@ -9,6 +9,18 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class LightC6RuntimePinsTest(unittest.TestCase):
+    def test_pc_power_gpio_and_one_shot_timer(self):
+        with tempfile.TemporaryDirectory(prefix='light-c6-power-') as folder:
+            out = Path(folder) / 'power-wire'
+            subprocess.run([
+                os.environ.get('CXX', 'g++'), '-std=c++17', '-pthread', '-Wall', '-Wextra', '-Werror',
+                '-DARDUINO_ARCH_ESP32=1', '-DCONFIG_IDF_TARGET_ESP32C6=1', '-DFANARGB_LIGHT_C6=1',
+                '-Iinclude', '-Itest/native/mock', '-Itest/native/pc_power_mock',
+                'src/Light/C6PinConfig.cpp', 'test/native/mock/Arduino.cpp',
+                'test/native/test_light_pc_power_wire.cpp', '-o', out,
+            ], cwd=ROOT, check=True, timeout=45)
+            subprocess.run([out], cwd=folder, check=True, timeout=5)
+
     def test_waveshare_status_led_patterns_and_eight_strip_outputs(self):
         with tempfile.TemporaryDirectory(prefix='light-c6-status-') as folder:
             for cdc in (0, 1):

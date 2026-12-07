@@ -1,0 +1,34 @@
+#pragma once
+#include <cstdint>
+
+// Logic for a fixed-duration PC power pulse. The caller must schedule a
+// hardware-backed release before driving HIGH; failure must leave the pin LOW.
+// The independently confirmed external hardware limiter remains required.
+namespace lightpower {
+enum class PulseResult { Started, Busy, Unavailable, TimerFailed };
+class Pulse {
+public:
+    using Arm = bool (*)(uint32_t milliseconds, void* context);
+    using Drive = void (*)(bool high, void* context);
+    Pulse(Arm arm, Drive drive, void* context) : arm_(arm), drive_(drive), context_(context) {}
+    PulseResult start(bool available, bool force) {
+        if (!available) return PulseResult::Unavailable;
+        if (active_) return PulseResult::Busy;
+        active_ = true;
+        if (!arm_(force ? 2000U : 500U, context_)) {
+            active_ = false;
+            drive_(false, context_);
+            return PulseResult::TimerFailed;
+        }
+        drive_(true, context_);
+        return PulseResult::Started;
+    }
+    void release() { drive_(false, context_); active_ = false; }
+    bool active() const { return active_; }
+private:
+    Arm arm_;
+    Drive drive_;
+    void* context_;
+    bool active_ = false;
+};
+}

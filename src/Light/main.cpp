@@ -247,7 +247,7 @@ void handleLine(char* line) {
         serial_.print(lightpins::kDsPin != -1 ? 1 : 0);
         serial_.print(F(" SENSORS=")); serial_.print(probes.count());
 #else
-        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1"));
+        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
         serial_.print(F(" STATUS_LED=1"));
 #endif

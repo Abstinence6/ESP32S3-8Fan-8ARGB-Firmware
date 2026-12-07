@@ -6,6 +6,11 @@
 #include "LightPins.h"
 #include "MetadataWire.h"
 #include <array>
+#if defined(ARDUINO_ARCH_ESP32)
+#include <esp_timer.h>
+#include <mutex>
+#include "C6PowerPulse.h"
+#endif
 
 #if defined(FANARGB_LIGHT_C6_DEFAULT_MAP) && defined(ARDUINO_ARCH_ESP32)
 extern "C" esp_err_t __real_nvs_flash_init();
@@ -41,6 +46,22 @@ nvs_handle_t nvs;
 Map configured = kNone, effective = kNone;
 State state = State::Unavailable;
 lightpower::LedSense powerLed;
+#if defined(ARDUINO_ARCH_ESP32)
+std::mutex powerLock;
+esp_timer_handle_t powerTimer = nullptr;
+int powerPin = -1;
+bool armPowerTimer(uint32_t ms, void*) {
+    return powerTimer && esp_timer_start_once(powerTimer, uint64_t(ms) * 1000U) == ESP_OK;
+}
+void drivePower(bool high, void*) {
+    if (powerPin >= 0) digitalWrite(powerPin, high ? HIGH : LOW);
+}
+lightpower::Pulse powerPulse(armPowerTimer, drivePower, nullptr);
+void releasePower(void*) {
+    std::lock_guard<std::mutex> guard(powerLock);
+    powerPulse.release();
+}
+#endif
 
 constexpr bool valid(const Map& pins) {
     uint32_t used = 0;
@@ -182,9 +203,21 @@ void begin() {
         ? readSaved(configured) : State::Unavailable;
     if (state == State::Empty) configured = kDefault;
     effective = configured;
-    // The output role is only reserved in this release: input mode disables
-    // the pad driver and pulls. Nothing configures OUTPUT or writes its latch.
-    if (effective[kPowerSwitch] >= 0) pinMode(effective[kPowerSwitch], INPUT);
+    if (effective[kPowerSwitch] >= 0) {
+#if defined(ARDUINO_ARCH_ESP32)
+        powerPin = effective[kPowerSwitch];
+        esp_timer_create_args_t args{};
+        args.callback = releasePower;
+        args.name = "pc-pulse";
+        if (!powerTimer && esp_timer_create(&args, &powerTimer) != ESP_OK) powerTimer = nullptr;
+        // Load the inactive latch before enabling the output driver.
+        digitalWrite(powerPin, LOW);
+        if (powerTimer) pinMode(powerPin, OUTPUT);
+        else pinMode(powerPin, INPUT);
+#else
+        pinMode(effective[kPowerSwitch], INPUT);
+#endif
+    }
     powerLed.begin(effective[kPowerLed]);
 }
 
@@ -195,11 +228,29 @@ bool restartPending() { return pending(); }
 
 void powerConsole(char*& arguments, Stream& out) {
     const char* op = strtok_r(nullptr, " \t", &arguments);
+#if defined(ARDUINO_ARCH_ESP32)
+    if (op && (!strcmp(op, "PRESS") || !strcmp(op, "FORCE")) && !strtok_r(nullptr, " \t", &arguments)) {
+        std::lock_guard<std::mutex> guard(powerLock);
+        const bool available = powerPin >= 0 && powerTimer && !pending() && !lightota::busy();
+        const auto result = powerPulse.start(available, !strcmp(op, "FORCE"));
+        if (result == lightpower::PulseResult::Started) out.println(F("OK PC_PULSE"));
+        else if (result == lightpower::PulseResult::Busy) out.println(F("ERR PC busy"));
+        else out.println(F("ERR PC unavailable"));
+        return;
+    }
+#endif
     if (!op || strcmp(op, "STATUS") || strtok_r(nullptr, " \t", &arguments)) {
         out.println(F("ERR PC unavailable"));
         return;
     }
+#if defined(ARDUINO_ARCH_ESP32)
+    std::lock_guard<std::mutex> guard(powerLock);
+    out.print(F("PC PULSE=")); out.print(powerTimer && powerPin >= 0 ? 1 : 0);
+    out.print(F(" BUSY=")); out.print(powerPulse.active() ? 1 : 0);
+    out.print(F(" PWR_LED_LEVEL="));
+#else
     out.print(F("PC disabled BUSY=0 PWR_LED_LEVEL="));
+#endif
     out.println(powerLedLevel());
 }
 
