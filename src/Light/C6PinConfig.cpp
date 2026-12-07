@@ -1,0 +1,234 @@
+#include <Arduino.h>
+#include <nvs.h>
+#include "C6PinConfig.h"
+#include "C6PowerSense.h"
+#include "C6Ota.h"
+#include "LightPins.h"
+#include "MetadataWire.h"
+#include <array>
+
+#if defined(FANARGB_LIGHT_C6_DEFAULT_MAP) && defined(ARDUINO_ARCH_ESP32)
+extern "C" esp_err_t __real_nvs_flash_init();
+extern "C" esp_err_t __wrap_nvs_flash_init() {
+    // Prevent Arduino from erasing broken/incompatible NVS and then using the default map.
+    const esp_err_t result = __real_nvs_flash_init();
+    return result == ESP_ERR_NVS_NO_FREE_PAGES || result == ESP_ERR_NVS_NEW_VERSION_FOUND
+        ? ESP_FAIL : result;
+}
+#endif
+
+namespace lightpins {
+namespace {
+constexpr size_t kPowerSwitch = kArgbPinCount, kPowerLed = kPowerSwitch + 1;
+using LegacyMap = std::array<int8_t, kArgbPinCount>;
+using Map = std::array<int8_t, kArgbPinCount + 2>;
+constexpr Map kNone = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+#ifdef FANARGB_LIGHT_C6_DEFAULT_MAP
+constexpr Map kDefault = {0, 1, 2, 3, 19, 20, 21, 22, -1, -1};
+#else
+constexpr Map kDefault = kNone;
+#endif
+constexpr uint32_t kLegacyFormat = 0x31475036; // C6 ARGB pin record, version 1
+constexpr uint32_t kRoleFormat = 0x32475036;   // C6 ARGB and PC roles, version 2
+constexpr char kKey[] = "map";
+struct LegacyRecord { uint32_t format; LegacyMap pins; uint32_t crc; };
+struct RoleRecord { uint32_t format; Map pins; uint8_t reserved[2]; uint32_t crc; };
+static_assert(sizeof(LegacyRecord) == 16 && offsetof(LegacyRecord, crc) == 12, "C6 pin record v1 layout");
+static_assert(sizeof(RoleRecord) == 20 && offsetof(RoleRecord, crc) == 16, "C6 pin record v2 layout");
+enum class State { Empty, Valid, Invalid, Unavailable };
+const char* const kStates[] = {"EMPTY", "VALID", "INVALID", "UNAVAILABLE"};
+nvs_handle_t nvs;
+Map configured = kNone, effective = kNone;
+State state = State::Unavailable;
+lightpower::LedSense powerLed;
+
+constexpr bool valid(const Map& pins) {
+    uint32_t used = 0;
+    for (int pin : pins) {
+        if (!allowed(pin)) return false;
+        if (pin == -1) continue;
+        const uint32_t bit = 1U << pin;
+        if (used & bit) return false;
+        used |= bit;
+    }
+    return true;
+}
+static_assert(valid(kDefault), "Invalid or duplicate default C6 ARGB GPIO");
+
+template<class Record>
+uint32_t checksum(const Record& record) {
+    return PortableMetadata::crc32(reinterpret_cast<const uint8_t*>(&record), offsetof(Record, crc));
+}
+
+State readSaved(Map& pins) {
+    pins = kNone;
+    nvs_type_t type;
+    const esp_err_t found = nvs_find_key(nvs, kKey, &type);
+    if (found == ESP_ERR_NVS_NOT_FOUND) return State::Empty;
+    if (found != ESP_OK) return State::Unavailable;
+    if (type != NVS_TYPE_BLOB) return State::Invalid;
+    uint8_t bytes[sizeof(RoleRecord)];
+    size_t length = sizeof(bytes);
+    const esp_err_t loaded = nvs_get_blob(nvs, kKey, bytes, &length);
+    if (loaded != ESP_OK && loaded != ESP_ERR_NVS_INVALID_LENGTH) return State::Unavailable;
+    if (loaded != ESP_OK) return State::Invalid;
+    Map candidate = kNone;
+    if (length == sizeof(LegacyRecord)) {
+        LegacyRecord record;
+        memcpy(&record, bytes, sizeof(record));
+        if (record.format != kLegacyFormat || record.crc != checksum(record)) return State::Invalid;
+        for (size_t i = 0; i < kArgbPinCount; ++i) candidate[i] = record.pins[i];
+    } else if (length == sizeof(RoleRecord)) {
+        RoleRecord record;
+        memcpy(&record, bytes, sizeof(record));
+        if (record.format != kRoleFormat || record.reserved[0] || record.reserved[1] ||
+            record.crc != checksum(record)) return State::Invalid;
+        candidate = record.pins;
+    } else {
+        return State::Invalid;
+    }
+    if (!valid(candidate)) return State::Invalid;
+    pins = candidate;
+    return State::Valid;
+}
+
+bool pending() { return state == State::Valid && configured != effective; }
+
+void printMap(Stream& out, const Map& pins, size_t first, size_t end) {
+    for (size_t i = first; i < end; ++i) {
+        if (i != first) out.print(",");
+        out.print(static_cast<int>(pins[i]));
+    }
+}
+
+void printStatus(Stream& out, bool full) {
+    // Existing PC settings need a usable baseline map to be reported as VALID.
+    const State reported = state == State::Empty && kDefault != kNone ? State::Valid : state;
+    out.print(F("PINCFG STATE=")); out.print(kStates[static_cast<unsigned>(reported)]);
+    const bool argbPending = memcmp(configured.data(), effective.data(), kArgbPinCount) != 0;
+    out.print(F(" PENDING=")); out.print((full ? pending() : state == State::Valid && argbPending) ? 1 : 0);
+    out.print(F(" ALLOWED="));
+    bool first = true;
+    for (int pin = 0; pin < 31; ++pin) {
+        if (!allowed(pin)) continue;
+        if (!first) out.print(",");
+        out.print(pin);
+        first = false;
+    }
+    out.print(F(" CONFIGURED=")); printMap(out, configured, 0, kArgbPinCount);
+    out.print(F(" EFFECTIVE=")); printMap(out, effective, 0, kArgbPinCount);
+    if (full) {
+        out.print(F(" PC_CONFIGURED=")); printMap(out, configured, kPowerSwitch, configured.size());
+        out.print(F(" PC_EFFECTIVE=")); printMap(out, effective, kPowerSwitch, effective.size());
+        out.print(F(" PWR_LED_LEVEL="));
+        out.print(powerLed.level());
+    }
+    out.println("");
+}
+
+bool conflictsWithLive(const Map& candidate) {
+    // A PC-role pin cannot change owners while its previous assignment is applied.
+    // ARGB-only swaps retain the existing behavior.
+    for (size_t i = 0; i < candidate.size(); ++i) {
+        if (candidate[i] < 0) continue;
+        for (size_t j = 0; j < effective.size(); ++j) {
+            if (i != j && (i >= kPowerSwitch || j >= kPowerSwitch) && candidate[i] == effective[j]) return true;
+        }
+    }
+    return false;
+}
+
+esp_err_t store(const Map& candidate) {
+    if (candidate[kPowerSwitch] < 0 && candidate[kPowerLed] < 0) {
+        LegacyRecord record{kLegacyFormat, {}, 0};
+        for (size_t i = 0; i < kArgbPinCount; ++i) record.pins[i] = candidate[i];
+        record.crc = checksum(record);
+        return nvs_set_blob(nvs, kKey, &record, sizeof(record));
+    }
+    RoleRecord record{kRoleFormat, candidate, {}, 0};
+    record.crc = checksum(record);
+    return nvs_set_blob(nvs, kKey, &record, sizeof(record));
+}
+
+const char* save(char*& arguments, bool full) {
+    // Old clients may still change ARGB, but must never clear or repurpose PC roles.
+    Map candidate = configured;
+    for (size_t i = 0; i < (full ? candidate.size() : kArgbPinCount); ++i) {
+        auto& pin = candidate[i];
+        const char* token = strtok_r(nullptr, " \t", &arguments);
+        if (token && !strcmp(token, "-1")) { pin = -1; continue; }
+        uint32_t value;
+        if (!metadatawire::number(token, 30, value)) return "ERR PINCFG arguments";
+        pin = static_cast<int8_t>(value);
+    }
+    if (strtok_r(nullptr, " \t", &arguments)) return "ERR PINCFG arguments";
+    if (!valid(candidate)) return "ERR PINCFG reserved or duplicate GPIO";
+    if (conflictsWithLive(candidate)) return "ERR PINCFG live GPIO conflict";
+    if (lightota::busy()) return "ERR PINCFG OTA busy";
+    if (state == State::Unavailable) return "ERR PINCFG NVS";
+    if (state == State::Valid && candidate == configured) return "OK PINCFG_SAVED";
+    if (store(candidate) != ESP_OK || nvs_commit(nvs) != ESP_OK)
+        return "ERR PINCFG NVS";
+    state = readSaved(configured);
+    return state == State::Valid && configured == candidate ? "OK PINCFG_SAVED" : "ERR PINCFG NVS";
+}
+} // namespace
+
+void begin() {
+    configured = effective = kNone;
+    if (nvs) nvs_close(nvs);
+    nvs = 0;
+    state = nvs_open("light-c6-pins", NVS_READWRITE, &nvs) == ESP_OK
+        ? readSaved(configured) : State::Unavailable;
+    if (state == State::Empty) configured = kDefault;
+    effective = configured;
+    // The output role is only reserved in this release: input mode disables
+    // the pad driver and pulls. Nothing configures OUTPUT or writes its latch.
+    if (effective[kPowerSwitch] >= 0) pinMode(effective[kPowerSwitch], INPUT);
+    powerLed.begin(effective[kPowerLed]);
+}
+
+void pollPowerSense(uint32_t now) { powerLed.poll(now); }
+const char* powerLedLevel() { return powerLed.level(); }
+void readStatus(Stream& out, bool full) { printStatus(out, full); }
+bool restartPending() { return pending(); }
+
+void powerConsole(char*& arguments, Stream& out) {
+    const char* op = strtok_r(nullptr, " \t", &arguments);
+    if (!op || strcmp(op, "STATUS") || strtok_r(nullptr, " \t", &arguments)) {
+        out.println(F("ERR PC unavailable"));
+        return;
+    }
+    out.print(F("PC disabled BUSY=0 PWR_LED_LEVEL="));
+    out.println(powerLedLevel());
+}
+
+void disableOutputs() {
+    for (size_t i = 0; i < kArgbPinCount; ++i) effective[i] = -1;
+    if (state == State::Empty && configured != kNone) {
+        configured = kNone;
+        state = State::Unavailable;
+    }
+}
+bool argbEnabled(uint8_t ch) { return ch < kArgbPinCount && effective[ch] != -1; }
+uint8_t argbPin(uint8_t ch) { return static_cast<uint8_t>(effective[ch]); }
+
+bool console(const char* command, char*& arguments, Stream& out) {
+    const char* op = strtok_r(nullptr, " \t", &arguments);
+    if (!strcmp(command, "PINCFG?") && !op) {
+        printStatus(out, false);
+    } else if (!strcmp(command, "PINCFG") && op && !strcmp(op, "FULL?") && !strtok_r(nullptr, " \t", &arguments)) {
+        printStatus(out, true);
+    } else if (!strcmp(command, "PINCFG") && op && (!strcmp(op, "SET") || !strcmp(op, "SETROLES"))) {
+        out.println(save(arguments, !strcmp(op, "SETROLES")));
+    } else if (!strcmp(command, "PINCFG") && op && !strcmp(op, "REBOOT") &&
+               !strtok_r(nullptr, " \t", &arguments)) {
+        if (lightota::busy()) out.println(F("ERR PINCFG OTA busy"));
+        else if (!pending()) out.println(F("ERR PINCFG no pending map"));
+        else { out.println(F("OK PINCFG_REBOOT")); return true; }
+    } else {
+        out.println(F("ERR PINCFG arguments"));
+    }
+    return false;
+}
+} // namespace lightpins

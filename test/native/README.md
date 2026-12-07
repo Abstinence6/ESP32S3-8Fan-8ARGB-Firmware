@@ -11,6 +11,26 @@ The C++ runner builds the firmware source files (with lightweight mocks for Ardu
 
 These are **host smoke tests**, not an actual ESP32-S3 build or electrical validation. GitHub Actions runs the PlatformIO cross-compiler. Hardware behavior, fan stall/current, thermals and signal integrity require bench testing.
 
+For the Waveshare C6-Zero strip regression, run `bash test/native/run_c6_pinned_neo.sh` with the PlatformIO directory for Adafruit NeoPixel 1.15.2. It compiles the real library and console, reproduces two dropped-output cases with the old backend, then uses the UART and native USB build flags to verify the GRB timing symbols submitted to the stubbed ESP-IDF driver. `test_light_c6_runtime_pins.py` covers all eight pins, boot-off, binary RGB, the limiter, retries, and coexistence with GPIO8 on both transports. Neither test measures optical output.
+
+For the C6 LAN and direct RGB host checks (requires a POSIX host), run:
+
+```sh
+g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_TEST_C6_LOOPBACK -Isrc/Light \
+  test/native/test_light_c6_lan.cpp src/Light/C6Lan.cpp -o "$TMPDIR/c6-lan-test"
+"$TMPDIR/c6-lan-test"
+g++ -std=c++17 -Wall -Wextra -Werror -DFANARGB_LIGHT_C6=1 -DFANARGB_TEST_C6_RGB_SOCKET \
+  -DFANARGB_TEST_C6_DDP_PORT=44048 -DFANARGB_TEST_C6_SACN_PORT=45568 \
+  -Iinclude -Isrc/Light -Itest/native/mock test/native/test_light_c6_direct_rgb.cpp \
+  src/Light/C6DirectRgb.cpp src/Light/C6Lan.cpp src/ArgbController.cpp src/Light/C6PinConfig.cpp \
+  src/Light/C6Ota.cpp test/native/mock/Arduino.cpp -o "$TMPDIR/c6-rgb-test"
+"$TMPDIR/c6-rgb-test"
+LIGHT_C6_LAN_TEST=1 PYTHONPATH=/path/to/patched/main-pc \
+  python -m unittest test.python.test_light_c6_lan
+```
+
+Use a writable `TMPDIR` and unused loopback UDP ports. These exercises use real loopback TCP/UDP and the production route/lease logic with mock ARGB outputs; they do not transmit to a device or verify radio/mDNS delivery. `python -m unittest test.python.test_light_c6_effects` additionally exercises effects, the current budget and USB session changes together with production direct RGB leases on both console transports. The runtime-pin test covers debounced power LED input, rejection of PC actions, and high-impedance power-switch pin mode.
+
 The LC25 tests exercise its fixed 25 kHz policy through initial hardware setup,
 stored settings and the serial protocol. They check restoration of an invalid
 1 kHz record, storage-failure behavior, separation from old prototype GPIO and

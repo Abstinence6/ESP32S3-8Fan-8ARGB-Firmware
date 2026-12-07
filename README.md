@@ -1,10 +1,10 @@
 # ESP32S3-8Fan-8ARGB-Firmware
 
-ESP32-S3 C++ firmware, PlatformIO environments, GPIO configuration, native tests and Web UI.
+This isolated snapshot defaults to [ESP32-C6 Light](docs/ESP32C6_LIGHT.md), an ARGB build for the PC-hosted Light app. `pio run` builds the generic C6 native USB variant with no assigned strip pins and network services off until provisioned over USB. The C6 UART0 alternative is explicit. C6 has no controller-side sensors; PC sensors are unchanged. The original [ESP32-C3 Light](docs/ESP32C3_LIGHT.md) targets remain available explicitly, and the original C3 working tree is separate.
 
-See [protocol](docs/PROTOCOL.md), [prototype instructions](docs/N16R8_PROTOTYPE.md), [LC25 firmware](docs/LC25_FIRMWARE.md), [wiring](docs/WIRING.md) and [release instructions](docs/RELEASING.md). Build with `pio run`; run `bash test/native/run.sh`. LC25 remains an engineering build; DC safety guards are unchanged. Cross-language CI uses an immutable compatible Software commit for interoperability tests and verification through the desktop updater.
+The ESP32-S3 full firmware remains available by explicit environment. See [protocol](docs/PROTOCOL.md), [prototype instructions](docs/N16R8_PROTOTYPE.md), [LC25 firmware](docs/LC25_FIRMWARE.md), [wiring](docs/WIRING.md) and [release instructions](docs/RELEASING.md). Run `bash test/native/run.sh` for existing S3 behavior checks. LC25 remains an engineering build; DC safety guards are unchanged. Cross-language CI uses an immutable compatible Software commit for the S3 interoperability and updater tests.
 
-## Builds and updates
+## ESP32-S3 builds and updates
 
 Branches, pull requests and manual runs produce a verified development ZIP and
 separate debug symbols. A new stable version is published only for a pushed

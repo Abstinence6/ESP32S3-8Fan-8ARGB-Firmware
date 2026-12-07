@@ -7,6 +7,7 @@
 typedef uint16_t neoPixelType;
 static constexpr neoPixelType NEO_GRB = 1;
 static constexpr neoPixelType NEO_KHZ800 = 2;
+static constexpr neoPixelType NEO_RGB = 4;
 
 class Adafruit_NeoPixel {
 public:
@@ -24,6 +25,15 @@ public:
     uint16_t numPixels() const { return static_cast<uint16_t>(data_.size()); }
     void setPixelColor(uint16_t pos, uint32_t color) { if (pos < data_.size()) data_[pos] = color; }
     uint32_t getPixelColor(uint16_t pos) const { return pos < data_.size() ? data_[pos] : 0; }
+    const uint8_t* getPixels() const {
+        grb_.clear();
+        for (auto rgb : data_) {
+            grb_.push_back(rgb >> 8);
+            grb_.push_back(rgb >> 16);
+            grb_.push_back(rgb);
+        }
+        return grb_.data();
+    }
     static uint32_t Color(uint8_t red, uint8_t green, uint8_t blue) {
         return (uint32_t(red) << 16) | (uint32_t(green) << 8) | blue;
     }
@@ -34,6 +44,7 @@ private:
     uint8_t brightness_ = 0;
     unsigned shows_ = 0;
     std::vector<uint32_t> data_;
+    mutable std::vector<uint8_t> grb_;
     inline static std::map<uint16_t,std::vector<uint32_t>> shown_;
     inline static std::function<void(uint16_t)> showObserver_;
 };

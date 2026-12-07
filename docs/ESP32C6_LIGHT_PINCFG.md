@@ -1,0 +1,29 @@
+# ESP32-C6 Light: local USB GPIO configuration
+
+`VERSION?` advertises `PINCFG=1` only on ESP32-C6 Light. These commands are local USB serial only (CDC or the USB-to-UART bridge). There is no GPIO write command or pin-config route on the controller's network. The PC-hosted UI should require explicit operator confirmation of the actual board wiring before saving or rebooting.
+
+```
+PINCFG?
+PINCFG STATE=<EMPTY|VALID|INVALID|UNAVAILABLE> PENDING=<0|1> ALLOWED=0,1,2,3,18,19,20,21,22,23 CONFIGURED=<p1,...,p8> EFFECTIVE=<p1,...,p8>
+```
+
+Fields are space-separated; lists are comma-separated, in logical zone order 1–8. `-1` disables a zone; GPIO0 is not a sentinel. `STATE=EMPTY` means no saved map and no firmware default; `INVALID` means the stored record was rejected; `UNAVAILABLE` means required configuration storage could not be accessed. In these states `CONFIGURED` reports eight `-1` values and `PENDING=0`. `EFFECTIVE` is the assignment selected at boot, not wiring detection or a physical output test. Invalid or unreadable records do not activate outputs or fall back to defaults. `PENDING=1` means the valid configured map differs from the active map.
+
+On Waveshare ESP32-C6-Zero native USB release 7, when the `map` record is absent, the firmware uses `0,1,2,3,19,20,21,22` without saving a record. To keep existing PC configuration compatible, the console reports the usable default as `STATE=VALID PENDING=0` with matching `CONFIGURED` and `EFFECTIVE` lists. An actual saved map always overrides the default, including eight `-1` values. Generic C6 and Waveshare UART builds still start with no ARGB outputs when the record is absent.
+
+- `PINCFG SET <p1> ... <p8>` requires exactly eight decimal tokens separated by spaces, each `-1` or an allowed GPIO. A GPIO cannot appear more than once. Eight `-1` values explicitly disable all outputs. `OK PINCFG_SAVED` means the entire validated record was committed; verify via a fresh `PINCFG?`. No GPIO is switched on save. Saving is blocked while OTA is armed or in progress.
+- `PINCFG REBOOT` requires a valid pending change and no armed or active OTA operation. `OK PINCFG_REBOOT` precedes the restart; reconnect to the same device and verify `PENDING=0` and `EFFECTIVE` independently. Any ordinary reboot or power cycle also loads the saved map.
+- Errors begin with `ERR PINCFG`; never take an acknowledgment, lost connection or timeout as proof of application. `STRIP`, `LEDS`, `ARGBSTATE?`, USB RGB and MQTT continue to use only effective channels.
+
+`OTA? MAP_HEX` is **immutable image compatibility** data, not the live or saved GPIO map. Do not compare `PINCFG` with image metadata or use it for OTA preflight. Application-only upgrades preserve the NVS pin record. A merged full recovery BIN overwrites NVS.
+
+## Optional PC roles (assignment only)
+
+Firmware advertising `PC_GPIO=1` supports `PINCFG FULL?`, which appends `PC_CONFIGURED=<sw,led> PC_EFFECTIVE=<sw,led> PWR_LED_LEVEL=<NA|0|1>` to the ARGB fields. Its `PENDING` covers every role. Legacy `PINCFG?` remains ARGB-only and legacy `PINCFG SET` preserves PC assignments. Both PC roles default to `-1`, including on an existing v1 ARGB record; reading it does not rewrite NVS.
+
+`PINCFG SETROLES <p1> ... <p8> <sw> <led>` commits the complete map atomically. Duplicate/reserved pins are rejected. To move a GPIO between ARGB and either PC role, or between PC roles, first release the GPIO and reboot; then assign it and reboot again. Verify every save and reconnect using `PINCFG FULL?`. The combined v2 record is CRC-checked and fails closed on bad content. Saving both roles unassigned uses v1 again; before downgrading, do this with the new firmware and verify the reboot. Older firmware treats v2 as invalid.
+
+- `PWR_SW` is reserved as an output role, but firmware deliberately configures the pad as a high-impedance input (no drive or internal pulls). **No press command or network actuation exists.** An external isolated driver must guarantee release while the ESP is resetting, unpowered or not running the app. This feature neither requires nor recommends wiring the switch now.
+- `PWR_LED` reads a motherboard power indicator through a properly isolated/level-translated 0–3.3 V interface with external bias. `NA` means no applied input or an unsettled reading. A continuous high is reported after 100 ms, a continuous low after 2 s; a transition immediately returns to `NA`. `0`/`1` is the GPIO level, not inferred PC state. `PC STATUS` on USB and typed LAN reports `PC disabled BUSY=0 PWR_LED_LEVEL=...`; `PC ON/OFF/FORCE` cannot actuate. This is not the onboard GPIO8 status LED.
+
+Do not connect a motherboard header directly, inject 3.3 V into it, or assume nominal spare GPIOs are appropriate for the board. Check the board and interface schematics with power off before changing any wiring.

@@ -67,20 +67,65 @@ public:
     virtual int available() = 0;
     virtual int read() = 0;
     virtual void emit(const std::string&) = 0;
+    virtual size_t write(const uint8_t* data, size_t size) {
+        emit(std::string(reinterpret_cast<const char*>(data), size));
+        return size;
+    }
     void print(const char* s) { emit(s); }
     void println(const char* s) { emit(s); emit("\n"); }
     template<typename T> void print(T t) { std::ostringstream ss; ss << +t; emit(ss.str()); }
     template<typename T> void println(T t) { print(t); emit("\n"); }
 };
 
+#if ARDUINO_USB_CDC_ON_BOOT
+using esp_event_base_t = const char*;
+constexpr int ARDUINO_HW_CDC_BUS_RESET_EVENT = 1;
+#endif
+
 class MockSerial : public Stream {
 public:
     void begin(uint32_t) {}
     void setRxBufferSize(size_t) {}
+#if ARDUINO_USB_CDC_ON_BOOT
+    size_t setTxBufferSize(size_t size) {
+        if (txCapacity != static_cast<size_t>(-1)) txCapacity = size;
+        return size;
+    }
+    int availableForWrite() const {
+        return static_cast<int>(txCapacity == static_cast<size_t>(-1) ? 4096 : txCapacity - out.size());
+    }
+    using EventHandler = void (*)(void*, esp_event_base_t, int32_t, void*);
+    void onEvent(int, EventHandler callback) { reset_ = callback; }
+    void simulateBusReset() { reset_(this, "cdc", ARDUINO_HW_CDC_BUS_RESET_EVENT, nullptr); }
+    bool isPlugged() const { return true; }
+#endif
     std::string in, out;
     int available() override { return static_cast<int>(in.size()); }
-    int read() override { int c = in[0]; in.erase(0,1); return c; }
-    void emit(const std::string& value) override { out += value; }
+    int read() override {
+        if (in.empty()) return -1;
+        const int c = static_cast<unsigned char>(in[0]);
+        in.erase(0, 1);
+        return c;
+    }
+    void emit(const std::string& value) override {
+        out.append(value, 0, txCapacity > out.size() ? txCapacity - out.size() : 0);
+    }
+    size_t write(const uint8_t* data, size_t size) override {
+        const size_t before = out.size();
+        emit(std::string(reinterpret_cast<const char*>(data), size));
+        return out.size() - before;
+    }
+    size_t txCapacity = static_cast<size_t>(-1);
     void send(const std::string& s) { in += s; }
+#if ARDUINO_USB_CDC_ON_BOOT
+private:
+    EventHandler reset_ = nullptr;
+#endif
 };
 extern MockSerial Serial;
+struct MockEsp {
+    unsigned restartCalls = 0;
+    void restart() { ++restartCalls; }
+    uint64_t getEfuseMac() const { return 0x123456789abcULL; }
+};
+inline MockEsp ESP;

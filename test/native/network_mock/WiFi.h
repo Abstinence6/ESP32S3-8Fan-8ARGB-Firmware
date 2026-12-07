@@ -11,8 +11,6 @@ constexpr int WIFI_STA = 1, WL_DISCONNECTED = 6, WL_CONNECTED = 3,
     WL_IDLE_STATUS = 0, WL_CONNECT_FAILED = 4;
 constexpr int STA_HAS_IP_BIT = 1 << 4;
 struct FakeIp { operator uint32_t() const { return 0x0a07a8c0; } std::string toString() const { return "192.168.7.10"; } };
-struct FakeEsp { uint64_t getEfuseMac() const { return 0x123456789abcULL; } };
-inline FakeEsp ESP;
 struct FakeWifi {
     bool persistentEnabled = true, autoReconnect = true;
     bool hasIp = false, internalRetry = false;

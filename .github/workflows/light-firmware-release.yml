@@ -1,0 +1,124 @@
+name: FanARGB Light C6 release assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      connector:
+        description: Waveshare ESP32-C6-Zero connector
+        type: choice
+        options: [CDC, UART]
+        required: true
+      build_run:
+        description: Successful build run ID (blank to build an unsigned signing input)
+        type: string
+      signature_der_base64:
+        description: Base64 of the external detached DER signature (never a private key)
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    if: github.repository == 'Abstinence6/ESP32S3-8Fan-8ARGB-Firmware' && github.ref == 'refs/heads/light' && inputs.build_run == ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the exact app-only signing input
+        env:
+          CONNECTOR: ${{ inputs.connector }}
+          SIGNATURE: ${{ inputs.signature_der_base64 }}
+        run: |
+          set -euo pipefail
+          test -z "$SIGNATURE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          case "$CONNECTOR" in
+            CDC) environment=esp32c6_light_waveshare_zero_native_usb ;;
+            UART) environment=esp32c6_light_waveshare_zero_uart ;;
+            *) exit 2 ;;
+          esac
+          python -m pip install platformio==6.1.18
+          pio run -e "$environment"
+          mkdir signing-input
+          cp ".pio/build/$environment/firmware.bin" signing-input/app.bin
+          (
+            cd signing-input
+            printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+            printf '%s\n' "$CONNECTOR" > CONNECTOR
+            sha256sum app.bin > SHA256SUMS
+          )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: light-c6-signing-input-${{ inputs.connector }}-${{ github.run_attempt }}
+          path: signing-input/
+          if-no-files-found: error
+
+  package:
+    if: github.repository == 'Abstinence6/ESP32S3-8Fan-8ARGB-Firmware' && github.ref == 'refs/heads/light' && inputs.build_run != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Bind signature verification to an exact successful build run
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          SOFTWARE_SHA: ${{ vars.LIGHT_SOFTWARE_RELEASE_COMMIT }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[1-9][0-9]*$ ]]
+          [[ "$SOFTWARE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          workflow='.github/workflows/light-firmware-release.yml'
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN")
+          jq -e --arg commit "$GITHUB_SHA" --arg workflow "$workflow" --arg repo "$GITHUB_REPOSITORY" '
+            .event == "workflow_dispatch" and .conclusion == "success" and
+            .path == $workflow and .head_branch == "light" and
+            .head_repository.full_name == $repo and .head_sha == $commit
+          ' <<< "$run" > /dev/null
+          attempt=$(jq -er '.run_attempt | select(type == "number" and . >= 1)' <<< "$run")
+          printf 'attempt=%s\n' "$attempt" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: light-c6-signing-input-${{ inputs.connector }}-${{ steps.source.outputs.attempt }}
+          path: signing-input
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: Abstinence6/ESP32S3-8Fan-8ARGB-Software
+          ref: ${{ vars.LIGHT_SOFTWARE_RELEASE_COMMIT }}
+          path: software
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Produce and verify the signed BIN and consumer manifest
+        env:
+          SOFTWARE_SHA: ${{ vars.LIGHT_SOFTWARE_RELEASE_COMMIT }}
+          PUBLISHER_PEM: ${{ vars.LIGHT_FIRMWARE_PUBLISHER_PUBLIC_PEM }}
+          SIGNATURE: ${{ inputs.signature_der_base64 }}
+          CONNECTOR: ${{ inputs.connector }}
+        working-directory: software
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOFTWARE_SHA"
+          test "$(<../signing-input/SOURCE_COMMIT)" = "$GITHUB_SHA"
+          test "$(<../signing-input/CONNECTOR)" = "$CONNECTOR"
+          (cd ../signing-input && sha256sum --check SHA256SUMS)
+          python -m pip install -r pc_app/light/requirements.txt
+          test -n "$PUBLISHER_PEM" && test -n "$SIGNATURE"
+          printf '%s\n' "$PUBLISHER_PEM" > "$RUNNER_TEMP/publisher.pem"
+          printf '%s' "$SIGNATURE" | base64 --decode > "$RUNNER_TEMP/signature.der"
+          python -m scripts.package_light_release firmware ../signing-input/app.bin "$GITHUB_SHA" \
+            "$RUNNER_TEMP/signature.der" "$RUNNER_TEMP/publisher.pem" ../release-assets
+          test -f "../release-assets/FanARGBLight-Waveshare-C6-Zero-$CONNECTOR-app.bin.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FanARGBLight-Waveshare-C6-Zero-${{ inputs.connector }}-GitHub-Release-Assets
+          path: release-assets/
+          if-no-files-found: error

@@ -1,0 +1,51 @@
+name: FanARGB Light C6 keyless build
+on:
+  push:
+    branches: [light]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - connector: CDC
+            environment: esp32c6_light_waveshare_zero_native_usb
+          - connector: UART
+            environment: esp32c6_light_waveshare_zero_uart
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: firmware
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Abstinence6/ESP32S3-8Fan-8ARGB-Software
+          ref: 7871fbd4bc157e1a567e4acf7853f7457ef39cd8
+          path: software
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and validate exact unsigned app
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+          CONNECTOR: ${{ matrix.connector }}
+        run: |
+          set -euo pipefail
+          test "$(git -C firmware rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C software rev-parse HEAD)" = 7871fbd4bc157e1a567e4acf7853f7457ef39cd8
+          python -m pip install platformio==6.1.18 -r software/pc_app/light/requirements.txt
+          (cd firmware && pio run -e "$ENVIRONMENT")
+          mkdir -p release-assets
+          (cd software && python -m scripts.package_light_release firmware-unsigned "../firmware/.pio/build/$ENVIRONMENT/firmware.bin" "$GITHUB_SHA" ../release-assets)
+          test -f "release-assets/FanARGBLight-Waveshare-C6-Zero-$CONNECTOR-app.bin.json"
+          (cd release-assets && sha256sum * > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FanARGBLight-C6-${{ matrix.connector }}-keyless
+          path: release-assets/
+          if-no-files-found: error

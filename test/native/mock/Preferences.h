@@ -8,7 +8,13 @@
 
 class Preferences {
 public:
-    bool begin(const char* namespaceName, bool) { prefix_ = namespaceName; return true; }
+    bool begin(const char* namespaceName, bool) {
+        if (openFailAfter() == 0) { openFailAfter() = SIZE_MAX; return false; }
+        if (openFailAfter() != SIZE_MAX) --openFailAfter();
+        prefix_ = namespaceName;
+        return true;
+    }
+    bool isKey(const char* key) const { return values().count(prefix_ + "/" + key) != 0; }
     size_t getBytesLength(const char* key) const {
         auto found = values().find(prefix_ + "/" + key);
         return found != values().end() ? found->second.size() : 0;
@@ -30,10 +36,13 @@ public:
     static size_t writeCount() { return writes(); }
     static void failNextWrite() { failAfter() = 0; }
     static void failWriteAfter(size_t successfulWrites) { failAfter() = successfulWrites; }
-    static void reset() { values().clear(); writes() = 0; failAfter() = SIZE_MAX; }
+    static void failNextOpen() { failOpenAfter(0); }
+    static void failOpenAfter(size_t successfulOpens) { openFailAfter() = successfulOpens; }
+    static void reset() { values().clear(); writes() = 0; failAfter() = openFailAfter() = SIZE_MAX; }
 private:
     static size_t& writes() { static size_t count = 0; return count; }
     static size_t& failAfter() { static size_t count = SIZE_MAX; return count; }
+    static size_t& openFailAfter() { static size_t count = SIZE_MAX; return count; }
     static std::map<std::string, std::vector<uint8_t>>& values() {
         static std::map<std::string, std::vector<uint8_t>> memory;
         return memory;

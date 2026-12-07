@@ -27,7 +27,8 @@ public:
     bool setEffect(uint8_t channel, const argbeffects::Scene& config);
     bool startEffect(uint8_t channel);
     bool setEffectBoot(uint8_t channel, bool enabled);
-    bool saveEffects();
+    bool saveEffects(uint8_t channel = board::kChannelCount, bool boot = false);
+    bool effectSaved(uint8_t channel) const;
     bool setGroup(uint8_t slot,const argbeffects::Group& group,uint16_t fadeMs=0);
     bool stopGroup(uint8_t slot);
     bool saveGroup(uint8_t slot,bool boot);
@@ -45,18 +46,21 @@ public:
     bool setReactive(uint8_t channel, const argbreaction::Config& config);
     bool startReactive(uint8_t channel);
     bool setReactiveBoot(uint8_t channel, bool enabled);
-    bool saveReactive();
+    bool saveReactive(uint8_t channel = board::kChannelCount, bool boot = false);
+    bool reactiveSaved(uint8_t channel) const;
     const argbreaction::Config& reactive(uint8_t channel) const;
     bool reactiveBoot(uint8_t channel) const;
     bool reactiveActive() const;
     bool setAudio(uint8_t channel, const argbaudio::Config& config);
     bool startAudio(uint8_t channel);
     bool setAudioBoot(uint8_t channel, bool enabled);
-    bool saveAudio();
+    bool saveAudio(uint8_t channel = board::kChannelCount, bool boot = false);
+    bool audioSaved(uint8_t channel) const;
     const argbaudio::Config& audio(uint8_t channel) const;
     bool audioBoot(uint8_t channel) const;
     void setAudioLevels(const argbaudio::Levels& levels, uint32_t nowMs);
     bool audioFresh(uint32_t nowMs) const;
+    void invalidateAudioLevels() { audioValid_ = false; }
     bool setReactiveInput(uint8_t source, uint32_t value, uint32_t nowMs);
     void invalidateReactiveInput(uint8_t source);
     bool reactiveInput(uint8_t source, uint32_t nowMs, uint32_t& value) const;
@@ -81,6 +85,7 @@ public:
     void update(uint32_t nowMs);
     // Temporary, non-persistent identification overlay. Never changes mode.
     bool identify(uint8_t channel, uint32_t nowMs);
+    void cancelIdentification(uint8_t channel);
     // Physical pixel zero only; temporary overlay, independent of REVERSE.
     bool setFirstPixelCalibration(uint8_t channel, bool enabled, uint32_t nowMs);
     // Warning overlay has priority over all ARGB modes, including Off and OpenRGB.
@@ -159,6 +164,7 @@ private:
     static uint32_t reactiveChecksum(const ReactiveStore& config);
     static uint32_t audioChecksum(const AudioStore& config);
     static uint32_t checksum(const Config& config);
+    bool readGeometry(Config& config);
     static uint32_t brightnessChecksum(const BrightnessConfig& config);
     Rgb effectiveColor(uint8_t channel, uint16_t pixel) const;
     uint8_t effectiveBrightness(uint8_t channel, uint16_t pixel) const;
@@ -169,6 +175,11 @@ private:
     void drawReactive(uint8_t channel, uint32_t nowMs);
     void drawAudio(uint8_t channel, uint32_t nowMs);
     void markDirty(uint8_t channel);
+#ifdef FANARGB_LIGHT_C6_STRIP_RMT
+    bool showStrip(uint8_t channel);
+    bool stripTxFailed_[board::kChannelCount] = {};
+    uint32_t stripTxAt_[board::kChannelCount] = {};
+#endif
 
     Adafruit_NeoPixel strips_[board::kChannelCount];
     Preferences storage_;

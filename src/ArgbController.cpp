@@ -1,10 +1,25 @@
 #include "ArgbController.h"
+#if defined(FANARGB_LIGHT_C3) || defined(FANARGB_LIGHT_C6)
+#include "LightPins.h"
+namespace pinmap = lightpins;
+#else
 #include "PinMapSettings.h"
+#endif
 
 #include <stddef.h>
 #include <string.h>
+#ifdef FANARGB_LIGHT_C6_STRIP_RMT
+#include "Light/C6PixelTx.h"
+#endif
 
 namespace {
+#if defined(FANARGB_LIGHT_C6)
+constexpr const char* kArgbNamespace = "argb-c6-light";
+#elif defined(FANARGB_LIGHT_C3)
+constexpr const char* kArgbNamespace = "argb-c3-light";
+#else
+constexpr const char* kArgbNamespace = board::kLc25 ? "argb-lc25-v1" : "argb-v4";
+#endif
 constexpr uint32_t kArgbMagic = 0x41524734UL; // ARG4
 constexpr uint32_t kBrightnessMagic = 0x42524731UL; // BRG1, separate CRC-checked NVS record
 constexpr uint32_t kExternalTimeoutMs = 3000;
@@ -58,18 +73,26 @@ uint32_t ArgbController::audioChecksum(const AudioStore& record) {
     }
     return crc;
 }
+bool ArgbController::readGeometry(Config& config) {
+    if (storage_.getBytesLength("config") != sizeof(config) ||
+        storage_.getBytes("config", &config, sizeof(config)) != sizeof(config) ||
+        config.magic != kArgbMagic || config.crc != checksum(config) ||
+        config.budgetMa < 100 || config.budgetMa > board::kMaxArgbPowerBudgetMa) return false;
+    for (uint8_t i = 0; i < board::kChannelCount; ++i)
+        if (!config.counts[i] || config.counts[i] > board::kMaxArgbPixelsPerFrame || config.reversed[i] > 1)
+            return false;
+    return true;
+}
 bool ArgbController::begin() {
     lightingEnabled_=true;pcStandby_=false;
-    if (!storage_.begin(board::kLc25 ? "argb-lc25-v1" : "argb-v4", false)) return false;
+    if (!storage_.begin(kArgbNamespace, false)) return false;
     Config config = {};
-    bool valid = storage_.getBytesLength("config") == sizeof(config) &&
-        storage_.getBytes("config", &config, sizeof(config)) == sizeof(config) &&
-        config.magic == kArgbMagic && config.crc == checksum(config) &&
-        config.budgetMa >= 100 && config.budgetMa <= board::kMaxArgbPowerBudgetMa;
+    const bool valid = readGeometry(config);
     uint32_t idleBaselineMa = 0;
     if (valid) for (uint8_t i = 0; i < board::kChannelCount; ++i) {
-        if (config.counts[i] == 0 || config.counts[i] > board::kMaxArgbPixelsPerFrame ||
-            config.reversed[i] > 1) valid = false;
+#ifdef FANARGB_LIGHT_C6
+        if (!pinmap::argbEnabled(i)) continue;
+#endif
         idleBaselineMa += config.counts[i];
     }
     // An old impossible budget cannot suppress the estimated idle current.
@@ -92,7 +115,11 @@ bool ArgbController::begin() {
         reversed_[i] = valid && config.reversed[i] != 0;
         if (pinmap::argbEnabled(i)) {
             strips_[i].clear();
+#ifdef FANARGB_LIGHT_C6_STRIP_RMT
+            dirty_[i] = !showStrip(i);
+#else
             strips_[i].show();
+#endif
         }
         latchedColorUnits_[i] = 0;
     }
@@ -368,15 +395,17 @@ bool ArgbController::identify(uint8_t ch, uint32_t nowMs) {
     markDirty(ch);
     return true;
 }
+void ArgbController::cancelIdentification(uint8_t ch) {
+    if (ch >= board::kChannelCount || identifyChannel_ != ch) return;
+    identifyChannel_ = board::kChannelCount;
+    identifyOn_ = identifyFirstPixel_ = false;
+    markDirty(ch);
+}
 bool ArgbController::setFirstPixelCalibration(uint8_t ch, bool enabled, uint32_t nowMs) {
     if (!pinmap::argbEnabled(ch) || !pixelCount(ch)) return false;
     if (!enabled) {
         // Idempotent stop; a delayed STOP for another channel cannot cancel a new test.
-        if (identifyChannel_ == ch && identifyFirstPixel_) {
-            identifyChannel_ = board::kChannelCount;
-            identifyOn_ = identifyFirstPixel_ = false;
-            markDirty(ch);
-        }
+        if (identifyFirstPixel_) cancelIdentification(ch);
         return true;
     }
     if (!lightingOutputEnabled() || !identify(ch, nowMs)) return false;
@@ -472,7 +501,30 @@ uint32_t ArgbController::estimatedLimitedCurrent() const {
     return baseline + static_cast<uint32_t>(weightedColor * lastScale_ /
         (255ULL * 255ULL * 255ULL));
 }
+#ifdef FANARGB_LIGHT_C6_STRIP_RMT
+bool ArgbController::showStrip(uint8_t ch) {
+    if (c6pixel::halted) return false;
+    const size_t bytes = strips_[ch].numPixels() * 3U;
+    if (!bytes) return true;
+    // Reuse one buffer across logical outputs. Adafruit remains the GRB buffer,
+    // not the TX driver: its empty constructor never initializes the TX mutex.
+    static rmt_symbol_word_t symbols[board::kMaxArgbPixelsPerFrame * 24U + 1U];
+    const uint8_t* grb = strips_[ch].getPixels();
+    for (size_t i = 0; i < bytes; ++i) c6pixel::encodeByte(grb[i], symbols + 8U * i);
+    c6pixel::encodeLatch(symbols[8U * bytes]);
+    // 28.8 us/pixel plus 320 us reset; allow scheduler headroom even at 170 px.
+    const int timeoutMs = 4 + (bytes * 8U * 12U + 9999U) / 10000U;
+    const auto result = c6pixel::transmit(pinmap::argbPin(ch), symbols, 8U * bytes + 1U, timeoutMs);
+    stripTxAt_[ch] = millis();
+    stripTxFailed_[ch] = result.error != ESP_OK;
+    return !stripTxFailed_[ch];
+}
+#endif
+
 void ArgbController::render() {
+#ifdef FANARGB_LIGHT_C6_STRIP_RMT
+    if (c6pixel::halted) return;
+#endif
     uint32_t baseline = 0;
     uint64_t requestedColor = 0;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
@@ -497,6 +549,9 @@ void ArgbController::render() {
     for (uint8_t n = 0; n < board::kChannelCount; ++n) {
         const uint8_t ch = (renderCursor_ + n) % board::kChannelCount;
         if (!pinmap::argbEnabled(ch) || !dirty_[ch]) continue;
+#ifdef FANARGB_LIGHT_C6_STRIP_RMT
+        if (stripTxFailed_[ch] && millis() - stripTxAt_[ch] < 250U) continue;
+#endif
         dirty_[ch] = false;
         renderCursor_ = (ch + 1) % board::kChannelCount;
         const uint16_t count = strips_[ch].numPixels();
@@ -526,7 +581,11 @@ void ArgbController::render() {
             const uint16_t idx = reversed_[ch] ? count - i - 1 : i;
             strips_[ch].setPixelColor(idx, strips_[ch].Color(color.r,color.g,color.b));
         }
+#ifdef FANARGB_LIGHT_C6_STRIP_RMT
+        dirty_[ch] = !showStrip(ch);
+#else
         strips_[ch].show();
+#endif
         if (board::kLc25) {
             latchedColorUnits_[ch] = emittedUnits;
             // Retry after other strips release their old current allocation.
@@ -636,24 +695,32 @@ const argbeffects::Scene& ArgbController::effect(uint8_t ch) const {
 bool ArgbController::effectBoot(uint8_t ch) const {
     return ch < board::kChannelCount && bootEffects_[ch];
 }
-bool ArgbController::saveEffects() {
-    bool changed = false;
-    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
-        if (memcmp(&effects_[ch], &savedEffects_[ch], sizeof(effects_[ch])) ||
-            bootEffects_[ch] != savedBootEffects_[ch]) changed = true;
-    if (!changed) return true;
+bool ArgbController::effectSaved(uint8_t ch) const {
+    return ch < board::kChannelCount && bootEffects_[ch] == savedBootEffects_[ch] &&
+           memcmp(&effects_[ch], &savedEffects_[ch], sizeof(effects_[ch])) == 0;
+}
+bool ArgbController::saveEffects(uint8_t target, bool boot) {
+    const bool all = target == board::kChannelCount;
+    if (!all && !pinmap::argbEnabled(target)) return false;
     EffectStore stored = {};
     stored.magic = kEffectMagic;
     stored.version = 1;
+    bool changed = false;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
-        stored.scenes[ch] = effects_[ch];
-        stored.boot[ch] = bootEffects_[ch] ? 1 : 0;
+        const bool selected = all || ch == target;
+        stored.scenes[ch] = selected ? effects_[ch] : savedEffects_[ch];
+        stored.boot[ch] = all ? bootEffects_[ch] : selected ? boot : savedBootEffects_[ch];
+        if (selected && (stored.boot[ch] != savedBootEffects_[ch] ||
+            memcmp(&effects_[ch], &savedEffects_[ch], sizeof(effects_[ch])))) changed = true;
     }
-    stored.crc = effectChecksum(stored);
-    if (storage_.putBytes("effects", &stored, sizeof(stored)) != sizeof(stored)) return false;
+    if (changed) {
+        stored.crc = effectChecksum(stored);
+        if (storage_.putBytes("effects", &stored, sizeof(stored)) != sizeof(stored)) return false;
+    }
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!all && ch != target) continue;
         savedEffects_[ch] = effects_[ch];
-        savedBootEffects_[ch] = bootEffects_[ch];
+        bootEffects_[ch] = savedBootEffects_[ch] = stored.boot[ch];
     }
     return true;
 }
@@ -693,23 +760,32 @@ void ArgbController::drawAudio(uint8_t ch,uint32_t nowMs) {
                       strips_[ch].numPixels(),nowMs,frame_[ch]);
     markDirty(ch);
 }
-bool ArgbController::saveAudio() {
-    bool changed=false;
-    for (uint8_t ch=0;ch<board::kChannelCount;++ch)
-        if (memcmp(&audio_[ch],&savedAudio_[ch],sizeof(audio_[ch])) ||
-            bootAudio_[ch]!=savedBootAudio_[ch]) changed=true;
-    if (!changed) return true;
-    AudioStore next={};
-    next.magic=kAudioMagic; next.version=1;
-    for (uint8_t ch=0;ch<board::kChannelCount;++ch) {
-        next.configs[ch]=audio_[ch];
-        next.boot[ch]=bootAudio_[ch]?1:0;
+bool ArgbController::audioSaved(uint8_t ch) const {
+    return ch < board::kChannelCount && bootAudio_[ch] == savedBootAudio_[ch] &&
+           memcmp(&audio_[ch], &savedAudio_[ch], sizeof(audio_[ch])) == 0;
+}
+bool ArgbController::saveAudio(uint8_t target, bool boot) {
+    const bool all = target == board::kChannelCount;
+    if (!all && !pinmap::argbEnabled(target)) return false;
+    AudioStore stored = {};
+    stored.magic = kAudioMagic;
+    stored.version = 1;
+    bool changed = false;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        const bool selected = all || ch == target;
+        stored.configs[ch] = selected ? audio_[ch] : savedAudio_[ch];
+        stored.boot[ch] = all ? bootAudio_[ch] : selected ? boot : savedBootAudio_[ch];
+        if (selected && (stored.boot[ch] != savedBootAudio_[ch] ||
+            memcmp(&audio_[ch], &savedAudio_[ch], sizeof(audio_[ch])))) changed = true;
     }
-    next.crc=audioChecksum(next);
-    if (storage_.putBytes("audio",&next,sizeof(next)) != sizeof(next)) return false;
-    for (uint8_t ch=0;ch<board::kChannelCount;++ch) {
-        savedAudio_[ch]=audio_[ch];
-        savedBootAudio_[ch]=bootAudio_[ch];
+    if (changed) {
+        stored.crc = audioChecksum(stored);
+        if (storage_.putBytes("audio", &stored, sizeof(stored)) != sizeof(stored)) return false;
+    }
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!all && ch != target) continue;
+        savedAudio_[ch] = audio_[ch];
+        bootAudio_[ch] = savedBootAudio_[ch] = stored.boot[ch];
     }
     return true;
 }
@@ -770,25 +846,32 @@ bool ArgbController::reactiveActive() const {
         if (modes_[ch] == Mode::Reactive) return true;
     return false;
 }
-bool ArgbController::saveReactive() {
-    bool changed = false;
-    for (uint8_t ch=0; ch<board::kChannelCount; ++ch)
-        if (memcmp(&reactive_[ch], &savedReactive_[ch], sizeof(reactive_[ch])) ||
-            bootReactive_[ch] != savedBootReactive_[ch]) changed = true;
-    if (!changed) return true;
+bool ArgbController::reactiveSaved(uint8_t ch) const {
+    return ch < board::kChannelCount && bootReactive_[ch] == savedBootReactive_[ch] &&
+           memcmp(&reactive_[ch], &savedReactive_[ch], sizeof(reactive_[ch])) == 0;
+}
+bool ArgbController::saveReactive(uint8_t target, bool boot) {
+    const bool all = target == board::kChannelCount;
+    if (!all && !pinmap::argbEnabled(target)) return false;
     ReactiveStore stored = {};
     stored.magic = kReactiveMagic;
     stored.version = 1;
-    for (uint8_t ch=0; ch<board::kChannelCount; ++ch) {
-        stored.scenes[ch] = reactive_[ch];
-        stored.boot[ch] = bootReactive_[ch] ? 1 : 0;
+    bool changed = false;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        const bool selected = all || ch == target;
+        stored.scenes[ch] = selected ? reactive_[ch] : savedReactive_[ch];
+        stored.boot[ch] = all ? bootReactive_[ch] : selected ? boot : savedBootReactive_[ch];
+        if (selected && (stored.boot[ch] != savedBootReactive_[ch] ||
+            memcmp(&reactive_[ch], &savedReactive_[ch], sizeof(reactive_[ch])))) changed = true;
     }
-    stored.crc = reactiveChecksum(stored);
-    if (storage_.putBytes("reactive", &stored, sizeof(stored)) != sizeof(stored))
-        return false;
-    for (uint8_t ch=0; ch<board::kChannelCount; ++ch) {
+    if (changed) {
+        stored.crc = reactiveChecksum(stored);
+        if (storage_.putBytes("reactive", &stored, sizeof(stored)) != sizeof(stored)) return false;
+    }
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!all && ch != target) continue;
         savedReactive_[ch] = reactive_[ch];
-        savedBootReactive_[ch] = bootReactive_[ch];
+        bootReactive_[ch] = savedBootReactive_[ch] = stored.boot[ch];
     }
     return true;
 }
@@ -871,7 +954,26 @@ bool ArgbController::configureStripAndBudget(uint8_t ch, uint16_t count,
     return true;
 }
 bool ArgbController::setPowerBudget(uint16_t ma) {
+#ifdef FANARGB_LIGHT_C6
+    uint32_t idleMa = 0;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) idleMa += strips_[ch].numPixels();
+    if (ma < 100 || ma < idleMa || ma > board::kMaxArgbPowerBudgetMa) return false;
+    if (ma == powerLimitMa_) return true;
+    Config config = {};
+    if (!readGeometry(config)) {
+        config = {};
+        config.magic = kArgbMagic;
+        for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) config.counts[ch] = board::kArgbLedCounts[ch];
+    }
+    config.budgetMa = ma;
+    config.crc = checksum(config);
+    if (storage_.putBytes("config", &config, sizeof(config)) != sizeof(config)) return false;
+    powerLimitMa_ = ma;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) markDirty(ch);
+    return true;
+#else
     return configureStripAndBudget(0, strips_[0].numPixels(), reversed_[0], ma);
+#endif
 }
 bool ArgbController::isReversed(uint8_t ch) const { return ch < board::kChannelCount && reversed_[ch]; }
 uint16_t ArgbController::pixelCount(uint8_t ch) const { return ch < board::kChannelCount ? strips_[ch].numPixels() : 0; }

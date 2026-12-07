@@ -96,11 +96,32 @@ class N16R8ValidatedDcBuildTests(unittest.TestCase):
 
 
 class CurrentPrototypeDistributionTests(unittest.TestCase):
-    def test_only_current_prototype_is_default_and_packaged(self):
+    def test_light_is_default_without_changing_s3_release_targets(self):
         env = "esp32s3_n16r8_native_usb_prototype_dc_validated"
         pio = configparser.ConfigParser(interpolation=None)
         pio.read(ROOT / "platformio.ini")
-        self.assertEqual(pio["platformio"]["default_envs"].strip(), env)
+        self.assertEqual(pio["platformio"]["default_envs"].strip(), "esp32c6_light_native_usb")
+        c6 = pio["env:esp32c6_light_uart"]
+        self.assertTrue(c6["platform"].endswith("/55.03.36/platform-espressif32.zip"))
+        self.assertEqual(c6["board"], "esp32-c6-devkitm-1")
+        self.assertEqual(c6["build_src_filter"].split(), [
+            "-<*>", "+<Light/main.cpp>", "+<Light/C6Network.cpp>", "+<Light/C6Ota.cpp>",
+            "+<Light/C6PinConfig.cpp>", "+<Light/LightMqtt.cpp>", "+<Light/C6Lan.cpp>",
+            "+<Light/C6LanService.cpp>", "+<Light/C6DirectRgb.cpp>", "+<ArgbController.cpp>",
+        ])
+        self.assertIn("ARDUINO_USB_CDC_ON_BOOT=0", c6["build_flags"])
+        self.assertNotIn("OneWire", c6["lib_deps"])
+        self.assertNotIn("DallasTemperature", c6["lib_deps"])
+        c6_native = pio["env:esp32c6_light_native_usb"]
+        self.assertEqual(c6_native["extends"], "env:esp32c6_light_uart")
+        self.assertIn("ARDUINO_USB_CDC_ON_BOOT=1", c6_native["build_flags"])
+        light = pio["env:esp32c3_light"]
+        self.assertEqual(light["board"], "esp32-c3-devkitm-1")
+        self.assertEqual(light["build_src_filter"], "-<*> +<Light/main.cpp> +<ArgbController.cpp>")
+        self.assertIn("ARDUINO_USB_CDC_ON_BOOT=0", light["build_flags"])
+        native_usb = pio["env:esp32c3_light_native_usb"]
+        self.assertEqual(native_usb["extends"], "env:esp32c3_light")
+        self.assertIn("ARDUINO_USB_CDC_ON_BOOT=1", native_usb["build_flags"])
         build = (ROOT / ".github/workflows/build.yml").read_text()
         # One installable R2 package plus its separate debug symbols.
         artifacts = [block.split("name: ", 1)[1].splitlines()[0].strip()
