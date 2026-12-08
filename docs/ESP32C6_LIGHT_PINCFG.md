@@ -1,6 +1,6 @@
 # ESP32-C6 Light: local USB GPIO configuration
 
-`VERSION?` advertises `PINCFG=1` only on ESP32-C6 Light. These commands are local USB serial only (CDC or the USB-to-UART bridge). There is no GPIO write command or pin-config route on the controller's network. The PC-hosted UI should require explicit operator confirmation of the actual board wiring before saving or rebooting.
+`VERSION?` advertises `PINCFG=1` only on ESP32-C6 Light. Configuration writes are local USB serial only (CDC or the USB-to-UART bridge); typed LAN supports read-only pin queries. The PC-hosted UI should require explicit operator confirmation of the actual board wiring before saving or rebooting.
 
 ```
 PINCFG?
@@ -17,17 +17,19 @@ On Waveshare ESP32-C6-Zero native USB release 7, when the `map` record is absent
 
 `OTA? MAP_HEX` is **immutable image compatibility** data, not the live or saved GPIO map. Do not compare `PINCFG` with image metadata or use it for OTA preflight. Application-only upgrades preserve the NVS pin record. A merged full recovery BIN overwrites NVS.
 
-## Optional PC roles (assignment only)
+## Optional PC roles
 
-Firmware advertising `PC_GPIO=1` supports `PINCFG FULL?`, which appends `PC_CONFIGURED=<sw,led> PC_EFFECTIVE=<sw,led> PWR_LED_LEVEL=<NA|0|1>` to the ARGB fields. Its `PENDING` covers every role. Legacy `PINCFG?` remains ARGB-only and legacy `PINCFG SET` preserves PC assignments. Both PC roles default to `-1`, including on an existing v1 ARGB record; reading it does not rewrite NVS.
+Firmware advertising `PC_GPIO=1` supports `PINCFG FULL?`, which appends `PC_CONFIGURED=<sw,led> PC_EFFECTIVE=<sw,led> PWR_LED_LEVEL=<NA|0|1>` to the ARGB fields. Its `PENDING` covers the eight ARGB and two PC roles; `PINCFG ALL?` additionally covers the status LED. Legacy `PINCFG?` remains ARGB-only and legacy `PINCFG SET` preserves PC assignments. Both PC roles default to `-1`, including on an existing v1 ARGB record; reading it does not rewrite NVS.
 
 `PINCFG SETROLES <p1> ... <p8> <sw> <led>` commits the complete map atomically. Duplicate/reserved pins are rejected. To move a GPIO between ARGB and either PC role, or between PC roles, first release the GPIO and reboot; then assign it and reboot again. Verify every save and reconnect using `PINCFG FULL?`. The combined v2 record is CRC-checked and fails closed on bad content. Saving both roles unassigned uses v1 again; before downgrading, do this with the new firmware and verify the reboot. Older firmware treats v2 as invalid.
 
-- `PWR_SW` is reserved as an output role, but firmware deliberately configures the pad as a high-impedance input (no drive or internal pulls). **No press command or network actuation exists.** An external isolated driver must guarantee release while the ESP is resetting, unpowered or not running the app. This feature neither requires nor recommends wiring the switch now.
-- `PWR_LED` reads a motherboard power indicator through a properly isolated/level-translated 0–3.3 V interface with external bias. `NA` means no applied input or an unsettled reading. A continuous high is reported after 100 ms, a continuous low after 2 s; a transition immediately returns to `NA`. `0`/`1` is the GPIO level, not inferred PC state. `PC STATUS` on USB and typed LAN reports `PC disabled BUSY=0 PWR_LED_LEVEL=...`; `PC ON/OFF/FORCE` cannot actuate. This is not the onboard GPIO8 status LED.
+- Firmware advertising `PC_PULSE=1` drives an assigned `PWR_SW` inactive LOW and accepts USB `PC PRESS` (500 ms) or `PC FORCE` (2 s). It arms the release timer before driving HIGH; a missing timer leaves the pad as an input. Pulses are blocked during a pending pin change or OTA. There is no network actuation. An external isolated driver and hardware limiter must guarantee release while the ESP is resetting, unpowered or not running the app. This feature neither requires nor recommends wiring the switch now.
+- `PWR_LED` reads a motherboard power indicator through a properly isolated/level-translated 0–3.3 V interface with external bias. `NA` means no applied input or an unsettled reading. A continuous high is reported after 100 ms, a continuous low after 2 s; a transition immediately returns to `NA`. `0`/`1` is the GPIO level, not inferred PC state. USB `PC STATUS` reports pulse availability, busy state and the input level; typed LAN reports the level without enabling actuation. This is not the onboard GPIO8 status LED.
 
 Do not connect a motherboard header directly, inject 3.3 V into it, or assume nominal spare GPIOs are appropriate for the board. Check the board and interface schematics with power off before changing any wiring.
 
 ## Configurable controller status LED
 
-Waveshare C6 Zero firmware advertising `STATUS_GPIO=1` provides `PINCFG ALL?`: the FULL? fields followed by STATUS_CONFIGURED, STATUS_EFFECTIVE and STATUS_ALLOWED. `PINCFG SETALL <p1> ... <p8> <sw> <led> <status>` saves all eleven roles in one CRC-checked record. The onboard addressable RGB indicator remains GPIO8 by default (including legacy v1/v2 maps); -1 disables it. GPIO8 remains a strap pin reserved from ARGB and PC roles. Other permitted GPIOs use the same RGB byte order as the onboard indicator. No pin can have two roles. Releasing and rebooting before reassigning a live non-ARGB role is mandatory. New status mappings use v3; older firmware rejects this record. Legacy SET and SETROLES preserve the status role. LAN ALL? is read-only; USB is required for changes.
+Waveshare C6 Zero firmware advertising `STATUS_GPIO=1` provides `PINCFG ALL?`: the FULL? fields followed by STATUS_CONFIGURED, STATUS_EFFECTIVE and STATUS_ALLOWED. `PINCFG SETALL <p1> ... <p8> <sw> <led> <status>` saves all eleven roles in one CRC-checked record. The onboard addressable RGB indicator remains GPIO8 by default (including legacy v1/v2 maps); -1 disables it. GPIO8 remains a strap pin reserved from ARGB and PC roles. Other permitted GPIOs use the same RGB byte order as the onboard indicator. No pin can have two roles. Releasing and rebooting before reassigning a live non-ARGB role is mandatory. Non-default status mappings use v3; returning to the default status assignment allows the compatible v1/v2 format. Older firmware rejects v3. Legacy SET and SETROLES preserve the status role. LAN ALL? is read-only; USB is required for changes.
+
+If required configuration storage is unavailable before defaults can be activated, all roles remain disabled. `PINCFG ALL?` then reports both status assignments as -1 and `STATUSLED?` reports `GPIO=-1 TX=DISABLED`.

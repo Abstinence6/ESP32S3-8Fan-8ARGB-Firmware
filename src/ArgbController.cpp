@@ -363,8 +363,8 @@ bool ArgbController::restoreLastLighting() {
         if (count) setGroup(slot, group);
     }
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
-        if (!pinmap::argbEnabled(ch) || saved.owners[ch]) continue;
-        switch (saved.modes[ch]) {
+        if (!pinmap::argbEnabled(ch)) continue;
+        if (!saved.owners[ch]) switch (saved.modes[ch]) {
         case Mode::Solid: setSolid(ch, saved.colors[ch].r, saved.colors[ch].g, saved.colors[ch].b); break;
         case Mode::Rainbow: setRainbow(ch); break;
         case Mode::Effect: setEffect(ch, saved.effects[ch]); break;
@@ -1184,7 +1184,7 @@ bool ArgbController::setBrightness(uint8_t ch, uint8_t value) {
     brightness_[ch] = value;
     markDirty(ch);
 #ifdef FANARGB_LIGHT_C6
-    if (modes_[ch] != Mode::Off && !groupOwner_[ch]) rememberChannel(ch);
+    if (modes_[ch] != Mode::Off) rememberChannel(ch);
 #endif
     // LED output deferred to update() so fan control/serial input get priority.
     return true;

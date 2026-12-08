@@ -1,7 +1,7 @@
 name: FanARGB Light C6 keyless build
 on:
   push:
-    branches: [light, 'chatgpt/light-status-autosave']
+    branches: [light]
   workflow_dispatch:
 permissions:
   contents: read

@@ -296,7 +296,7 @@ void powerConsole(char*& arguments, Stream& out) {
 void disableOutputs() {
     for (size_t i = 0; i < kArgbPinCount; ++i) effective[i] = -1;
     if (state == State::Empty && configured != kNone) {
-        configured = kNone;
+        configured = effective = kNone;
         state = State::Unavailable;
     }
 }

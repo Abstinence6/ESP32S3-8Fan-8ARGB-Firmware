@@ -436,6 +436,11 @@ int main(int argc, char** argv) {
             assert(request("PINCFG REBOOT") == "ERR PINCFG no pending map\n");
         } else {
             assert(request("PINCFG?") == status(unavailable ? "UNAVAILABLE" : "INVALID", false, empty, empty));
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+            const auto all = request("PINCFG ALL?");
+            assert(all.find("STATUS_CONFIGURED=-1 STATUS_EFFECTIVE=-1") != std::string::npos);
+            assert(request("STATUSLED?").find("STATUS_LED GPIO=-1 TX=DISABLED ") == 0);
+#endif
             assert(request("PINCFG REBOOT") == "ERR PINCFG no pending map\n");
         }
         assert(request("LEDS") == "LEDCOUNTS 0 0 0 0 0 0 0 0\n");

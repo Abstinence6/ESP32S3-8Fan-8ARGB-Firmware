@@ -1,5 +1,6 @@
 #include <cassert>
 #include <string>
+#include <vector>
 #include "Arduino.h"
 #include "ArgbController.h"
 #include "Preferences.h"
@@ -44,6 +45,164 @@ static void renderFrame() {
         mock::currentMs += 6;
         loop();
     }
+}
+
+static argbeffects::Group spatialGroup(uint8_t layout) {
+    argbeffects::Group group{};
+    group.layout = layout;
+    group.gap = 17;
+    group.reverseMask = 1U << 2;
+    group.count = 2;
+    group.channels[0] = 3;
+    group.channels[1] = 2;
+    group.scene = {7, {11, 22, 33}, {44, 55, 66}, 6, 93, 1};
+    for (uint8_t ch = 0; ch < 8; ++ch) {
+        group.rotation[ch] = ch * 41;
+        group.xy[ch][0] = 70 + ch * 51;
+        group.xy[ch][1] = 440 - ch * 43;
+    }
+    return group;
+}
+
+static void expectSpatial(const ArgbController& controller, uint8_t layout,
+                          uint8_t mask = 6, uint8_t channel2Brightness = 93) {
+    const auto expected = spatialGroup(layout);
+    const auto& group = controller.group(1);
+    assert(controller.groupActiveMask(1) == mask && !controller.groupBoot(1));
+    assert(group.layout == expected.layout && group.gap == expected.gap);
+    assert(group.reverseMask == (expected.reverseMask & mask));
+    assert(group.count == (mask == 6 ? 2 : 1));
+    assert(group.channels[0] == (mask == 6 ? 3 : 2));
+    if (mask == 6) assert(group.channels[1] == 2);
+    assert(group.scene.pattern == 7 && group.scene.speed == 6);
+    assert(group.scene.brightness == 93 && group.scene.direction == 1);
+    for (uint8_t color = 0; color < 3; ++color) {
+        assert(group.scene.primary[color] == expected.scene.primary[color]);
+        assert(group.scene.secondary[color] == expected.scene.secondary[color]);
+    }
+    for (uint8_t ch = 0; ch < 8; ++ch) {
+        assert(group.rotation[ch] == expected.rotation[ch]);
+        assert(group.xy[ch][0] == expected.xy[ch][0]);
+        assert(group.xy[ch][1] == expected.xy[ch][1]);
+    }
+    assert(controller.getMode(1) == ArgbController::Mode::Effect);
+    assert(controller.getBrightness(1) == channel2Brightness);
+    if (mask & 4) {
+        assert(controller.getMode(2) == ArgbController::Mode::Effect);
+        assert(controller.getBrightness(2) == 93);
+    } else {
+        assert(controller.getMode(2) == ArgbController::Mode::Off);
+    }
+}
+
+static void checkAutomaticSpatialState() {
+    // Exercise the actual wire grammar for every spatial layout. No manual
+    // FXGROUP SAVE or BOOT opt-in is needed for automatic restoration.
+    for (uint8_t layout = 11; layout <= argbeffects::kMaxLayout; ++layout) {
+        const auto expected = spatialGroup(layout);
+        std::string command = "FXGROUP SET 1 " + std::to_string(layout) +
+            " 17 0 4 7 11 22 33 44 55 66 6 93 1 2 3 2";
+        for (auto rotation : expected.rotation) command += " " + std::to_string(rotation);
+        for (const auto& xy : expected.xy)
+            command += " " + std::to_string(xy[0]) + " " + std::to_string(xy[1]);
+        const auto writes = Preferences::writeCount();
+        assert(send(command) == "OK FXGROUP\n");
+        assert(Preferences::writeCount() == writes);
+        mock::currentMs += 600;
+        loop();
+        assert(Preferences::writeCount() == writes + 1);
+        ArgbController boot;
+        assert(boot.begin());
+        expectSpatial(boot, layout);
+        boot.update(millis() + 600);
+        assert(Preferences::writeCount() == writes + 1);
+        // Applying the same scene again must not consume another flash write.
+        assert(send(command) == "OK FXGROUP\n");
+        mock::currentMs += 600;
+        loop();
+        assert(Preferences::writeCount() == writes + 1);
+    }
+
+    // An explicit per-channel brightness override is part of the last scene,
+    // including when that channel is a member of a spatial group.
+    assert(send("BRIGHT 2 77") == "OK\n");
+    mock::currentMs += 600;
+    loop();
+    {
+        ArgbController boot;
+        const auto writes = Preferences::writeCount();
+        assert(boot.begin());
+        expectSpatial(boot, 24, 6, 77);
+        auto overlay = argbeffects::defaults();
+        overlay.pattern = 5;
+        overlay.brightness = 12;
+        assert(boot.setGameScene(1, overlay, millis()));
+        boot.update(millis() + 600);
+        const uint8_t rgb[] = {1, 2, 3};
+        assert(boot.setPixels(1, rgb, 1) && boot.setPixels(2, rgb, 1));
+        boot.update(millis() + 4000);
+        assert(boot.getMode(1) == ArgbController::Mode::Off);
+        assert(boot.getMode(2) == ArgbController::Mode::Off);
+        assert(Preferences::writeCount() == writes);
+        ArgbController restored;
+        assert(restored.begin());
+        expectSpatial(restored, 24, 6, 77);
+        assert(Preferences::writeCount() == writes);
+    }
+
+    // A deliberately stopped member stays off; the remaining member retains
+    // its physical coordinates and rotation when the group is restored.
+    assert(send("OFF 3") == "OK\n");
+    mock::currentMs += 600;
+    loop();
+    {
+        ArgbController partial;
+        assert(partial.begin());
+        expectSpatial(partial, 24, 2, 77);
+        const uint8_t rgb[] = {1, 2, 3};
+        assert(partial.setPixels(1, rgb, 1));
+        assert(partial.stopGroup(1));
+        assert(partial.flushLastLighting());
+        ArgbController stopped;
+        assert(stopped.begin());
+        assert(stopped.groupActiveMask(1) == 0);
+        assert(stopped.getMode(1) == ArgbController::Mode::Off);
+        assert(stopped.getMode(2) == ArgbController::Mode::Off);
+
+        // A failed flash commit retains the previous valid state and retries.
+        assert(stopped.setGroup(1, spatialGroup(11)));
+        const auto writes = Preferences::writeCount();
+        Preferences::failNextWrite();
+        assert(!stopped.flushLastLighting());
+        assert(Preferences::writeCount() == writes);
+        ArgbController beforeRetry;
+        assert(beforeRetry.begin());
+        assert(beforeRetry.getMode(1) == ArgbController::Mode::Off);
+        assert(beforeRetry.getMode(2) == ArgbController::Mode::Off);
+        assert(stopped.flushLastLighting());
+        ArgbController afterRetry;
+        assert(afterRetry.begin());
+        expectSpatial(afterRetry, 11);
+        assert(Preferences::writeCount() == writes + 1);
+    }
+
+    // Invalid automatic data must not partially apply a group or overwrite
+    // the legacy manual scene/BOOT records, which remain the fallback.
+    Preferences storage;
+    assert(storage.begin("argb-c6-light", false));
+    std::vector<uint8_t> damaged(storage.getBytesLength("last-lighting"));
+    assert(damaged.size() > 4);
+    assert(storage.getBytes("last-lighting", damaged.data(), damaged.size()) == damaged.size());
+    damaged[damaged.size() - 1] ^= 0x80;
+    assert(storage.putBytes("last-lighting", damaged.data(), damaged.size()) == damaged.size());
+    const auto writes = Preferences::writeCount();
+    ArgbController fallback;
+    assert(fallback.begin());
+    assert(fallback.groupActiveMask(1) == 0);
+    assert(fallback.getMode(1) == ArgbController::Mode::Audio && fallback.audioBoot(1));
+    assert(fallback.getMode(2) == ArgbController::Mode::Off);
+    fallback.update(millis() + 600);
+    assert(Preferences::writeCount() == writes);
 }
 
 #ifdef FANARGB_TEST_C6_RGB_SOCKET
@@ -100,6 +259,7 @@ int main() {
     seedLightC6Pins("-1 19 20 -1 -1 -1 -1 -1");
     setup();
     contains(send("VERSION?"), " FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1");
+    contains(send("VERSION?"), " AUTO_FX=1");
     assert(send("RVAL 1 500") == "ERR input session\n");
     assert(send("AUDIO 1 2 3 4") == "ERR input session\n");
     assert(send("PING") == "PONG 5\n");
@@ -208,4 +368,5 @@ int main() {
 #ifdef FANARGB_TEST_C6_RGB_SOCKET
     checkSharedSession();
 #endif
+    checkAutomaticSpatialState();
 }
