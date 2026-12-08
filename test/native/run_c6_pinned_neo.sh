@@ -11,7 +11,7 @@ common=(-DESP32 -I"$mock" -Iinclude -Itest/native/mock -Itest/native/c6_status_m
 "${CC:-gcc}" -std=c11 "${common[@]}" -c "$neo/esp.c" -o "$build/esp.o"
 flags=(-include "$mock/Arduino.h" -DARDUINO)
 sources=(test/native/mock/Arduino.cpp "$neo/Adafruit_NeoPixel.cpp" test/native/test_light_c6_pinned_neo.cpp
-         src/ArgbController.cpp src/Light/{main,C6Network,C6Ota,C6PinConfig}.cpp "$build/esp.o")
+         src/ArgbController.cpp src/Light/{main,C6Network,C6LanAuth,C6Ota,C6PinConfig}.cpp "$build/esp.o")
 compile() {
     local output=$1
     shift

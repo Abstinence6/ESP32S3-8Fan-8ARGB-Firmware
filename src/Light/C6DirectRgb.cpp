@@ -67,11 +67,13 @@ bool trusted(uint32_t address) { return lightlan::trustedAddress(address); }
 #endif
 int sockets[] = {-1, -1};
 Lease leases[board::kChannelCount];
+struct Claim { uint32_t peer = 0, connection = 0; } claims[board::kChannelCount];
+bool leaseRequired;
 uint32_t boundIp, boundMask, lastBind;
 bool retry;
 
 void release(ArgbController& leds, uint8_t ch) {
-    if (leases[ch].owned() && leds.getMode(ch) == ArgbController::Mode::External) leds.setOff(ch, false);
+    if (leases[ch].owned() && leds.getMode(ch) == ArgbController::Mode::External) leds.restoreExternal(ch);
     leases[ch].clear();
 }
 void closeSockets() {
@@ -100,10 +102,40 @@ bool open(uint32_t local, uint32_t mask) {
 
 bool listening() { return sockets[0] >= 0 && sockets[1] >= 0; }
 bool owns(uint8_t ch) { return ch < board::kChannelCount && leases[ch].owned(); }
-void takeUsb(uint8_t ch) { if (ch < board::kChannelCount) leases[ch].clear(); }
+void takeUsb(uint8_t ch) { if (ch < board::kChannelCount) { leases[ch].clear(); claims[ch] = {}; } }
+void requireLease(ArgbController& leds, bool required) {
+    if (leaseRequired == required) return;
+    stop(leds);
+    leaseRequired = required;
+}
+uint8_t claimedBy(uint32_t connection) {
+    uint8_t mask = 0;
+    if (connection) for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (claims[ch].connection == connection) mask |= 1U << ch;
+    return mask;
+}
+bool claim(ArgbController& leds, uint32_t peer, uint32_t connection, uint8_t mask) {
+    if (!peer || !connection || !mask) return false;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) if (mask & (1U << ch)) {
+        if (!leds.pixelCount(ch) || (claims[ch].connection && claims[ch].connection != connection) ||
+            (leds.getMode(ch) == ArgbController::Mode::External && !leases[ch].owned())) return false;
+    }
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) if (mask & (1U << ch)) {
+        release(leds, ch);
+        claims[ch] = {peer, connection};
+    }
+    return true;
+}
+void releaseClaim(ArgbController& leds, uint32_t connection, uint8_t mask) {
+    if (!connection) return;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if ((mask & (1U << ch)) && claims[ch].connection == connection) {
+            release(leds, ch); claims[ch] = {};
+        }
+}
 void stop(ArgbController& leds) {
     closeSockets();
-    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) release(leds, ch);
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) { release(leds, ch); claims[ch] = {}; }
     retry = false;
 }
 void poll(ArgbController& leds, uint32_t now, uint32_t local, uint32_t mask) {
@@ -132,6 +164,7 @@ void poll(ArgbController& leds, uint32_t now, uint32_t local, uint32_t mask) {
             const Frame frame = decode(protocol, packet, bytes);
             if (!frame.channel) continue;
             const uint8_t ch = frame.channel - 1;
+            if (leaseRequired && (!claims[ch].connection || claims[ch].peer != peer.sin_addr.s_addr)) continue;
             if (leds.getMode(ch) == ArgbController::Mode::External && !leases[ch].owned()) continue; // USB stream
             Source source{protocol, peer.sin_addr.s_addr, {}};
             if (frame.cid) memcpy(source.cid, frame.cid, sizeof(source.cid));

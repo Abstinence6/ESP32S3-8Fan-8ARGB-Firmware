@@ -14,7 +14,9 @@
 // Replace only the station integration; use real direct RGB sockets and leases.
 namespace lightnet {
 void begin() {}
-bool console(const char*, char*&, Stream&) { return false; }
+bool console(const char*, char*&, Stream&, bool) { return false; }
+void setMetadata(PortableMetadata*) {}
+bool takeRebootRequest(uint32_t) { return false; }
 void suspend(ArgbController& leds) { lightrgb::stop(leds); }
 bool ownsDirectRgb(uint8_t ch) { return lightrgb::owns(ch); }
 void usbFrameAccepted(uint8_t ch) { lightrgb::takeUsb(ch); }
@@ -141,7 +143,7 @@ static void expectSpatial(const ArgbController& controller, uint8_t layout,
 static void checkAutomaticSpatialState() {
     // Exercise the actual wire grammar for every spatial layout. No manual
     // FXGROUP SAVE or BOOT opt-in is needed for automatic restoration.
-    for (uint8_t layout = 11; layout <= argbeffects::kMaxLayout; ++layout) {
+    for (uint8_t layout = 11; layout <= argbeffects::kLastSpatial2D; ++layout) {
         const auto expected = spatialGroup(layout);
         std::string command = "FXGROUP SET 1 " + std::to_string(layout) +
             " 17 0 4 7 11 22 33 44 55 66 6 93 1 2 3 2";
@@ -184,8 +186,7 @@ static void checkAutomaticSpatialState() {
         const uint8_t rgb[] = {1, 2, 3};
         assert(boot.setPixels(1, rgb, 1) && boot.setPixels(2, rgb, 1));
         boot.update(millis() + 4000);
-        assert(boot.getMode(1) == ArgbController::Mode::Off);
-        assert(boot.getMode(2) == ArgbController::Mode::Off);
+        expectSpatial(boot, 24, 6, 77);
         assert(Preferences::writeCount() == writes);
         ArgbController restored;
         assert(restored.begin());

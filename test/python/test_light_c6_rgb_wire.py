@@ -35,7 +35,7 @@ class LightC6RgbTest(unittest.TestCase):
             subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                             '-DFANARGB_LIGHT_C6=1', f'-DARDUINO_USB_CDC_ON_BOOT={cdc}',
                             '-Iinclude', '-Itest/native/mock', 'test/native/mock/Arduino.cpp',
-                            'src/ArgbController.cpp', 'src/Light/main.cpp', 'src/Light/C6Network.cpp',
+                            'src/ArgbController.cpp', 'src/Light/main.cpp', 'src/Light/C6Network.cpp', 'src/Light/C6LanAuth.cpp',
                             'src/Light/C6Ota.cpp', 'src/Light/C6PinConfig.cpp', 'test/native/light_c6_rgb_driver.cpp',
                             '-o', str(executable)], cwd=FIRMWARE, check=True, timeout=45)
 

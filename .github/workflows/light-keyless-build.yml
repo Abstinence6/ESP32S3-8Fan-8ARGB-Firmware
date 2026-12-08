@@ -6,6 +6,32 @@ on:
 permissions:
   contents: read
 jobs:
+  secure-network-contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build pinned host crypto and verify LAN/OTA contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install 'cryptography>=46,<52'
+          mkdir -p .ci
+          curl --fail --location --retry 3 https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.6/mbedtls-3.6.6.tar.bz2 -o .ci/mbedtls.tar.bz2
+          python -c 'from pathlib import Path; from hashlib import sha256; assert sha256(Path(".ci/mbedtls.tar.bz2").read_bytes()).hexdigest()=="8fb65fae8dcae5840f793c0a334860a411f884cc537ea290ce1c52bb64ca007a"'
+          mkdir -p .ci/mbedtls
+          tar -xjf .ci/mbedtls.tar.bz2 --strip-components=1 -C .ci/mbedtls
+          cmake -S .ci/mbedtls -B .ci/mbedtls-build -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF -DUSE_SHARED_MBEDTLS_LIBRARY=ON -DUSE_STATIC_MBEDTLS_LIBRARY=OFF
+          cmake --build .ci/mbedtls-build --target mbedcrypto -j 2
+          export LD_LIBRARY_PATH="$PWD/.ci/mbedtls-build/library"
+          export LIGHT_MBEDTLS_INCLUDE="$PWD/.ci/mbedtls/include"
+          export LIGHT_MBEDCRYPTO_LINK="$PWD/.ci/mbedtls-build/library/libmbedcrypto.so"
+          python -m unittest discover -s test/python -p 'test_light_c6_lan_secure.py' -v
+          python test/native/run_c6_network.py "$LIGHT_MBEDTLS_INCLUDE" --mbedcrypto-link "$LIGHT_MBEDCRYPTO_LINK"
   build:
     runs-on: ubuntu-24.04
     strategy:

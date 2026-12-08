@@ -64,7 +64,7 @@ static void checkRendering() {
     assert(actual[2*3]==139 && actual[9*3]==130);
     renderGroup(g,counts,1,0,legacy);
     assert(actual[9*3]!=legacy[9*3]);
-    for(uint8_t layout=0;layout<=kMaxLayout;++layout) {
+    for(uint8_t layout=0;layout<=kLastSpatial2D;++layout) {
         g.layout=layout;
         for(uint16_t angle : {0,41,90,359}) for(uint8_t reverse : {0,1}) {
             g.rotation[0]=angle;g.reverseMask=reverse;
@@ -84,7 +84,7 @@ static void checkRendering() {
     // every spatial field, including the time-varying orientation fields.
     g.scene.pattern=1;
     g.xy[0][0]=178;g.xy[0][1]=268;
-    for(uint8_t layout=11;layout<=kMaxLayout;++layout) {
+    for(uint8_t layout=11;layout<=kLastSpatial2D;++layout) {
         g.layout=layout;
         for(uint16_t angle : {0,41,90,359}) for(uint8_t reverse : {0,1}) {
             g.rotation[0]=angle;g.reverseMask=reverse;

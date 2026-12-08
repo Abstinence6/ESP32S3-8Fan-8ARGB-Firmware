@@ -1,0 +1,93 @@
+#pragma once
+#include "ArgbController.h"
+#include "MetadataWire.h"
+#include <cstring>
+
+namespace c6scene {
+inline bool number(const char* text,uint32_t max,uint32_t& out) {
+    return metadatawire::number(text,max,out);
+}
+inline bool signedBasis(const char* text,int16_t& out) {
+    if(!text||!*text)return false;
+    const bool negative=*text=='-';if(negative)++text;
+    uint32_t value=0;if(!number(text,1000,value))return false;
+    out=negative?-int16_t(value):int16_t(value);return true;
+}
+inline void policy(Stream& out,const ArgbController& leds) {
+    const auto& p=leds.pcPolicy();
+    out.print(F("PCPOLICY ENABLED="));out.print(p.enabled?1:0);
+    out.print(F(" TIMEOUT_MS="));out.print(p.timeoutMs);
+    out.print(F(" STARTUP="));out.print(p.waitAtBoot?"WAIT":"STANDALONE");
+    out.print(F(" HOST_EVENTS="));out.print(p.hostEvents?1:0);
+    out.print(F(" RESTORE_STREAM="));out.println(p.restoreStream?1:0);
+}
+inline void spatial(Stream& out,const ArgbController& leds) {
+    const auto* box=leds.spatialDimensions();uint8_t mask=0;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)
+        if(argbeffects::validSpatialGeometry(leds.spatialGeometry(ch)))mask|=1U<<ch;
+    out.print(F("SPATIAL3D VERSION=1 X="));out.print(box[0]);out.print(F(" Y="));out.print(box[1]);
+    out.print(F(" Z="));out.print(box[2]);out.print(F(" MASK="));out.println(mask);
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
+        const auto& g=leds.spatialGeometry(ch);
+        out.print(F("SPATIAL3D_CH CH="));out.print(ch+1);
+        out.print(F(" KIND="));out.print(g.kind==1?"FAN":g.kind==2?"STRIP":"NONE");
+        out.print(F(" CENTER="));for(uint8_t i=0;i<3;++i){if(i)out.print(F(","));out.print(g.center[i]);}
+        out.print(F(" U="));for(uint8_t i=0;i<3;++i){if(i)out.print(F(","));out.print(g.u[i]);}
+        out.print(F(" V="));for(uint8_t i=0;i<3;++i){if(i)out.print(F(","));out.print(g.v[i]);}
+        out.print(F(" SIZE="));out.println(g.size);
+    }
+    out.println(F("SPATIAL3D_END"));
+}
+template<typename Next,typename End>
+bool run(const char* command,Stream& out,ArgbController& leds,Next next,End end) {
+    const auto error=[&](){out.println(F("ERR arguments"));return true;};
+    if(!strcmp(command,"PCPOLICY?")){if(!end())return error();policy(out,leds);return true;}
+    if(!strcmp(command,"PCPOLICY")) {
+        const char* op=next();uint32_t enabled=0,timeout=0,wait=0,events=0,restore=0;
+        if(!op||strcmp(op,"SET")||!number(next(),1,enabled)||!number(next(),600000,timeout)||
+           !number(next(),1,wait)||!number(next(),1,events)||!number(next(),1,restore)||!end())return error();
+        lightpresence::Policy p{bool(enabled),timeout,bool(wait),bool(events),bool(restore)};
+        if(!lightpresence::valid(p))return error();
+        out.println(leds.setPcPolicy(p)?"OK PCPOLICY_SAVED":"ERR PCPOLICY NVS");return true;
+    }
+    if(!strcmp(command,"PCHOST?")) {
+        if(!end())return error();
+        out.print(F("PCHOST STATE="));out.print(lightpresence::hostName(leds.pcHostState()));
+        out.print(F(" AGE_MS="));out.println(leds.pcHostAgeMs(millis()));return true;
+    }
+    if(!strcmp(command,"PCHOST")) {
+        const char* value=next();if(!value||!end())return error();
+        lightpresence::HostState state;
+        if(!strcmp(value,"UNKNOWN"))state=lightpresence::HostState::Unknown;
+        else if(!strcmp(value,"AWAKE"))state=lightpresence::HostState::Awake;
+        else if(!strcmp(value,"SUSPEND"))state=lightpresence::HostState::Suspend;
+        else if(!strcmp(value,"SESSION_END"))state=lightpresence::HostState::SessionEnd;
+        else return error();
+        leds.pcHostState(state,millis());out.println(F("OK PCHOST"));return true;
+    }
+    if(!strcmp(command,"SPATIAL3D?")){if(!end())return error();spatial(out,leds);return true;}
+    if(!strcmp(command,"SPATIAL3D")) {
+        const char* op=next();if(!op)return error();
+        if(!strcmp(op,"BOX")) {
+            uint32_t x=0,y=0,z=0;
+            if(!number(next(),1000,x)||!number(next(),1000,y)||!number(next(),1000,z)||!end()||
+               x<160||y<160||z<160)return error();
+            out.println(leds.configureSpatialBox(x,y,z)?"OK SPATIAL3D_SAVED":"ERR SPATIAL3D NVS");return true;
+        }
+        if(strcmp(op,"SET"))return error();
+        uint32_t ch=0;if(!number(next(),board::kChannelCount,ch)||!ch)return error();
+        const char* kind=next();if(!kind)return error();
+        argbeffects::SpatialGeometry g{};
+        if(!strcmp(kind,"FAN"))g.kind=1;
+        else if(!strcmp(kind,"STRIP"))g.kind=2;
+        else return error();
+        for(uint8_t i=0;i<3;++i){uint32_t value=0;if(!number(next(),1000,value))return error();g.center[i]=value;}
+        for(uint8_t i=0;i<3;++i)if(!signedBasis(next(),g.u[i]))return error();
+        for(uint8_t i=0;i<3;++i)if(!signedBasis(next(),g.v[i]))return error();
+        uint32_t size=0;if(!number(next(),1000,size)||!end())return error();g.size=size;
+        if(!argbeffects::validSpatialGeometry(g))return error();
+        out.println(leds.configureSpatialGeometry(ch-1,g)?"OK SPATIAL3D_SAVED":"ERR SPATIAL3D NVS");return true;
+    }
+    return false;
+}
+}

@@ -33,7 +33,7 @@ class LightC6RuntimePinsTest(unittest.TestCase):
                     '-DFANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED=1', '-DFANARGB_LIGHT_C6_STRIP_RMT=1', *profile_flags,
                     '-Iinclude', '-Itest/native/mock', '-Itest/native/c6_status_mock', 'src/Light/main.cpp',
                     'test/native/test_light_c6_pincfg.cpp', 'test/native/mock/Arduino.cpp',
-                    'src/ArgbController.cpp', 'src/Light/C6Network.cpp', 'src/Light/C6Ota.cpp',
+                    'src/ArgbController.cpp', 'src/Light/C6Network.cpp', 'src/Light/C6LanAuth.cpp', 'src/Light/C6Ota.cpp',
                     'src/Light/C6PinConfig.cpp', '-o', out,
                 ], cwd=ROOT, check=True, timeout=45)
                 scenarios = ('status-gpio', 'status-led', 'status-patterns', 'status-failures', 'status-argb-readback', 'strip-rmt')
@@ -62,7 +62,7 @@ class LightC6RuntimePinsTest(unittest.TestCase):
                 subprocess.run([
                     *cxx, console, 'test/native/test_light_c6_pincfg.cpp',
                     'test/native/mock/Arduino.cpp', 'src/ArgbController.cpp',
-                    'src/Light/C6Network.cpp', 'src/Light/C6Ota.cpp', 'src/Light/C6PinConfig.cpp',
+                    'src/Light/C6Network.cpp', 'src/Light/C6LanAuth.cpp', 'src/Light/C6Ota.cpp', 'src/Light/C6PinConfig.cpp',
                     '-o', out,
                 ], cwd=ROOT, check=True, timeout=45)
                 for args in ([], ['console-sync'], ['unavailable'], ['lighting-unavailable'], ['version'],

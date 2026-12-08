@@ -107,7 +107,7 @@ class CurrentPrototypeDistributionTests(unittest.TestCase):
         self.assertEqual(c6["build_src_filter"].split(), [
             "-<*>", "+<Light/main.cpp>", "+<Light/C6Network.cpp>", "+<Light/C6Ota.cpp>",
             "+<Light/C6PinConfig.cpp>", "+<Light/LightMqtt.cpp>", "+<Light/C6Lan.cpp>",
-            "+<Light/C6LanService.cpp>", "+<Light/C6DirectRgb.cpp>", "+<ArgbController.cpp>",
+            "+<Light/C6LanAuth.cpp>", "+<Light/C6LanService.cpp>", "+<Light/C6DirectRgb.cpp>", "+<ArgbController.cpp>",
         ])
         self.assertIn("ARDUINO_USB_CDC_ON_BOOT=0", c6["build_flags"])
         self.assertNotIn("OneWire", c6["lib_deps"])

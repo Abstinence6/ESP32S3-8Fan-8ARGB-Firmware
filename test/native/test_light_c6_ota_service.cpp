@@ -4,6 +4,8 @@
 #include "WiFi.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "esp_timer.h"
+FakeTimer testTimer{};
 #include <cassert>
 #include <iostream>
 #include "seed_light_c6_pins.h"
@@ -71,10 +73,12 @@ int main(int argc, char** argv) {
         mock::currentMs += 100;
         lightpins::pollPowerSense(millis());
         assert(pinCommand("PINCFG FULL?") == pins);
-        assert(mock::gpioEvents.size() == 4);
+        assert(mock::gpioEvents.size() == 6);
         for (const auto& event : mock::gpioEvents) {
-            assert(event.kind == mock::GpioEvent::Mode && event.value == INPUT);
             assert(event.pin == 0 || event.pin == 23);
+            if (event.pin == 0) assert((event.kind == mock::GpioEvent::Write && event.value == LOW) ||
+                                       (event.kind == mock::GpioEvent::Mode && event.value == OUTPUT));
+            else assert(event.kind == mock::GpioEvent::Mode && event.value == INPUT);
         }
     };
     uint8_t key[65];
@@ -94,15 +98,28 @@ int main(int argc, char** argv) {
     assert(dial() < 0 && !arm(millis(), true));
 #if defined(FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED) && ARDUINO_USB_CDC_ON_BOOT
     assert(untrusted.find(" LOCAL=1\n") != std::string::npos);
+#else
+    assert(!armLocal(millis(), true, "7f000002", "1024", argv[2]));
+#endif
+    const bool secureMode = argc == 5 && !strcmp(argv[4],"secure");
     const std::string local = std::string("POST /ota/local HTTP/1.1\r\nContent-Length: 1024\r\nX-OTA-SHA256: ") + argv[2] + "\r\n";
     if (argc == 5) {
-        auto armOnce = [&] { assert(armLocal(millis(), true, "7f000002", "1024", argv[2])); };
-        assert(!armLocal(millis(), false, "7f000002", "1024", argv[2]));
-        assert(!armLocal(millis(), true, "7f000001", "1024", argv[2]));
-        assert(!armLocal(millis(), true, "0a000002", "1024", argv[2]));
-        assert(!armLocal(millis(), true, "7f000002", "1310721", argv[2]));
+        auto approve = [&](bool connected,const char* peer,const char* size) {
+            const uint32_t ip = inet_addr(peer);
+            if (secureMode) return armSecure(millis(),connected,ip,size,argv[2]);
+            const auto* bytes = reinterpret_cast<const uint8_t*>(&ip); char hex[9];
+            snprintf(hex,sizeof(hex),"%02x%02x%02x%02x",bytes[0],bytes[1],bytes[2],bytes[3]);
+            return armLocal(millis(),connected,hex,size,argv[2]);
+        };
+        auto armOnce = [&] { assert(approve(true,"127.0.0.2","1024")); };
+        auto revoke = [&] { if (secureMode) disarmSecure(); else disarmLocal(); };
+        assert(!approve(false,"127.0.0.2","1024"));
+        assert(!approve(true,"127.0.0.1","1024"));
+        assert(!approve(true,"10.0.0.2","1024"));
+        assert(!approve(true,"127.0.0.2","1310721"));
         armOnce();
-        assert(otaStatus().find(" ARM_MODE=LOCAL\n") != std::string::npos);
+        assert(otaStatus().find(secureMode ? " ARM_MODE=SECURE\n" : " ARM_MODE=LOCAL\n") != std::string::npos);
+        if (secureMode) { disarmLocal(); assert(busy()); }
         assertPinChangesBlocked();
         int refused = dial("127.0.0.3"); assert(refused >= 0);
         tick();
@@ -122,13 +139,14 @@ int main(int argc, char** argv) {
         const std::string bad = std::string("POST /ota/local HTTP/1.1\r\nContent-Length: 1024\r\nX-OTA-SHA256: ") + std::string(64, '0') + "\r\n\r\n";
         expect(requestLocal(bad), "403 Forbidden");
         assert(!begins && !selections);
-        disarmLocal();
+        revoke();
         assert(dial() < 0);
         armOnce(); tick(kLocalWindowMs);
         assert(dial() < 0 && !begins);
         armOnce(); networkLost(); tick();
         assert(dial() < 0 && !begins);
         for (size_t offset : {kIdentityOffset, kIdentityOffset + 40, kIdentityOffset + 51, kPrefixSize}) {
+            if (offset >= kUpdatePrefixSize) continue;
             armOnce();
             auto incompatible = image;
             incompatible[offset] = offset == kIdentityOffset + 51 ? 0 : 'X';
@@ -139,7 +157,7 @@ int main(int argc, char** argv) {
         armOnce();
         int truncated = requestLocal(local + "\r\n" + image.substr(0, kUpdatePrefixSize));
         assert(begins == 1 && !selections);
-        disarmLocal(); close(truncated);
+        revoke(); close(truncated);
         assert(dial() < 0 && aborts == 1);
         armOnce();
         auto corrupt = image; corrupt.back() ^= 1;
@@ -148,14 +166,12 @@ int main(int argc, char** argv) {
         armOnce();
         expect(requestLocal(local + "\r\n" + image), "UPDATE_ACCEPTED");
         assert(dial() < 0 && begins == 3 && ends == 1 && selections == 1 && bootSlot == &slot1);
+        if (secureMode) disarmSecure(); // Lost control connection after acceptance must still reboot.
         tick(350);
         assert(didRestart);
         assertPinsSurviveRestart();
         return 0;
     }
-#else
-    assert(!armLocal(millis(), true, "7f000002", "1024", argv[2]));
-#endif
     setTrust(key);
     const auto trusted = otaStatus();
     assert(trusted.find(" TRUSTED=1 ") != std::string::npos);

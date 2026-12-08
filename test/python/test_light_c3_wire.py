@@ -56,7 +56,7 @@ class LightWireTest(unittest.TestCase):
             result = subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
                 f'-DFANARGB_LIGHT_{target}=1', '-Iinclude', '-Itest/native/mock', *flags,
                 'test/native/mock/Arduino.cpp', 'src/ArgbController.cpp',
-                'src/Light/main.cpp', *(['src/Light/C6Network.cpp', 'src/Light/C6Ota.cpp',
+                'src/Light/main.cpp', *(['src/Light/C6Network.cpp', 'src/Light/C6LanAuth.cpp', 'src/Light/C6Ota.cpp',
                                         'src/Light/C6PinConfig.cpp'] if C6 else []),
                 'test/native/light_c3_driver.cpp', '-o', str(output)],
                 cwd=FIRMWARE, capture_output=True, text=True, timeout=45)
@@ -163,8 +163,10 @@ class LightWireTest(unittest.TestCase):
         wire.apply(1, 'effect', 'rainbow')
         wire.apply(1, 'power', False)
         config = wire.lighting('channel_get', {'channel': 1})
-        self.assertEqual(wire.lighting('channel_set', dict(channel=1, count=37, reverse=True, brightness=44)),
-                         dict(channel=1, count=37, reverse=True, brightness=44, budget_ma=config['budget_ma']))
+        expected = dict(channel=1, count=37, reverse=True, brightness=44, budget_ma=config['budget_ma'])
+        if C6:
+            expected['led_counts'] = {'ring': 37, 'hub': 0}
+        self.assertEqual(wire.lighting('channel_set', dict(channel=1, count=37, reverse=True, brightness=44)), expected)
         self.assertTrue(wire.lighting('identify', {'channel': 1})['acknowledged'])
         for value in (True, False):
             self.assertTrue(wire.lighting('calibration', {'channel': 1, 'enabled': value})['acknowledged'])

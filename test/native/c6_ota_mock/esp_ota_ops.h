@@ -1,7 +1,8 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
-constexpr int ESP_OK = 0, OTA_WITH_SEQUENTIAL_WRITES = 0;
+#include "esp_err.h"
+constexpr int OTA_WITH_SEQUENTIAL_WRITES = 0;
 constexpr int ESP_PARTITION_TYPE_APP = 0, ESP_PARTITION_SUBTYPE_APP_OTA_0 = 16, ESP_PARTITION_SUBTYPE_APP_OTA_1 = 17;
 using esp_ota_handle_t = unsigned;
 struct esp_partition_t { uint32_t address, size; };

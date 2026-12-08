@@ -97,6 +97,16 @@ public:
     argbeffects::FanGeometry fanGeometry(uint8_t channel) const;
     bool configureFanLeds(uint8_t channel,uint16_t ring,uint16_t hub);
     void pcHeartbeat(uint32_t nowMs);
+    const lightpresence::Policy& pcPolicy() const {return pcPresence_.policy();}
+    bool setPcPolicy(const lightpresence::Policy& policy);
+    void pcHostState(lightpresence::HostState state,uint32_t nowMs);
+    lightpresence::HostState pcHostState() const {return pcPresence_.host();}
+    uint32_t pcHostAgeMs(uint32_t nowMs) const {return pcPresence_.hostAgeMs(nowMs);}
+    bool restoreExternal(uint8_t channel);
+    const uint16_t* spatialDimensions() const {return spatial_.dimensions;}
+    const argbeffects::SpatialGeometry& spatialGeometry(uint8_t channel) const;
+    bool configureSpatialBox(uint16_t x,uint16_t y,uint16_t z);
+    bool configureSpatialGeometry(uint8_t channel,const argbeffects::SpatialGeometry& geometry);
     lightpresence::State pcPresenceState(uint32_t nowMs) const {return pcPresence_.state(nowMs);}
     uint32_t pcPresenceRemainingMs(uint32_t nowMs) const {return pcPresence_.remainingMs(nowMs);}
 #endif
@@ -170,6 +180,24 @@ private:
     };
 #ifdef FANARGB_LIGHT_C6
     lightpresence::Watchdog pcPresence_;
+    struct PolicyStore {
+        uint32_t magic=0x50435031;
+        uint8_t version=1,enabled=1,waitAtBoot=0,hostEvents=1,restoreStream=1,reserved[3]={};
+        uint32_t timeoutMs=30000,crc=0;
+    };
+    struct SpatialStore {
+        uint32_t magic=0x53503331;
+        uint8_t version=1,reserved=0;
+        uint16_t dimensions[3]={555,250,493};
+        argbeffects::SpatialGeometry channels[board::kChannelCount]={};
+        uint32_t crc=0;
+    };
+    static_assert(sizeof(PolicyStore)==20,"Stable PC policy record");
+    static_assert(sizeof(SpatialStore)==192,"Stable XYZ record");
+    static uint32_t policyChecksum(const PolicyStore&);
+    static uint32_t spatialChecksum(const SpatialStore&);
+    void loadSceneSettings();
+    SpatialStore spatial_{};
     // Independent of Config, GroupStore and LastLighting: old firmware can
     // continue to read its original records without an ABI migration.
     struct FanLedStore {

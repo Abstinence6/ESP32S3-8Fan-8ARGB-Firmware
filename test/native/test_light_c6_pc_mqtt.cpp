@@ -45,7 +45,7 @@ int main() {
     assert(mqtt_mock::client.willTopic == base + "/availability" && mqtt_mock::client.willText == "offline");
     mqtt_mock::connection(true);
     assert(mqtt.connected());
-    for (const auto& expected : {topic("set"), topic("force_off/set"), base + "/light/1/set"})
+    for (const auto& expected : {topic("set"), topic("force_off/set"), base + "/light/+/set", base + "/light/+/+/set", base + "/group/+/+/set", base + "/settings/+/set"})
         assert(std::find(mqtt_mock::client.subscriptions.begin(), mqtt_mock::client.subscriptions.end(), expected) !=
                mqtt_mock::client.subscriptions.end());
     auto poll = [&] { lightpins::pollPowerSense(mock::currentMs); mqtt.poll(leds, true, mock::currentMs); };

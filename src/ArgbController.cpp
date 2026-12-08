@@ -160,6 +160,9 @@ bool ArgbController::begin() {
     memset(groupOwner_, 0, sizeof(groupOwner_));
 #endif
     if (!storage_.begin(kArgbNamespace, false)) return false;
+#ifdef FANARGB_LIGHT_C6
+    loadSceneSettings();
+#endif
     Config config = {};
     const bool valid = readGeometry(config);
     uint32_t idleBaselineMa = 0;
@@ -449,6 +452,107 @@ bool ArgbController::restoreLastLighting() {
     return true;
 }
 #endif
+#ifdef FANARGB_LIGHT_C6
+uint32_t ArgbController::policyChecksum(const PolicyStore& p) {
+    uint32_t h=2166136261UL;const auto* b=reinterpret_cast<const uint8_t*>(&p);
+    for(size_t i=0;i<offsetof(PolicyStore,crc);++i){h^=b[i];h*=16777619UL;}return h;
+}
+uint32_t ArgbController::spatialChecksum(const SpatialStore& p) {
+    uint32_t h=2166136261UL;const auto* b=reinterpret_cast<const uint8_t*>(&p);
+    for(size_t i=0;i<offsetof(SpatialStore,crc);++i){h^=b[i];h*=16777619UL;}return h;
+}
+void ArgbController::loadSceneSettings() {
+    PolicyStore record{};lightpresence::Policy policy{};
+    if(storage_.getBytesLength("pc-policy")==sizeof(record)&&
+       storage_.getBytes("pc-policy",&record,sizeof(record))==sizeof(record)&&
+       record.magic==0x50435031&&record.version==1&&record.enabled<=1&&record.waitAtBoot<=1&&
+       record.hostEvents<=1&&record.restoreStream<=1&&!record.reserved[0]&&!record.reserved[1]&&!record.reserved[2]&&
+       record.crc==policyChecksum(record)) {
+        lightpresence::Policy loaded{bool(record.enabled),record.timeoutMs,bool(record.waitAtBoot),bool(record.hostEvents),bool(record.restoreStream)};
+        if(lightpresence::valid(loaded))policy=loaded;
+    }
+    pcPresence_.configure(policy,millis());pcPresence_.begin(millis());
+    spatial_=SpatialStore{};
+    SpatialStore geometry{};
+    if(storage_.getBytesLength("spatial3d")!=sizeof(geometry)||
+       storage_.getBytes("spatial3d",&geometry,sizeof(geometry))!=sizeof(geometry)||
+       geometry.magic!=spatial_.magic||geometry.version!=1||geometry.reserved||
+       geometry.crc!=spatialChecksum(geometry)||!argbeffects::validSpatialDimensions(geometry.dimensions))return;
+    const argbeffects::SpatialGeometry empty{};
+    for(const auto& g:geometry.channels)
+        if(g.kind?!argbeffects::validSpatialGeometry(g):memcmp(&g,&empty,sizeof(g)))return;
+    spatial_=geometry;
+}
+bool ArgbController::setPcPolicy(const lightpresence::Policy& p) {
+    if(!lightpresence::valid(p))return false;
+    const auto& old=pcPolicy();
+    if(p.enabled==old.enabled&&p.timeoutMs==old.timeoutMs&&p.waitAtBoot==old.waitAtBoot&&
+       p.hostEvents==old.hostEvents&&p.restoreStream==old.restoreStream)return true;
+    PolicyStore value{};value.enabled=p.enabled;value.timeoutMs=p.timeoutMs;value.waitAtBoot=p.waitAtBoot;
+    value.hostEvents=p.hostEvents;value.restoreStream=p.restoreStream;value.crc=policyChecksum(value);
+    if(storage_.putBytes("pc-policy",&value,sizeof(value))!=sizeof(value))return false;
+    pcPresence_.configure(p,millis());
+    if(pcPresence_.paused()&&identifyChannel_<board::kChannelCount)cancelIdentification(identifyChannel_);
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
+    return true;
+}
+void ArgbController::pcHostState(lightpresence::HostState state,uint32_t nowMs) {
+    // AWAKE renews presence before update() can observe an elapsed timeout.
+    if(pcPresence_.state(nowMs)==lightpresence::State::Absent&&identifyChannel_<board::kChannelCount)
+        cancelIdentification(identifyChannel_);
+    pcPresence_.host(state,nowMs);
+    if(pcPresence_.paused()&&identifyChannel_<board::kChannelCount)cancelIdentification(identifyChannel_);
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
+}
+const argbeffects::SpatialGeometry& ArgbController::spatialGeometry(uint8_t ch) const {
+    static const argbeffects::SpatialGeometry empty{};
+    return ch<board::kChannelCount?spatial_.channels[ch]:empty;
+}
+bool ArgbController::configureSpatialBox(uint16_t x,uint16_t y,uint16_t z) {
+    const uint16_t dimensions[3]={x,y,z};
+    if(!argbeffects::validSpatialDimensions(dimensions))return false;
+    if(!memcmp(spatial_.dimensions,dimensions,sizeof(dimensions)))return true;
+    auto next=spatial_;memcpy(next.dimensions,dimensions,sizeof(dimensions));next.crc=spatialChecksum(next);
+    if(storage_.putBytes("spatial3d",&next,sizeof(next))!=sizeof(next))return false;
+    spatial_=next;for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);return true;
+}
+bool ArgbController::configureSpatialGeometry(uint8_t ch,const argbeffects::SpatialGeometry& geometry) {
+    if(ch>=board::kChannelCount||!pinmap::argbEnabled(ch)||!argbeffects::validSpatialGeometry(geometry))return false;
+    if(!memcmp(&spatial_.channels[ch],&geometry,sizeof(geometry)))return true;
+    auto next=spatial_;next.channels[ch]=geometry;next.crc=spatialChecksum(next);
+    if(storage_.putBytes("spatial3d",&next,sizeof(next))!=sizeof(next))return false;
+    spatial_=next;markDirty(ch);return true;
+}
+bool ArgbController::restoreExternal(uint8_t ch) {
+    if(ch>=board::kChannelCount||!pinmap::argbEnabled(ch)||modes_[ch]!=Mode::External)return false;
+    if(!pcPolicy().restoreStream)return setOff(ch,false);
+    const bool wasRestoring=restoringLast_;restoringLast_=true;
+    const auto& last=lastLighting_;
+    const uint8_t owner=last.owners[ch];
+    bool restored=false;
+    if(owner&&owner<=board::kChannelCount&&last.modes[ch]==Mode::Effect) {
+        const auto& saved=last.groups[owner-1];
+        bool member=false;
+        for(uint8_t i=0;i<saved.count&&i<board::kChannelCount;++i)member|=saved.channels[i]==ch+1;
+        if(member&&argbeffects::validGroup(saved)&&
+           (!argbeffects::spatial3D(saved.layout)||argbeffects::validSpatialGeometry(spatial_.channels[ch]))) {
+            // Restore only this expired member. Other live stream owners stay untouched.
+            groups_[owner-1]=saved;groupOwner_[ch]=owner;modes_[ch]=Mode::Effect;
+            fadeDuration_[ch]=0;fadeArmed_[ch]=false;drawGroup(ch,millis());restored=true;
+        }
+    } else switch(last.modes[ch]) {
+        case Mode::Solid:restored=setSolid(ch,last.colors[ch].r,last.colors[ch].g,last.colors[ch].b);break;
+        case Mode::Rainbow:restored=setRainbow(ch);break;
+        case Mode::Effect:restored=setEffect(ch,last.effects[ch]);break;
+        case Mode::Reactive:restored=setReactive(ch,last.reactive[ch]);break;
+        case Mode::Audio:restored=setAudio(ch,last.audio[ch]);break;
+        default:restored=setOff(ch,false);break;
+    }
+    if(!restored)setOff(ch,false);
+    if(modes_[ch]!=Mode::Off)brightness_[ch]=last.brightness[ch];
+    restoringLast_=wasRestoring;markDirty(ch);return restored;
+}
+#endif
 uint32_t ArgbController::groupChecksum(const GroupStore& record) {
     uint32_t hash=2166136261UL;
     const auto* p=reinterpret_cast<const uint8_t*>(&record);
@@ -483,7 +587,7 @@ void ArgbController::drawGroup(uint8_t ch,uint32_t nowMs) {
 #ifdef FANARGB_LIGHT_C6
     argbeffects::FanGeometry fans[board::kChannelCount]={};
     fans[ch]=fanGeometry(ch);
-    argbeffects::renderGroup(g,counts,ch+1,nowMs,frame_[ch],fans);
+    argbeffects::renderGroup(g,counts,ch+1,nowMs,frame_[ch],fans,spatial_.channels,spatial_.dimensions);
 #else
     argbeffects::renderGroup(g,counts,ch+1,nowMs,frame_[ch]);
 #endif
@@ -496,6 +600,9 @@ bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uin
     for(uint8_t i=0;i<g.count;++i) {
         const uint8_t ch=g.channels[i]-1;
         if(!pinmap::argbEnabled(ch)||(groupOwner_[ch]&&groupOwner_[ch]!=slot)) return false;
+#ifdef FANARGB_LIGHT_C6
+        if(argbeffects::spatial3D(g.layout)&&!argbeffects::validSpatialGeometry(spatial_.channels[ch]))return false;
+#endif
         mask|=1U<<ch;
     }
     const uint32_t now=millis();
@@ -1336,7 +1443,11 @@ void ArgbController::update(uint32_t nowMs) {
     // those handlers can monopolize the USB/TACH control loop.
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
         if (modes_[ch] == Mode::External && nowMs - lastExternalFrameMs_[ch] > kExternalTimeoutMs)
+#ifdef FANARGB_LIGHT_C6
+            restoreExternal(ch);
+#else
             setOff(ch, false);
+#endif
     if (nowMs - previousFrameMs_ >= board::kArgbFrameMs) {
         previousFrameMs_ = nowMs;
         for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {

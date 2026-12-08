@@ -27,7 +27,7 @@ public:
         }
         if (enabled && !task_ && (!tried_ || millis() - attempt_ >= 5000U)) {
             tried_ = true; attempt_ = millis();
-            xTaskCreate(run, "light-broker", 4608, this, 1, &task_);
+            xTaskCreate(run, "light-broker", 6144, this, 1, &task_);
         }
         if (task_ && pending_ && configs_.push(desired_)) pending_ = false;
     }
@@ -46,8 +46,15 @@ private:
         uint32_t generation = 0, session = 0, when = 0;
         bool discovery = false;
         LightState zones[board::kChannelCount];
+        GroupState groups[board::kChannelCount];
         lightpower::Status pc;
+        lightpresence::Policy policy;
+        lightpresence::State presence=lightpresence::State::Unarmed;
+        lightpresence::HostState host=lightpresence::HostState::Unknown;
+        uint16_t budget=0,dimensions[3]={};
+        bool master=true,standby=false,output=true;
     };
+    static_assert(sizeof(Snapshot)<=2048,"Bounded MQTT snapshot");
     static void run(void* arg);
     static void event(void* arg, esp_event_base_t base, int32_t id, void* raw);
     void step();
@@ -58,12 +65,13 @@ private:
     bool publishState(const Snapshot& value);
     bool publishDiscovery(const Snapshot& value, uint8_t channel, bool enabled) const;
     bool publishPower(const Snapshot& value, bool first) const;
+    bool publishRich(const Snapshot& value,bool first) const;
 
     taskmailbox::Queue<Config, 3> configs_;
     taskmailbox::Queue<LightCommand, 8> commands_;
     taskmailbox::Queue<Snapshot, 2> snapshots_;
     Config desired_{}, running_{};
-    Snapshot last_{};
+    Snapshot last_{},working_{};
     TaskHandle_t task_ = nullptr;
     esp_mqtt_client_handle_t client_ = nullptr;
     std::atomic<uint32_t> generation_{0}, activeGeneration_{0}, session_{0}, serial_{0};

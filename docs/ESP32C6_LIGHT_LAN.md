@@ -1,31 +1,228 @@
-# C6 Light: trusted LAN and direct RGB
+# C6 Light: paired LAN control and direct RGB
 
-Both receivers are off at boot and independent of one another. With Wi-Fi already configured over USB, either confirm each receiver in Light’s LAN panel or send `LAN ON` or `RGBNET ON` over USB to enable that receiver for this boot. USB `VERSION?` advertises `NET_RX=1` for PC setup; `LAN?`/`RGBNET?` use separate readback, so permission is not a promise of an open listener or received frames. `LAN?`, `RGBNET?`, `LAN OFF`, and `RGBNET OFF` are also USB-only. Changing Wi-Fi settings revokes both opt-ins. A lost station link closes sockets and releases direct RGB; a reconnect can reopen listeners if still enabled. PINCFG reboot and an armed OTA window suspend these services. None of these commands authorizes OTA.
+The UI and HTTP API run on the PC. The ESP provides a bounded typed TCP control
+service, optional UDP pixels and a separately armed OTA HTTP receiver.
+Fresh storage leaves both control and pixel receivers disabled. Configure Wi-Fi,
+confirm the physical device and provision the initial pairing over USB. An
+already paired and network-provisioned controller supports subsequent LAN-only
+lighting, settings, profiles, GPIO, PC power and app updates.
 
-**Use only on a trusted, isolated LAN.** The receiver sockets bind to the station IPv4 address and accept only peers on the same RFC1918 subnet. Do not forward the ports. This is reachability filtering, not authentication or encryption. The public handshake, record sequence, controller ID and mDNS are not security credentials.
+## Receiver permissions and pairing
 
-## Typed LAN control (TCP 8766)
+The independent commands are `LAN ON|OFF`, `RGBNET ON|OFF`
+(boot-scoped) and `LAN PERSIST ON|OFF`, `RGBNET PERSIST ON|OFF`
+(persisted). `RXSTORE?` reports stored permissions; `LAN?` and
+`RGBNET?` report runtime/listener state. Once paired, these commands are also
+available inside authenticated LANSEC. Enabling one receiver does not enable the
+other. Wi-Fi loss closes listeners and releases current ownership; reconnect
+reopens only receivers whose permissions remain enabled.
 
-C6 uses the Main transport's `FANARGB-LAN-2\n` greeting and big-endian length/sequence records (one client, 1–1024 byte records, 20 s idle timeout). A discovery candidate from `_fanargb._tcp` must match the ID/target in `VERSION?` and the ID/IP in `WIFI CONFIG?`. Main needs the C6 LAN identity allowlist change for discovery and identity-based reconnect. The C6 target is not added to Main's legacy OTA allowlist. No web or OTA port is advertised. Manual-IP connections do not authenticate identity.
+Initial key creation, rotation and revocation are USB-only:
 
-The basic records are `PING`, `VERSION?`, `WIFI CONFIG?` (or `WIFI STATUS`), `LEDS`, `ARGBSTATE?`, `PC STATUS`, `LED <ch> <r> <g> <b>`, `ALLLED <r> <g> <b>`, `OFF <ch>`, `ALLOFF`, and `RAINBOW <ch>`. The optional `LIGHT_CTL=1` capability adds the forms below. `VERSION? RELEASE` is the build's existing OTA release counter, not the console protocol version and not update eligibility.
+```text
+LANAUTH SET <64 lowercase hexadecimal digits: 32-byte key, not all zero>
+OK LANAUTH KEY_ID=<16 lowercase hex digits>
 
-| Area | Allowed LAN records | Effect |
-| --- | --- | --- |
-| PC presence (`PC_HEARTBEAT=1`) | `PCHEARTBEAT`; `PCPRESENCE?` | A heartbeat renews the 30-second lighting gate; readback does not. See [PC presence](ESP32C6_LIGHT_PC_PRESENCE.md). |
-| Single strip | `BRIGHT <ch> <byte>`; `FX? <ch>`; `FX SET <ch> …`; `FX SAVE <ch> <0 or 1>` | Brightness or an explicit one-strip save persists; apply is live. No unscoped save. |
-| Spatial groups | `FXGROUP? <slot>`; `FXGROUP SET <slot> …`; `FXGROUP START/STOP <slot>`; `FXGROUP SAVE <slot> <0 or 1>` | The same order, angles and XY as USB; explicit save alone changes boot settings. |
-| Fan LED partitions (`FAN_GEOMETRY=1`) | `FANLED? <ch>`; `FANLED <ch> <ring> <hub>` | Persistent outer/hub counts for spatial sampling; sum must match the current strip count. See [fan geometry](ESP32C6_LIGHT_FAN_GEOMETRY.md). |
-| Outputs and maintenance | `PINCFG FULL?`; `STRIPCFG? <ch>`; `STRIP <ch> <1–170>`; `REVERSE <ch> <0 or 1>`; `ARGBSTATUS`; `IDENTIFY <ch>`; `LEDCAL <ch> <0 or 1>` | GPIO map and current estimates are read-only; count/reversal are scoped and persistent. Identify/calibration are temporary acceptance, not optical readback. |
+LANAUTH?
+LANAUTH V=1 PAIRED=<0|1> KEY_ID=<-|16 lowercase hex digits>
 
-All records are parsed into a fixed set of typed requests; bytes are never passed to the USB console. The application lines are capped at 192 bytes, count/angle/layout bounds apply, and group membership is validated before mutation. Output mutations are refused when a targeted strip is externally streamed; unrelated strips are not blocked. A count/reversal write is refused while a pin map awaits USB restart. USB remains independently available. There is no raw console, LAN binary RGB, Wi-Fi/MQTT credentials or configuration, portable metadata mutation, pin assignment/reboot, power actuation, cooling, OTA query, arm, or upload via this TCP dispatcher. C6 signed and local OTA remain governed by their existing separate USB approval and OTA service contracts.
+LANAUTH CLEAR
+OK LANAUTH_CLEARED
+```
 
-## Direct RGB (UDP)
+The key fingerprint is the first eight bytes of SHA-256(key), encoded as hex.
+The key is stored in a separate versioned, CRC-checked NVS record. Failed writes
+keep the previous key. A damaged or unreadable record remains logically paired
+but unusable, so corruption cannot silently enable unauthenticated control.
+Recover through physical USB SET/CLEAR. NVS and USB HEX encoding are not claimed
+to encrypt stored or physical-console credentials.
 
-- Unicast E1.31 on port 5568: universes 1–8 map to ARGB 1–8. Standard RGB DMX payloads are accepted; preview, terminated and synchronized streams and multicast are not supported.
-- Unicast DDP on port 4048: Main-compatible RGB type 1, destination 1–8, zero offset, one complete packet. No splitting, request/reply, or timestamps.
-- Each channel is held by the first valid source (protocol and IPv4; E1.31 also uses CID) for 2.5 s from the last accepted frame. An invalid, duplicate or competing frame does not refresh the lease. An accepted frame supersedes an identification/calibration overlay on that output. Loss/expiry turns the network-owned channel off; it does not restore the previous scene. A valid USB pixel frame can take over; direct RGB waits while USB owns that external stream. A USB `PING` or CDC reset clears only USB-owned pixels. The existing strip geometry limits and current budget still apply.
+The shipping USB CLEAR route first stops/relinquishes active sessions and
+persists **both** receiver permissions OFF. Only successful writes/readback allow
+the key to be deleted. The two existing receiver keys are separate NVS records:
+a partial failure returns `ERR LANAUTH receiver NVS`, retains the pairing
+key, and leaves any successful OFF write in place. A later key-write failure
+also leaves receivers disabled. After successful revocation, returning to the
+basic unpaired service requires a later explicit USB receiver enable.
 
-## PC power
+Pair rotation revokes existing secure sessions and stream ownership. Remote
+commands cannot create, rotate, read or clear the shared pairing key.
 
-`PC STATUS` remains read-only and reports an electrical level or `NA`. The LAN dispatcher does not configure PC polarity or actuate the power switch. USB configuration and MQTT power controls have their own [PC power contract](ESP32C6_LIGHT_PC_MQTT.md); physical power state is independent of the lighting heartbeat.
+## Transport and compatibility
+
+TCP 8766 retains the `FANARGB-LAN-2\n` greeting and records:
+
+| Field | Encoding |
+| --- | --- |
+| Payload length | Two-byte unsigned big-endian, 1–2048 |
+| Record sequence | Four-byte unsigned big-endian, starts at 1, exact next value |
+| Payload | Exactly the declared bytes |
+
+There is one control connection. The greeting timeout is 5 seconds and normal
+idle timeout is 20 seconds. An armed OTA session allows 60 seconds of control
+idle time; the OTA receiver's own 45/90-second admission window still applies.
+Sequence errors, oversized frames and invalid secure messages close the socket.
+
+Public `VERSION?` retains the OTA target
+`FANARGB-OTA-V1:ESP32C6-LIGHT-CDC|UART`, `DEVICE_ID`,
+`LAN_API=2` and `RELEASE`. New capabilities include
+`LAN_AUTH=1 LAN_PAIRED=0|1 LAN_MAX=2048 LAN_MGMT=1`.
+The authenticated VERSION reply uses the full serial-compatible
+`TARGET=ESP32C6_LIGHT USB=CDC|UART USB_MAC=... USB_ELF=...` shape.
+Existing clients can retain their 1024-byte frame limit for the basic contract.
+
+An explicitly enabled, unpaired controller retains the previous basic typed
+lighting protocol. Once paired, **all LAN mutations**, including PC heartbeat,
+require LANSEC. Public diagnostics remain limited; public Wi-Fi readback omits
+SSID/credentials and public PC status has no power actuation. New configuration,
+metadata, host feeds, physical PC commands and OTA management always require
+pairing. The dispatcher does not forward arbitrary commands to the USB console.
+
+Receivers bind to station IPv4 and accept same-subnet RFC1918 peers.
+mDNS advertises API 2, device ID/target and control port, with web/OTA ports zero.
+The ID, address restrictions and public discovery are not authentication.
+The client must match its saved identity and verify the authenticated session;
+a public identity response alone cannot prove ownership of a key.
+
+## LANSEC v1 byte contract
+
+1. The client creates a fresh random 16-byte nonce for each connection.
+2. It sends `LANSEC BEGIN <32 lowercase client nonce hex digits>\n`.
+3. The device generates its own fresh random 16-byte nonce and replies:
+
+```text
+LANSEC READY V=1 DEVICE_ID=<12 hex> KEY_ID=<16 hex> CLIENT=<32 hex> DEVICE=<32 hex>\r\n
+```
+
+HKDF-SHA256 derives two 32-byte AES keys. IKM is the paired key. Salt is
+`client_nonce_bytes || device_nonce_bytes`. Info is exact ASCII
+`FANARGB-LAN-SEC-1|<device_id>|C2D` for requests and
+`FANARGB-LAN-SEC-1|<device_id>|D2C` for replies.
+Both nonces participate; a malicious peer cannot force key/IV reuse merely by
+repeating its own nonce against a client that creates a fresh nonce.
+
+AES-256-GCM uses a 12-byte IV: the first eight device nonce bytes followed by
+the four-byte big-endian counter. Counters start at 1 and advance exactly once
+per request/reply; they never wrap or resume after reconnect. Directional keys
+are different. The exact ASCII AAD is:
+
+```text
+FANARGB-LAN-SEC-1|<device_id>|<client_nonce_hex>|<device_nonce_hex>|C2D|<counter>
+FANARGB-LAN-SEC-1|<device_id>|<client_nonce_hex>|<device_nonce_hex>|D2C|<counter>
+```
+
+The encrypted envelope, itself an outer record payload, is:
+
+```text
+LANSEC <canonical decimal counter> <standard Base64(ciphertext || 16-byte tag)>\n
+```
+
+Plaintext requests are 1–512 printable ASCII bytes, **without** a line ending.
+Plaintext replies are at most 1408 bytes, including terminal CRLF; multiline
+readbacks are permitted. Only bounded complete requests reach typed handlers.
+The first encrypted request must be `LANSEC CONFIRM` and its authenticated
+reply is `OK LANSEC\r\n`. No mutation can precede confirmation.
+After BEGIN, plaintext commands are rejected. Bad tags, wrong/repeated counters,
+old-session ciphertext, control bytes and oversized messages close the socket.
+There is no automatic replay of a mutation after a lost reply.
+
+Cryptographic references: [HKDF, RFC 5869](https://www.rfc-editor.org/rfc/rfc5869.html)
+and the [official mbedTLS GCM API](https://mbed-tls.readthedocs.io/projects/api/en/v3.6.7/api/file/gcm_8h/).
+
+## Authenticated typed commands
+
+The ordinary lighting records and their readbacks remain compatible. Every
+mutation is validated before applying it; OTA/reboot and pending GPIO guards
+remain in force.
+
+| Area | Commands and behavior |
+| --- | --- |
+| Native lighting | LED/ALLLED/OFF/ALLOFF/RAINBOW, BRIGHT, FX/FX?, FXGROUP/FXGROUP?, STRIP/STRIPCFG?, REVERSE, FANLED/FANLED?, IDENTIFY, LEDCAL, ARGBSTATE?, ARGBSTATUS |
+| Profiles and layouts | Existing typed scene/group operations plus META?/META BEGIN/CHUNK/COMMIT/READ/CANCEL. LAN staging has its own owner and is cancelled on disconnect. |
+| Reactive/audio | RFX/RFX?, RVAL, AUDIOCFG/AUDIOCFG?, AUDIO and RGBBUDGET use the same bounded handlers/readback as USB. Valid USB-fed inputs have 2.5-second priority; stale ownership can yield to LAN. Disconnect invalidates only that transport's live inputs. |
+| Presence | PCPOLICY?; PCPOLICY SET enabled timeout_ms wait_at_boot host_events restore_stream; PCHOST? and PCHOST UNKNOWN/AWAKE/SUSPEND/SESSION_END; PCHEARTBEAT/PCPRESENCE? |
+| Physical XYZ | SPATIAL3D? returns a header, eight channel records and SPATIAL3D_END. SPATIAL3D BOX/SET persists independently from the legacy group record. See [spatial geometry](ESP32C6_LIGHT_SPATIAL3D.md). |
+| GPIO and PC sensing | PINCFG?/FULL?/ALL?, typed PINCFG changes/reboot, PCSTATE?/PCSTATE. Pending changes still need explicit reboot and fresh readback. |
+| Network | WIFI/MQTT settings and diagnostics; LAN/RGBNET receiver permissions; RXSTORE?. Secret values are not returned by configuration readback. |
+| Physical PC power | PC ON/OFF/FORCE; PRESS resolves from fresh PWR_LED state. Unknown/unavailable state is refused. Started pulses return OK PC_PULSE; an already-satisfied desired state returns OK PC_NO_CHANGE. Pulse timers, busy guards and duplicate-action latches remain shared with MQTT. |
+| OTA | OTA?, publisher trust/signed ARM/DISARM, and authenticated ARMSEC described below. ARMLOCAL is explicitly USB-only. |
+
+Policy timeout is 5000–600000 ms in 1000 ms steps. Defaults remain enabled,
+30000 ms, standalone startup, host events enabled, native stream restoration.
+Host state describes PC-side observation; it does not infer the physical
+PWR_LED-derived power state. See [presence](ESP32C6_LIGHT_PC_PRESENCE.md) and
+[PC power](ESP32C6_LIGHT_PC_MQTT.md).
+
+## Direct RGB ownership
+
+RGBNET enables standard unicast E1.31/5568 or DDP/4048 reception. DDP uses RGB
+type 1, destination 1–8, zero offset and one complete packet. E1.31 universes
+1–8 map to physical channels; multicast/preview/terminated/synchronized streams
+are not supported.
+
+In paired mode, an authenticated control connection first obtains a channel mask:
+
+```text
+RGBSTREAM CLAIM <1..255 mask>   -> OK RGBSTREAM
+RGBSTREAM RELEASE <mask>       -> OK RGBSTREAM
+RGBSTREAM?                    -> RGBSTREAM MASK=<own mask> OWNED=<0|1>
+```
+
+Claims belong to the current connection and peer IP. Unclaimed pixels or packets
+from a different IP are rejected. USB pixels take priority and revoke affected
+claims. Disconnect, key rotation, receiver shutdown and network loss release
+ownership. A native lighting command may replace its own claimed stream, but
+cannot overwrite a foreign/USB stream; failed commands do not relinquish claims.
+
+The existing 2.5-second per-channel packet lease checks protocol/source and
+E1.31 CID, with protocol sequence handling. Loss/release restores the previous
+native lighting by default; disabling RESTORE_STREAM requests blackout instead.
+Explicit OFF selections remain OFF. Current budget and strip length always apply.
+
+**UDP pixels remain plaintext and are not cryptographically authenticated.**
+LANSEC protects management and lease creation. The lease/source filter does not
+provide GCM protection against spoofed pixel packets or LAN denial of service.
+Use the explicitly enabled pixel receiver only on a trusted private network.
+
+## LAN-only OTA after pairing
+
+Inside LANSEC:
+
+```text
+OTA ARMSEC <decimal exact BIN size> <64 hex SHA-256 digits>
+OK OTA_SECURE_ARMED
+```
+
+This is an authenticated local approval for an explicitly selected app, distinct
+from a publisher signature. The current control connection and its actual peer
+address own a 45-second, single-transfer window. OTA? reports SECURE=1 and
+ARM_MODE=SECURE while armed. Keep the secure socket through the HTTP response.
+The PC submits exact approved bytes to POST /ota/local on TCP 8765; the existing
+size/hash, source, board/target/map, increasing counter, inactive-slot and ESP
+image checks remain. Disconnection/revocation before acceptance aborts the
+window/upload. After UPDATE_ACCEPTED, closing the control connection must not
+cancel the pending reboot.
+
+Signed ARM and POST /ota/upload remain separate and require the configured
+publisher key. There is no silent downgrade from a failed signature check.
+A lost ACK is unconfirmed and cannot trigger an automatic mutation/upload retry.
+After reboot, create a fresh authenticated connection and verify identity,
+connector, board/map, expected inactive slot, release and ELF fingerprint.
+See the complete [update contract](ESP32C6_LIGHT_PC_UPDATE_CONTRACT.md).
+
+## Validation scope
+
+Native tests compile the production transport, crypto, typed service and RGB
+ownership against GPIO/NVS mocks, use real loopback TCP/UDP and independent
+Python AES-GCM/HKDF, and optionally run the actual desktop C6Wire/LanDevice.
+The OTA runner uses the production HTTP state machine with mocked flash and
+real host mbedTLS/P-256. These checks do not validate radio delivery, USB
+enumeration, physical pulses, RMT timing or real flash/reboot behavior.
+
+```sh
+LIGHT_MBEDTLS_INCLUDE=/path/to/mbedtls-3.6.6/include \
+LIGHT_C6_PC_SOURCE=/path/to/software PYTHONPATH=test/python \
+python -m unittest test_light_c6_lan_secure -v
+python test/native/run_c6_network.py /path/to/mbedtls-3.6.6/include \
+  --mbedcrypto-link=-l:libmbedcrypto.so.16
+```

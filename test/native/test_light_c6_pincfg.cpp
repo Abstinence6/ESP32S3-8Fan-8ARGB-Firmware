@@ -317,7 +317,7 @@ int main(int argc, char** argv) {
         assert(request("STATUSLED?") == "STATUS_LED GPIO=8 TX=OK ATTEMPTS=2 OK=2 FAIL=0 LAST_FAIL_STAGE=NONE LAST_FAIL_ERR=0\n");
         const auto ota = request("OTA?");
         assert(ota.find(" VERSION=" + std::to_string(FANARGB_LIGHT_OTA_VERSION) +
-                        " WINDOW_MS=0 BOARD=WAVESHARE_ESP32_C6_ZERO\n") != std::string::npos);
+                        " WINDOW_MS=0 SECURE=1 BOARD=WAVESHARE_ESP32_C6_ZERO\n") != std::string::npos);
         assert(ota.find(" PUBLISHER=") == std::string::npos);
         mock::currentMs += 2000;
         loop();

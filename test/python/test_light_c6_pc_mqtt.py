@@ -55,6 +55,31 @@ class LightC6PcMqttTest(unittest.TestCase):
             self.assertEqual(entity['availability'], [{'topic': '~/availability'}, {'topic': available}])
             self.assertNotIn('availability_topic', entity)
 
+    def test_native_effects_groups_settings_and_json(self):
+        output = self.native('rich-mqtt', ['test/native/test_light_c6_rich_mqtt.cpp',
+                                          'src/Light/LightMqtt.cpp', 'src/Light/C6PinConfig.cpp',
+                                          'src/ArgbController.cpp', 'test/native/mock/Arduino.cpp'],
+                             ['-Itest/native/c6_pc_mqtt_mock'])
+        zone, group, count, restore, zone_attrs, group_attrs, settings = map(json.loads, output.splitlines())
+        self.assertEqual(len(zone['effect_list']), 35)
+        self.assertEqual(len(group['effect_list']), 31)
+        self.assertIn('Interference', zone['effect_list'])
+        self.assertEqual(group['effect_command_topic'], '~/group/1/effect/set')
+        self.assertEqual((count['min'], count['max'], count['step']), (1, 170, 1))
+        self.assertEqual(count['command_template'], '{{ value | int }}')
+        self.assertEqual(restore['state_topic'], '~/settings/restore_stream/state')
+        self.assertFalse(restore['optimistic'])
+        self.assertEqual(zone_attrs['count'], 37)
+        self.assertEqual(zone_attrs['ring_leds'], 25)
+        self.assertEqual(zone_attrs['xyz']['size'], 120)
+        self.assertEqual(group_attrs['active_mask'], 3)
+        self.assertEqual(group_attrs['layout'], 25)
+        self.assertEqual(group_attrs['channels'], [1, 2])
+        self.assertEqual(len(group_attrs['xy']), 8)
+        self.assertEqual(settings['timeout_ms'], 10000)
+        self.assertEqual(settings['budget_ma'], 2400)
+        self.assertEqual(settings['restore_stream'], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

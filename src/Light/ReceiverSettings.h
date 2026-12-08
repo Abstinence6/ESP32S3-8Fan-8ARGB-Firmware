@@ -12,4 +12,9 @@ template<class Store> bool save(Store& store, bool ready, const char* key, bool 
     if (store.getUChar(key, 0xff) != value && store.putUChar(key, value) != 1) return false;
     return store.getUChar(key, 0xff) == value;
 }
+// Delete pairing only after both old permission records are durably OFF.
+// Partial failure retains the key; never roll a successful OFF back to ON.
+template<class Store> bool disableAll(Store& store, bool ready) {
+    return save(store, ready, "lan-rx", false) && save(store, ready, "rgb-rx", false);
+}
 }

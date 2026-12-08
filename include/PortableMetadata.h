@@ -8,7 +8,7 @@
 // cooling, GPIO configuration, PWM, effects or protection decisions.
 class PortableMetadata {
 public:
-    enum class Owner : uint8_t { Console, Web };
+    enum class Owner : uint8_t { Console, Web, Lan };
     static constexpr uint16_t Capacity = 4096;
     static constexpr uint16_t ChunkSize = 96;
     static constexpr uint32_t TimeoutMs = 15000;

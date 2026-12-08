@@ -27,7 +27,7 @@ class LightC6LanTest(unittest.TestCase):
                 '-DFANARGB_LIGHT_C6=1', '-DARDUINO_USB_CDC_ON_BOOT=1', '-DFANARGB_TEST_C6_LOOPBACK=1',
                 f'-DFANARGB_TEST_C6_LAN_PORT={port_no}', '-Iinclude', '-Isrc/Light', '-Itest/native/mock',
                 'test/native/light_c6_lan_driver.cpp', 'test/native/mock/Arduino.cpp', 'src/ArgbController.cpp',
-                'src/Light/C6Lan.cpp', 'src/Light/C6LanService.cpp', 'src/Light/C6PinConfig.cpp',
+                'src/Light/C6Lan.cpp', 'src/Light/C6LanService.cpp', 'src/Light/C6Network.cpp', 'src/Light/C6LanAuth.cpp', 'src/Light/C6PinConfig.cpp',
                 'src/Light/C6Ota.cpp', '-o', out,
             ], cwd=ROOT, check=True, timeout=45)
             with subprocess.Popen([out], cwd=folder, stdout=subprocess.PIPE) as process:

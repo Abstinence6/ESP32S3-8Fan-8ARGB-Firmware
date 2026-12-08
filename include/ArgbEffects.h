@@ -132,8 +132,15 @@ inline void render(const Scene& s,uint16_t count,uint32_t nowMs,uint8_t* dest) {
 enum class Layout : uint8_t { Strip, Mirror, Offset, Sequential, Alternate, Opposite, CenterOut, EdgeIn,
     RingStep, RingAlternate, RingCenterOut, SpatialX, SpatialY, SpatialDiagonal,
     SpatialAntiDiagonal, SpatialRadial, SpatialAngular, SpatialDiamond, SpatialGrid,
-    SpatialSpiral, SpatialCross, SpatialCorner, SpatialChecker, SpatialOrbit, SpatialRotatingPlane };
-constexpr uint8_t kMaxLayout=24, kFirstSpatialLayout=11;
+    SpatialSpiral, SpatialCross, SpatialCorner, SpatialChecker, SpatialOrbit, SpatialRotatingPlane,
+    Spatial3DX, Spatial3DY, Spatial3DZ, Spatial3DDiagonal, Spatial3DRadial, Spatial3DGrid,
+    Spatial3DRotatingPlane, Spatial3DOrbit };
+constexpr uint8_t kFirstSpatialLayout=11,kLastSpatial2D=24,kFirstSpatial3D=25;
+#ifdef FANARGB_LIGHT_C6
+constexpr uint8_t kMaxLayout=32;
+#else
+constexpr uint8_t kMaxLayout=24;
+#endif
 constexpr uint16_t kCaseWidth=555,kCaseHeight=493;
 constexpr float kRingRadius=24.0f;
 constexpr float kHubRadius=kRingRadius*0.18f/0.86f;
@@ -161,6 +168,71 @@ inline bool fanSpatialPoint(uint16_t led,uint16_t count,const FanGeometry& fan,
     return true;
 }
 inline bool spatial(uint8_t layout) { return layout>=kFirstSpatialLayout && layout<=kMaxLayout; }
+#ifdef FANARGB_LIGHT_C6
+struct SpatialGeometry {
+    uint8_t kind=0,reserved=0; // 0 unassigned, 1 fan, 2 strip
+    uint16_t center[3]={};
+    int16_t u[3]={},v[3]={}; // orthonormal physical basis, scaled by 1000
+    uint16_t size=0; // fan diameter or strip length, mm
+};
+static_assert(sizeof(SpatialGeometry)==22,"Stable independent XYZ geometry record");
+inline bool spatial3D(uint8_t layout) {return layout>=25&&layout<=32;}
+inline bool validSpatialDimensions(const uint16_t* box) {
+    return box&&box[0]>=160&&box[0]<=1000&&box[1]>=160&&box[1]<=1000&&box[2]>=160&&box[2]<=1000;
+}
+inline bool validSpatialGeometry(const SpatialGeometry& g) {
+    if(g.kind<1||g.kind>2||g.reserved||g.size<(g.kind==1?40:1)||g.size>(g.kind==1?300:1000))return false;
+    int32_t uu=0,vv=0,uv=0;
+    for(uint8_t i=0;i<3;++i) {
+        if(g.center[i]>1000||g.u[i]<-1000||g.u[i]>1000||g.v[i]<-1000||g.v[i]>1000)return false;
+        uu+=int32_t(g.u[i])*g.u[i];vv+=int32_t(g.v[i])*g.v[i];uv+=int32_t(g.u[i])*g.v[i];
+    }
+    return uu>=995000&&uu<=1005000&&vv>=995000&&vv<=1005000&&uv>=-3000&&uv<=3000;
+}
+inline bool spatialPoint3D(const SpatialGeometry& g,const FanGeometry& fan,uint16_t count,uint16_t led,
+                           uint16_t rotation,bool reverse,float* point) {
+    if(!point||!validSpatialGeometry(g)||!count||count>170||led>=count||rotation>359)return false;
+    float a=0,b=0;
+    if(g.kind==1) {
+        if(!validFanGeometry(fan,count))return false;
+        const bool hub=led>=fan.ring;
+        const uint16_t n=hub?fan.hub:fan.ring,local=hub?led-fan.ring:led;
+        const uint16_t shifted=(local+uint32_t(rotation)*n/360U)%n;
+        const uint16_t index=reverse?n-shifted-1U:shifted;
+        const float angle=6.28318530718f*index/n,radius=g.size*(hub?.09f:.43f);
+        a=radius*sinf(angle);b=-radius*cosf(angle);
+    } else {
+        const uint16_t shifted=(led+uint32_t(rotation)*count/360U)%count;
+        const uint16_t index=reverse?count-shifted-1U:shifted;
+        a=count>1?(float(index)/float(count-1)-.5f)*g.size:0;
+    }
+    for(uint8_t k=0;k<3;++k)point[k]=g.center[k]+(g.u[k]*a+g.v[k]*b)/1000.0f;
+    return true;
+}
+inline uint16_t spatialIndex3D(uint8_t layout,const float* point,const uint16_t* box,float cs=1,float sn=0) {
+    if(!point||!validSpatialDimensions(box)||!spatial3D(layout))return 0;
+    float p[3];for(uint8_t i=0;i<3;++i)p[i]=fminf(1.0f,fmaxf(0.0f,point[i]/box[i]));
+    const float dx=p[0]-.5f,dy=p[1]-.5f,dz=p[2]-.5f;
+    float value=0;
+    switch(layout) {
+    case 25:value=p[0];break;
+    case 26:value=p[1];break;
+    case 27:value=p[2];break;
+    case 28:value=(p[0]+p[1]+p[2])/3.0f;break;
+    case 29:value=sqrtf(dx*dx+dy*dy+dz*dz)/.86602540378f;break;
+    case 30:
+        value=1;
+        for(uint8_t i=0;i<3;++i) {const float t=p[i]*3.0f;value*=1.0f-fabsf(2.0f*(t-floorf(t))-1.0f);}
+        break;
+    case 31:value=.5f+(dx*cs+dy*sn+dz*cs*sn)/(fabsf(cs)+fabsf(sn)+fabsf(cs*sn));break;
+    case 32: {
+        const float x=dx-.325f*cs,y=dy-.325f*sn,z=dz-.325f*cs*sn;
+        value=sqrtf(x*x+y*y+z*z)/(1.65f*.86602540378f);break;
+    }
+    }
+    return static_cast<uint16_t>(fminf(1.0f,fmaxf(0.0f,value))*255.0f);
+}
+#endif
 // The old NVS ABI is intentionally kept separately for migration.
 struct LegacyGroup {
     Scene scene={};
@@ -187,7 +259,7 @@ inline bool validGroup(const Group& g) {
     }
     for(uint8_t i=0;i<8;++i) {
         if(g.rotation[i]>359) return false;
-        if(spatial(g.layout) && (g.xy[i][0]<40||g.xy[i][0]>kCaseWidth-40||
+        if(spatial(g.layout) && g.layout<=kLastSpatial2D && (g.xy[i][0]<40||g.xy[i][0]>kCaseWidth-40||
                                  g.xy[i][1]<40||g.xy[i][1]>kCaseHeight-40)) return false;
     }
     return (g.reverseMask&static_cast<uint8_t>(~mask))==0;
@@ -249,7 +321,11 @@ inline uint16_t ringIndex(uint8_t layout,uint8_t index,uint8_t count) {
     return p;
 }
 inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_t nowMs,uint8_t* dest,
-                        const FanGeometry* fans=nullptr) {
+                        const FanGeometry* fans=nullptr
+#ifdef FANARGB_LIGHT_C6
+                        ,const SpatialGeometry* geometry=nullptr,const uint16_t* dimensions=nullptr
+#endif
+                        ) {
     if(!validGroup(g)||!counts||!dest||!ch||ch>8) return;
     uint16_t total=0,offset=0,longest=1; uint8_t index=8;
     for(uint8_t j=0;j<g.count;++j) {
@@ -262,6 +338,40 @@ inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_
     if(index==8||total>kMaxVirtualPixels) return;
     const uint16_t n=counts[ch-1];
     const uint16_t shift=static_cast<uint32_t>(g.rotation[ch-1])*n/360U;
+#ifdef FANARGB_LIGHT_C6
+    if(spatial3D(g.layout)) {
+        if(!geometry||!validSpatialGeometry(geometry[ch-1])||!validSpatialDimensions(dimensions))return;
+        const auto& shape=geometry[ch-1];
+        const bool reverse=(g.reverseMask&(1U<<(ch-1)))!=0;
+        constexpr float tau=6.28318530718f;
+        const float phase=(g.scene.direction?-tau:tau)*(((nowMs/40U)*g.scene.speed)%1024U)/1024.0f;
+        const float cs=cosf(phase),sn=sinf(phase);
+        if(shape.kind==1) {
+            if(!fans||!validFanGeometry(fans[ch-1],n))return;
+            for(uint8_t part=0;part<2;++part) {
+                const auto& fan=fans[ch-1];
+                const uint16_t count=part?fan.hub:fan.ring,offset=part?fan.ring:0;
+                if(!count)continue;
+                const uint16_t turn=uint32_t(g.rotation[ch-1])*count/360U;
+                const uint16_t first=reverse?count-turn-1U:turn;
+                const float angle=tau*first/count,delta=(reverse?-tau:tau)/count;
+                const float ds=sinf(delta),dc=cosf(delta),radius=shape.size*(part?.09f:.43f);
+                float sx=sinf(angle),cy=cosf(angle);
+                for(uint16_t i=0;i<count;++i) {
+                    float point[3];
+                    for(uint8_t k=0;k<3;++k)point[k]=shape.center[k]+radius*(shape.u[k]*sx-shape.v[k]*cy)/1000.0f;
+                    sample(g.scene,spatialIndex3D(g.layout,point,dimensions,cs,sn),256,nowMs,dest+(offset+i)*3U);
+                    const float next=sx*dc+cy*ds;cy=cy*dc-sx*ds;sx=next;
+                }
+            }
+        } else for(uint16_t i=0;i<n;++i) {
+            float point[3];const FanGeometry unused{};
+            if(spatialPoint3D(shape,unused,n,i,g.rotation[ch-1],reverse,point))
+                sample(g.scene,spatialIndex3D(g.layout,point,dimensions,cs,sn),256,nowMs,dest+i*3U);
+        }
+        return;
+    }
+#endif
     if(g.layout>=static_cast<uint8_t>(Layout::RingStep) && !spatial(g.layout)) {
         uint8_t rgb[3]={};
         sample(g.scene,ringIndex(g.layout,index,g.count),256,nowMs,rgb);

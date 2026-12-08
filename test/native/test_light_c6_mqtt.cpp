@@ -42,7 +42,7 @@ int main() {
     assert(!readLight(leds, 0).on);
     assert(!readLight(leds, 1).available);
     assert(decode("fanargb-c6-aabbccddeeff/light/2/set", "ON") && !applyCommand(leds, cmd));
-    char topic[100], config[640];
+    char topic[100], config[1536];
     assert(discoveryRecord(base, 1, true, topic, sizeof(topic), config, sizeof(config)));
     assert(!strcmp(topic, "homeassistant/light/fanargb-c6-aabbccddeeff/ch1/config"));
     assert(strstr(config, "\"command_topic\":\"~/light/1/set\""));

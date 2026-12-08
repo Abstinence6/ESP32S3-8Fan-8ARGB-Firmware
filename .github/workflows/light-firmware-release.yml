@@ -45,6 +45,15 @@ jobs:
           esac
           python -m pip install platformio==6.1.18
           pio run -e "$environment"
+          python - "$environment" <<'PY'
+          import sys
+          from pathlib import Path
+          image = Path('.pio/build') / sys.argv[1] / 'firmware.bin'
+          size = image.stat().st_size
+          if not 1024 <= size <= 0x140000:
+              raise SystemExit(f'{image}: {size} bytes exceed the C6 OTA slot or are not a valid app size')
+          print(f'App size: {size} / {0x140000} bytes')
+          PY
           mkdir signing-input
           cp ".pio/build/$environment/firmware.bin" signing-input/app.bin
           (

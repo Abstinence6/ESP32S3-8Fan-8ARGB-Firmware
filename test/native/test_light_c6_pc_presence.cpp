@@ -159,11 +159,39 @@ static void checkOverlays() {
     assert(Preferences::writeCount()==writes);
 }
 
+static void checkHostAwakeAfterExpiry() {
+    reset("18 -1 -1 -1 -1 -1 -1 -1");
+    ArgbController leds;
+    assert(leds.begin());
+    mock::currentMs=1000;leds.pcHeartbeat(millis());
+    assert(leds.setFirstPixelCalibration(0,true,millis()));
+    drive(leds,1000);
+    assert(Adafruit_NeoPixel::shown(18)[0]!=0);
+    const auto writes=Preferences::writeCount();
+    // A fresh host event must preserve a still-valid calibration.
+    mock::currentMs=2000;leds.pcHostState(lightpresence::HostState::Awake,millis());
+    drive(leds,2000);
+    assert(Adafruit_NeoPixel::shown(18)[0]!=0);
+    // No update() observes the timeout before AWAKE renews presence. The
+    // 60-second calibration is still within its own lifetime, but must end.
+    mock::currentMs=32000;
+    assert(leds.pcPresenceState(millis())==State::Absent);
+    leds.pcHostState(lightpresence::HostState::Awake,millis());
+    assert(leds.pcPresenceState(millis())==State::Alive);
+    drive(leds,32000);
+    black(18);
+    assert(leds.getMode(0)==ArgbController::Mode::Off);
+    assert(Preferences::writeCount()==writes);
+}
+
 static void checkAcceptedFrames() {
     reset("18 -1 -1 -1 -1 -1 -1 -1");
     ArgbController leds;
     assert(leds.begin() && leds.setSolid(0,50,0,0) && leds.flushLastLighting());
     const auto writes=Preferences::writeCount();
+    drive(leds,100);
+    const auto nativePixels=Adafruit_NeoPixel::shown(18);
+    assert(nativePixels[0]!=0);
     const uint8_t rgb[]={25,50,75};
     mock::currentMs=1000;leds.pcHeartbeat(millis());
     drive(leds,31000);
@@ -186,11 +214,11 @@ static void checkAcceptedFrames() {
     assert(!leds.setPixels(1,rgb,1));
     assert(leds.pcPresenceRemainingMs(millis())==26000);
     drive(leds,36000);
-    assert(leds.getMode(0)==ArgbController::Mode::Off); // existing 3s external TTL
-    black(18);
+    assert(leds.getMode(0)==ArgbController::Mode::Solid); // external TTL restores the native scene
+    assert(Adafruit_NeoPixel::shown(18)==nativePixels);
     mock::currentMs=63000;leds.pcHeartbeat(millis());
     drive(leds,63000);
-    black(18); // A heartbeat cannot resurrect an expired external pixel buffer.
+    assert(Adafruit_NeoPixel::shown(18)==nativePixels); // Fresh heartbeat restores the native scene, never stale pixels.
     assert(Preferences::writeCount()==writes);
     ArgbController boot;
     assert(boot.begin());
@@ -201,6 +229,7 @@ int main() {
     checkTimer();
     checkSceneAndStorage();
     checkOverlays();
+    checkHostAwakeAfterExpiry();
     checkAcceptedFrames();
     std::cout << "PASS: C6 PC presence timeout/wrap, scene/OFF/NVS preservation, overlays and RGB acceptance\n";
 }

@@ -13,11 +13,10 @@
 
 #ifdef FANARGB_LIGHT_C6
 #include "C6Network.h"
-#if ARDUINO_USB_CDC_ON_BOOT
 #include "C6Ota.h"
-#endif
 #include "C6PinConfig.h"
 #include "C6LightingWire.h"
+#include "C6SceneWire.h"
 #include "UsbRgbRx.h"
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
 #include "C6StatusLed.h"
@@ -165,9 +164,9 @@ void printUsbUpdateIdentity() {
 void resetRgbSession(bool enabled) {
     rgbRx.reset();
     rgbSession = enabled;
-    c6lighting::clearInputs(leds_);
+    c6lighting::releaseInputs(leds_, false);
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
-        if (leds_.getMode(ch) == ArgbController::Mode::External && !lightnet::ownsDirectRgb(ch)) leds_.setOff(ch, false);
+        if (leds_.getMode(ch) == ArgbController::Mode::External && !lightnet::ownsDirectRgb(ch)) leds_.restoreExternal(ch);
 }
 
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -238,6 +237,14 @@ void handleLine(char* line) {
         return;
     }
     if (lightnet::console(command, save, serial_)) return;
+    if (!strcmp(command,"PCPOLICY") || !strcmp(command,"PCPOLICY?") || !strcmp(command,"PCHOST") ||
+        !strcmp(command,"PCHOST?") || !strcmp(command,"SPATIAL3D") || !strcmp(command,"SPATIAL3D?")) {
+        const bool query = command[strlen(command)-1] == '?';
+        if (!query && (lightota::busy() || pinRebootPending || lightpins::restartPending())) {
+            serial_.println(F("ERR controller busy")); return;
+        }
+        c6scene::run(command,serial_,leds_,next,noMore); return;
+    }
     if (c6lighting::run(command, serial_, leds_, next, noMore, parseByte, parseU16, rgbSession)) return;
     if (!strcmp(command,"FANLED?") || !strcmp(command,"FANLED")) {
         uint8_t ch=0;
@@ -288,6 +295,7 @@ void handleLine(char* line) {
         serial_.print(F(" SENSORS=")); serial_.print(probes.count());
 #else
         serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 PC_FORCE_MS=5000 PC_STATE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1 FAN_GEOMETRY=1 PC_HEARTBEAT=1 PC_TIMEOUT_MS=30000"));
+        serial_.print(F(" PC_POLICY=1 HOST_STATE=1 STREAM_RESTORE=1 SPATIAL3D=1 LAN_AUTH=1 LAN_MGMT=1 LAN_MAX=2048"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
         serial_.print(F(" STATUS_LED=1 STATUS_GPIO=1"));
 #endif
@@ -648,6 +656,7 @@ void setup() {
     probes.begin();
 #else
     lightnet::begin();
+    lightnet::setMetadata(&metadata_);
 #endif
 }
 
@@ -666,6 +675,10 @@ void loop() {
     probes.update(millis());
 #else
     if (!pinRebootPending) lightnet::poll(leds_);
+    if (!pinRebootPending && lightnet::takeRebootRequest(millis())) {
+        leds_.flushLastLighting(); pinRebootAt = millis(); pinRebootPending = true;
+        lightnet::suspend(leds_); leds_.setLightingEnabled(false);
+    }
 #endif
     leds_.update(millis()); // must not predate an external frame applied by network polling
 #if defined(FANARGB_LIGHT_C6) && FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED

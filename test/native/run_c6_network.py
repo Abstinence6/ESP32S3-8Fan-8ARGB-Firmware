@@ -27,6 +27,11 @@ def main():
         exe = Path(folder) / 'test'
         cxx = [os.environ.get('CXX', 'g++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
                '-DFANARGB_LIGHT_C6=1', '-Iinclude', '-Itest/native/mock']
+        run(*cxx, '-DFANARGB_TEST_C6_AUTH=1', '-Isrc/Light', f'-I{args.mbedtls_include.resolve()}',
+            'test/native/test_light_c6_lan_auth.cpp', 'src/Light/C6LanAuth.cpp', 'test/native/mock/Arduino.cpp',
+            args.mbedcrypto_link, '-o', exe)
+        run(exe)
+        print('PASS: LAN pairing persistence, damaged-record fail-closed and nonce handshake', flush=True)
         waveshare = ('-DFANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED=1',)
         variants = [('generic UART', 0, ()),
                     ('Waveshare UART', 0, (*waveshare, '-DFANARGB_LIGHT_OTA_VERSION=6')),
@@ -63,7 +68,7 @@ def main():
                 port = probe.getsockname()[1]
             nvs_wrap = ('-Wl,--wrap=nvs_flash_init',) if cdc else ()
             run(*cxx, f'-DARDUINO_USB_CDC_ON_BOOT={cdc}', *board_flags,
-                '-Itest/native/c6_ota_mock', '-DARDUINO_ARCH_ESP32=1', '-DCONFIG_IDF_TARGET_ESP32C6=1',
+                '-Itest/native/c6_ota_mock', '-Itest/native/pc_power_mock', '-pthread', '-DARDUINO_ARCH_ESP32=1', '-DCONFIG_IDF_TARGET_ESP32C6=1',
                 f'-DFANARGB_LIGHT_OTA_PORT={port}',
                 f'-I{args.mbedtls_include.resolve()}', 'test/native/test_light_c6_ota_service.cpp',
                 'src/Light/C6Ota.cpp', 'src/Light/C6PinConfig.cpp', 'test/native/mock/Arduino.cpp',
@@ -84,6 +89,9 @@ def main():
             subprocess.run((exe, encode_public(key), hashlib.sha256(image).hexdigest(), signed(image)),
                            cwd=ROOT, input=image, check=True, timeout=10)
             print(f'PASS: {name} signed OTA loopback trust, admission, disarm, hash, boot selection and PC GPIO safety', flush=True)
+            subprocess.run((exe, encode_public(key), hashlib.sha256(image).hexdigest(), signed(image), 'secure'),
+                           cwd=ROOT, input=image, check=True, timeout=10)
+            print(f'PASS: {name} authenticated LAN OTA peer/hash, expiry, revoke, corruption and boot selection', flush=True)
             if board_flags and cdc:
                 subprocess.run((exe, encode_public(key), hashlib.sha256(image).hexdigest(), signed(image), 'local'),
                                cwd=ROOT, input=image, check=True, timeout=10)

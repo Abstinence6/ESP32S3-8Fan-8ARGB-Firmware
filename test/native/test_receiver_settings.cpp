@@ -7,13 +7,14 @@ struct FakeStore {
     bool failWrite = false;
     bool failRead = false;
     int writes = 0;
+    int failAt = -1;
     uint8_t getUChar(const char* key, uint8_t fallback) {
         if (failRead) return fallback;
         auto it = data.find(key);
         return it == data.end() ? fallback : it->second;
     }
     int putUChar(const char* key, uint8_t value) {
-        if (failWrite) return 0;
+        if (failWrite || writes == failAt) return 0;
         data[key] = value; ++writes; return 1;
     }
 };
@@ -48,4 +49,17 @@ int main() {
     nvs.failRead = true;
     assert(!receiver_settings::load(nvs, true, "lan-rx"));
     assert(!receiver_settings::save(nvs, true, "lan-rx", true));
+    FakeStore paired;
+    paired.data = {{"lan-rx",1},{"rgb-rx",1}};
+    paired.failAt = 0;
+    assert(!receiver_settings::disableAll(paired,true));
+    assert(paired.data["lan-rx"] == 1 && paired.data["rgb-rx"] == 1);
+    paired.failAt = 1;
+    assert(!receiver_settings::disableAll(paired,true));
+    assert(paired.data["lan-rx"] == 0 && paired.data["rgb-rx"] == 1);
+    paired.failAt = -1;
+    assert(receiver_settings::disableAll(paired,true));
+    assert(!paired.data["lan-rx"] && !paired.data["rgb-rx"]);
+    const auto count = paired.writes;
+    assert(receiver_settings::disableAll(paired,true) && paired.writes == count);
 }

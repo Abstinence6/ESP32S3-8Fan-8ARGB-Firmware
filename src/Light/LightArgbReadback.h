@@ -69,7 +69,7 @@ inline void budget(Stream& out, const ArgbController& leds) {
 #ifdef FANARGB_LIGHT_C6
 inline void pcPresence(Stream& out,const ArgbController& leds,uint32_t now) {
     out.print(F("PCPRESENCE STATE="));out.print(lightpresence::stateName(leds.pcPresenceState(now)));
-    out.print(F(" TIMEOUT_MS="));out.print(lightpresence::kTimeoutMs);
+    out.print(F(" TIMEOUT_MS="));out.print(leds.pcPolicy().timeoutMs);
     out.print(F(" REMAIN_MS="));out.println(leds.pcPresenceRemainingMs(now));
 }
 

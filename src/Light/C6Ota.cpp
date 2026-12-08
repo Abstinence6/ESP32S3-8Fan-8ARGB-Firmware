@@ -35,7 +35,7 @@ char header[1024];
 uint8_t prefix[kUpdatePrefixSize];
 uint8_t block[2048];
 Request request;
-struct LocalApproval { uint32_t peer = 0, size = 0; uint8_t hash[32] = {}; };
+struct LocalApproval { uint32_t peer = 0, size = 0; uint8_t hash[32] = {}; bool secure = false; };
 LocalApproval approval;
 unsigned windowMs() { return approval.peer ? kLocalWindowMs : kWindowMs; }
 esp_ota_handle_t handle;
@@ -202,7 +202,24 @@ bool armLocal(uint32_t now, bool connected, const char* peerHex, const char* siz
 }
 void disarmLocal() {
 #ifdef ARDUINO_ARCH_ESP32
-    if (approval.peer) disarm();
+    if (approval.peer && !approval.secure) disarm();
+#endif
+}
+bool armSecure(uint32_t now, bool connected, uint32_t peer, const char* size, const char* hash) {
+#ifdef ARDUINO_ARCH_ESP32
+    LocalApproval selected;
+    selected.peer = peer; selected.secure = true;
+    return peer && metadatawire::number(size, UINT32_MAX, selected.size) && selected.size >= 1024 &&
+           decode(hash, selected.hash, sizeof(selected.hash)) && openWindow(now, connected, selected);
+#else
+    (void)now; (void)connected; (void)peer; (void)size; (void)hash;
+    return false;
+#endif
+}
+void disarmSecure() {
+#ifdef ARDUINO_ARCH_ESP32
+    // An accepted image must still reboot after the control socket closes.
+    if (approval.secure && !rebooting) disarm();
 #endif
 }
 void disarm() {
@@ -258,8 +275,9 @@ void status(Stream& out, uint32_t now) {
     for (uint8_t pin : kIdentity.imagePins) { const char digit[] = {hex[pin >> 4], hex[pin & 15], 0}; out.print(digit); }
     out.print(F(" VERSION=")); out.print(kIdentity.version);
     out.print(F(" WINDOW_MS="));
-#ifdef FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
     out.print(window);
+    out.print(F(" SECURE=1"));
+#ifdef FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
     out.print(F(" BOARD=")); out.print(kBoard);
 #ifdef ARDUINO_ARCH_ESP32
     // Already-provisioned public key; never write trust from a release.
@@ -271,13 +289,14 @@ void status(Stream& out, uint32_t now) {
     }
 #if ARDUINO_USB_CDC_ON_BOOT
     out.print(F(" LOCAL=1"));
-    if (window && approval.peer) out.print(F(" ARM_MODE=LOCAL"));
+    if (window && approval.peer && !approval.secure) out.print(F(" ARM_MODE=LOCAL"));
 #endif
+#endif
+#endif
+#ifdef ARDUINO_ARCH_ESP32
+    if (window && approval.secure) out.print(F(" ARM_MODE=SECURE"));
 #endif
     out.println("");
-#else
-    out.println(window);
-#endif
 }
 void poll(uint32_t now, bool connected) {
 #ifdef ARDUINO_ARCH_ESP32

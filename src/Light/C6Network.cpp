@@ -6,6 +6,8 @@
 #include "MetadataWire.h"
 #include "LightPins.h"
 #include "C6Ota.h"
+#include "C6LanAuth.h"
+#include "C6PinConfig.h"
 #ifdef ARDUINO_ARCH_ESP32
 #include <WiFi.h>
 #include <esp_mac.h>
@@ -42,6 +44,8 @@ bool wifiEventsRegistered;
 uint32_t wifiAttempt;
 char deviceId[13];
 bool lanEnabled, rgbEnabled;
+bool deferredWifiStop, deferredLanStop;
+uint32_t wifiStopAt, lanStopAt;
 ArgbController* outputs;
 std::atomic<uint32_t> lostLink{0};
 uint32_t seenLink;
@@ -109,6 +113,7 @@ void printMqtt(Stream& out) {
 }
 
 void begin() {
+    lightlan::authBegin();
     ready = nvs.begin("light-c6-net", false);
     Settings stored;
     if (ready && nvs.getBytesLength("config") == sizeof(stored) &&
@@ -147,6 +152,8 @@ void poll(ArgbController& leds) {
 #ifdef ARDUINO_ARCH_ESP32
     outputs = &leds;
     const uint32_t now = millis();
+    if (deferredWifiStop && now - wifiStopAt >= 250U) { deferredWifiStop = false; stopWifi(); }
+    if (deferredLanStop && now - lanStopAt >= 250U) { deferredLanStop = false; lightlan::suspend(); }
     if (settings.ssid[0] && (!wifiStarted || (!connected() && now - wifiAttempt >= 15000U))) {
         if (!wifiStarted) {
             WiFi.persistent(false);
@@ -174,10 +181,11 @@ void poll(ArgbController& leds) {
         seenLink = epoch;
         suspend(leds);
     }
-    const bool available = stationReady() && lightlan::trustedAddress(WiFi.localIP()) && !lightota::busy();
-    if (rgbEnabled && available) lightrgb::poll(leds, now, WiFi.localIP(), WiFi.subnetMask());
+    const bool available = stationReady() && lightlan::trustedAddress(WiFi.localIP());
+    lightrgb::requireLease(leds, lightlan::authPaired());
+    if (rgbEnabled && available && !lightota::busy()) lightrgb::poll(leds, now, WiFi.localIP(), WiFi.subnetMask());
     else lightrgb::stop(leds);
-    if (lanEnabled && available) lightlan::poll(leds, deviceId, now, WiFi.localIP(), WiFi.subnetMask());
+    if ((lanEnabled || deferredLanStop) && available) lightlan::poll(leds, deviceId, now, WiFi.localIP(), WiFi.subnetMask());
     else lightlan::suspend();
 #else
     (void)leds;
@@ -208,7 +216,57 @@ void usbFrameAccepted(uint8_t ch) {
 #endif
 }
 
-bool console(const char* command, char*& arguments, Stream& out) {
+void setMetadata(PortableMetadata* value) {
+#ifdef ARDUINO_ARCH_ESP32
+    lightlan::setMetadata(value);
+#else
+    (void)value;
+#endif
+}
+bool takeRebootRequest(uint32_t now) {
+#ifdef ARDUINO_ARCH_ESP32
+    return lightlan::takeRebootRequest(now);
+#else
+    (void)now; return false;
+#endif
+}
+
+bool console(const char* command, char*& arguments, Stream& out, bool remote) {
+    if (!remote && !strcmp(command,"LANAUTH") && (lightota::busy() || lightpins::restartPending())) {
+        out.println(F("ERR LANAUTH busy")); return true;
+    }
+#ifdef ARDUINO_ARCH_ESP32
+    if (!remote && !strcmp(command,"LANAUTH")) {
+        const char* op = arguments ? arguments : "";
+        while (*op == ' ' || *op == '\t') ++op;
+        const char* end = !strncmp(op,"CLEAR",5) ? op+5 : op;
+        while (*end == ' ' || *end == '\t') ++end;
+        if (end != op && !*end) {
+            // Both OFF writes/readbacks precede deletion of the pairing key.
+            // Interrupted writes retain authentication, never downgrade access.
+            lanEnabled = rgbEnabled = false;
+            deferredLanStop = false;
+            if (outputs) suspend(*outputs); else lightlan::suspend();
+            if (!receiver_settings::disableAll(nvs,ready)) {
+                out.println(F("ERR LANAUTH receiver NVS")); return true;
+            }
+        }
+    }
+#endif
+    const uint32_t generation = lightlan::authGeneration();
+    if (!remote && lightlan::authConsole(command, arguments, out)) {
+#ifdef ARDUINO_ARCH_ESP32
+        if (generation != lightlan::authGeneration()) {
+            if (outputs) suspend(*outputs); else lightlan::suspend();
+        }
+#else
+        (void)generation;
+#endif
+        return true;
+    }
+#ifndef ARDUINO_ARCH_ESP32
+    (void)generation; (void)remote;
+#endif
 #ifdef ARDUINO_ARCH_ESP32
     if (!strcmp(command, "RXSTORE?")) {
         if (strtok_r(nullptr, " \t", &arguments)) { out.println(F("ERR RXSTORE arguments")); return true; }
@@ -255,7 +313,9 @@ bool console(const char* command, char*& arguments, Stream& out) {
             else if (persistent && !saveReceiver("lan-rx", !strcmp(op, "ON"))) out.println(F("ERR LAN NVS"));
             else {
                 lanEnabled = !strcmp(op, "ON");
-                if (!lanEnabled) lightlan::suspend();
+                if (lanEnabled) deferredLanStop = false;
+                else if (remote) { deferredLanStop = true; lanStopAt = millis(); }
+                else lightlan::suspend();
                 lightlan::status(out, deviceId[0], lanEnabled, stationReady() ? WiFi.localIP().toString().c_str() : "-");
             }
         } else out.println(F("ERR LAN arguments"));
@@ -347,7 +407,14 @@ bool console(const char* command, char*& arguments, Stream& out) {
     if (!reply) out.println("ERR network arguments");
     else if (!save(candidate)) out.println("ERR network NVS");
     else {
-        if (wifi) stopWifi();
+        if (wifi) {
+#ifdef ARDUINO_ARCH_ESP32
+            if (remote) { deferredWifiStop = true; wifiStopAt = millis(); }
+            else stopWifi();
+#else
+            stopWifi();
+#endif
+        }
         if (ota) lightota::setTrust(settings.publisher);
         out.println(reply);
     }

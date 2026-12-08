@@ -35,5 +35,9 @@ void stop(ArgbController& leds);
 bool listening();
 bool owns(uint8_t ch);
 void takeUsb(uint8_t ch);
+void requireLease(ArgbController& leds, bool required);
+bool claim(ArgbController& leds, uint32_t peer, uint32_t connection, uint8_t mask);
+void releaseClaim(ArgbController& leds, uint32_t connection, uint8_t mask = 255);
+uint8_t claimedBy(uint32_t connection);
 #endif
 }

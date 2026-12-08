@@ -26,7 +26,7 @@ class LightC6EffectsTest(unittest.TestCase):
                     '-DFANARGB_TEST_C6_LOOPBACK=1', f'-DFANARGB_TEST_C6_LAN_PORT={port}',
                     '-Iinclude', '-Isrc/Light', '-Itest/native/mock',
                     'test/native/light_c6_lan_driver.cpp', 'test/native/mock/Arduino.cpp',
-                    'src/Light/C6Lan.cpp', 'src/Light/C6LanService.cpp',
+                    'src/Light/C6Lan.cpp', 'src/Light/C6LanService.cpp', 'src/Light/C6Network.cpp', 'src/Light/C6LanAuth.cpp',
                     'src/Light/C6PinConfig.cpp', 'src/Light/C6Ota.cpp', 'src/ArgbController.cpp',
                     '-o', out,
                 ], cwd=ROOT, check=True, timeout=60)
@@ -106,6 +106,19 @@ class LightC6EffectsTest(unittest.TestCase):
                 '-DFANARGB_LIGHT_C6=1', '-DARDUINO_USB_CDC_ON_BOOT=1',
                 '-Iinclude', '-Isrc/Light', '-Itest/native/mock',
                 'test/native/test_light_c6_pc_presence.cpp', 'test/native/mock/Arduino.cpp',
+                'src/Light/C6PinConfig.cpp', 'src/Light/C6Ota.cpp', 'src/ArgbController.cpp',
+                '-o', out,
+            ], cwd=ROOT, check=True, timeout=60)
+            subprocess.run([out], cwd=folder, check=True, timeout=5)
+
+    def test_native_restoration_policy_xyz(self):
+        with tempfile.TemporaryDirectory(prefix='light-c6-presence-') as folder:
+            out = Path(folder) / 'pc-presence'
+            subprocess.run([
+                os.environ.get('CXX', 'g++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                '-DFANARGB_LIGHT_C6=1', '-DARDUINO_USB_CDC_ON_BOOT=1',
+                '-Iinclude', '-Isrc/Light', '-Itest/native/mock',
+                'test/native/test_light_c6_scene_control.cpp', 'test/native/mock/Arduino.cpp',
                 'src/Light/C6PinConfig.cpp', 'src/Light/C6Ota.cpp', 'src/ArgbController.cpp',
                 '-o', out,
             ], cwd=ROOT, check=True, timeout=60)

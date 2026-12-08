@@ -363,3 +363,7 @@ local-broker MQTT. See [MQTT.md](MQTT.md) for topic and safety details.
 ### Individual FAN reserve PWM
 
 Firmware advertising `FALLBACK_CH=1` supports `FALLBACKCH <ch> <0..100>` (channels 1–8). The reply `OK FALLBACKCH_SAVED` indicates the per-channel preference was persisted; verify it with `CONFIG <ch>` and its `FALLBACK=<percent>` field. Other channels are unchanged. The default is 100%; a valid legacy common reserve is inherited until the independent record is first saved. The setting is a reserve preference, not an override of the hardware interlock, startup, stall or thermal safety. The existing conservative minimum applied duty and escalation to 100% on long sensor loss remain. Legacy global reserve commands are retained for compatibility but are no longer advertised to the desktop app.
+
+## C6 Light extensions
+
+C6 physical XYZ layouts 25..32, stream restoration and configurable PC policy use independent records. See [XYZ](ESP32C6_LIGHT_SPATIAL3D.md), [PC presence](ESP32C6_LIGHT_PC_PRESENCE.md), [MQTT settings](ESP32C6_LIGHT_MQTT_SETTINGS.md) and [paired LAN](ESP32C6_LIGHT_LAN.md). Existing layouts 0..24 and non-C6 targets keep their previous behavior.

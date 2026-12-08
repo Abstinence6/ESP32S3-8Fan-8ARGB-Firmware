@@ -14,10 +14,24 @@ inline void clearInputs(ArgbController& leds) {
         leds.invalidateReactiveInput(kFirstHostSource + slot);
     leds.invalidateAudioLevels();
 }
+enum class InputOwner { None, Usb, Lan };
+inline InputOwner inputOwner = InputOwner::None;
+inline uint32_t inputAt = 0;
+inline void releaseInputs(ArgbController& leds, bool lan) {
+    if (inputOwner != (lan ? InputOwner::Lan : InputOwner::Usb)) return;
+    clearInputs(leds); inputOwner = InputOwner::None;
+}
+inline bool takeInputs(ArgbController& leds, bool lan, uint32_t now) {
+    if (lan && inputOwner == InputOwner::Usb && now - inputAt < 2500U) return false;
+    const auto owner = lan ? InputOwner::Lan : InputOwner::Usb;
+    if (inputOwner != owner) clearInputs(leds);
+    inputOwner = owner; inputAt = now;
+    return true;
+}
 
 template<typename Next, typename End, typename Byte, typename Word>
 bool run(const char* command, Stream& serial_, ArgbController& leds_, Next next, End noMore,
-         Byte parseByte, Word parseU16, bool usbSession) {
+         Byte parseByte, Word parseU16, bool usbSession, bool lan = false) {
     const auto error = [&]() { serial_.println(F("ERR arguments")); return true; };
     const auto parseU32 = metadatawire::number;
     if (!usbSession && (!strcmp(command, "RVAL") || !strcmp(command, "AUDIO"))) {
@@ -37,6 +51,7 @@ bool run(const char* command, Stream& serial_, ArgbController& leds_, Next next,
             !parseU32(next(), argbreaction::kMaxValue, value) || !noMore())
             return error();
         // External inputs can animate LEDs, but have no access to fan control.
+        if (!takeInputs(leds_, lan, millis())) { serial_.println(F("ERR input owner")); return true; }
         leds_.setReactiveInput(static_cast<uint8_t>(kFirstHostSource + slot - 1), value, millis());
         serial_.println(F("OK RVAL")); return true;
     }
@@ -120,6 +135,7 @@ bool run(const char* command, Stream& serial_, ArgbController& leds_, Next next,
             !parseByte(next(),255,levels.mid) ||
             !parseByte(next(),255,levels.treble) ||
             !parseByte(next(),255,levels.peak) || !noMore()) return error();
+        if (!takeInputs(leds_, lan, millis())) { serial_.println(F("ERR input owner")); return true; }
         leds_.setAudioLevels(levels,millis());
         serial_.println(F("OK AUDIO")); return true;
     }

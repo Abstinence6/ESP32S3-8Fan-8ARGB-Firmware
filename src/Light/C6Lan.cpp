@@ -21,7 +21,10 @@ bool number(const char* word, unsigned maximum, T& out) {
     if (!word || !*word) return false;
     unsigned value = 0;
     for (; *word; ++word) {
-        if (*word < '0' || *word > '9' || (value = value * 10 + (*word - '0')) > maximum) return false;
+        if (*word < '0' || *word > '9') return false;
+        const unsigned digit = unsigned(*word - '0');
+        if (digit > maximum || value > (maximum - digit) / 10) return false;
+        value = value * 10 + digit;
     }
     out = value;
     return true;
@@ -30,7 +33,7 @@ bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == E
 }
 
 Request parseRequest(const uint8_t* bytes, size_t size) {
-    constexpr size_t maxLine = 192; // full eight-channel spatial group
+    constexpr size_t maxLine = 514; // bounded secure command plus LF and NUL
     if (!bytes || size < 2 || size > maxLine || bytes[size - 1] != '\n') return {};
     --size;
     if (bytes[size - 1] == '\r') --size;
@@ -157,6 +160,7 @@ bool Transport::open(uint32_t local, uint32_t mask) {
 void Transport::drop() {
     if (client_ >= 0) close(client_);
     client_ = -1;
+    peer_ = 0;
     phase_ = Phase::Idle;
     rxSeq_ = txSeq_ = 0;
     rxSize_ = rxNeed_ = txAt_ = txSize_ = 0;
@@ -170,6 +174,12 @@ void Transport::suspend() {
 }
 
 void Transport::poll(uint32_t now, uint32_t local, uint32_t mask, Handler handle) {
+    receive(now, local, mask, handle, nullptr);
+}
+void Transport::pollRaw(uint32_t now, uint32_t local, uint32_t mask, RawHandler handle) {
+    receive(now, local, mask, nullptr, handle);
+}
+void Transport::receive(uint32_t now, uint32_t local, uint32_t mask, Handler handle, RawHandler raw) {
     if (!permitted(local) || !mask) return suspend();
     if (listening() && (local != local_ || mask != mask_)) suspend();
     if (!listening()) {
@@ -186,11 +196,13 @@ void Transport::poll(uint32_t now, uint32_t local, uint32_t mask, Handler handle
         if (peer.sin_family != AF_INET || !permitted(peer.sin_addr.s_addr) ||
             !sameSubnetPeer(peer.sin_addr.s_addr, local, mask)) return drop();
         phase_ = Phase::Hello;
+        peer_ = peer.sin_addr.s_addr;
+        if (!++connectionId_) ++connectionId_;
         last_ = now;
         txSize_ = rxNeed_ = sizeof(kHello) - 1;
         memcpy(tx_, kHello, txSize_);
     }
-    if (now - last_ >= (active() ? 20000U : 5000U)) return drop();
+    if (now - last_ >= (active() ? (otaWindow_ ? 60000U : 20000U) : 5000U)) return drop();
     if (txAt_ < txSize_) {
 #ifdef MSG_NOSIGNAL
         constexpr int flags = MSG_DONTWAIT | MSG_NOSIGNAL;
@@ -216,7 +228,8 @@ void Transport::poll(uint32_t now, uint32_t local, uint32_t mask, Handler handle
         return;
     } else {
         ++rxSeq_;
-        const size_t size = handle(parseRequest(rx_ + 6, rxSize_ - 6), tx_ + 6, kPayload);
+        const size_t size = raw ? raw(rx_ + 6, rxSize_ - 6, tx_ + 6, kPayload) :
+                                 handle(parseRequest(rx_ + 6, rxSize_ - 6), tx_ + 6, kPayload);
         if (size > kPayload || txSeq_ == UINT32_MAX) return drop();
         if (size) {
             ++txSeq_;
