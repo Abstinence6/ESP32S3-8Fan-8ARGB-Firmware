@@ -1,0 +1,68 @@
+[
+  {
+    "repository": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
+    "source_commit": "e8ebae8d0c9a7b9645abe303631b2a169a668c8f",
+    "build_run": 48029818642,
+    "workflow_path": ".github/workflows/light-keyless-build.yml",
+    "artifact": {
+      "id": 16153711928,
+      "name": "FanARGBLight-C6-CDC-keyless",
+      "archive_sha256": "542bc7b4c5939f2dc670477e8b4cf5c10aa74e0479b8c49f7ac810cdc709f749"
+    },
+    "tag": "light-waveshare-c6-zero-r15",
+    "title": "FanARGB Light C6 Zero Native USB r15",
+    "notes": "## Зміни\n\n- Додано налаштування GPIO статусного RGB-індикатора ESP у спільній таблиці ролей. Типове призначення — GPIO8; індикатор можна вимкнути або перенести на дозволений вільний GPIO. Конфлікти між ролями відхиляються.\n- Остання застосована сцена автоматично зберігається в ESP через 500 мс без змін. Просторові ефекти зберігають порядок каналів, координати XY, повороти, реверси, кольори, швидкість, напрямок та яскравість і відновлюються після перезапуску без ПК.\n- Явні OFF і STOP також запам’ятовуються. Тимчасові RGB-кадри USB, OpenRGB і мережевого потоку не замінюють збережену сцену. Після перезапуску анімація починає нову фазу; реактивним та аудіорежимам потрібні нові вхідні дані.\n- Виправлено відновлення окремої яскравості каналу активної групи та узгоджено повідомлення про вимкнений індикатор при недоступній пам’яті налаштувань.\n\n## Збірка та перевірка\n\n- Плата: Waveshare ESP32-C6 Zero. Транспорт: native USB CDC. Лічильник випуску: **15**.\n- [Вихідний коміт у light](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/e8ebae8d0c9a7b9645abe303631b2a169a668c8f).\n- [Успішна збірка CDC/UART](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48029818642). Тести збереження й відновлення охоплюють усі 14 просторових режимів для обох транспортів, відмову запису, пошкоджений запис, OFF/STOP та тимчасові RGB-потоки.\n- Фізична плата в межах цієї перевірки не тестувалася.\n\n## Файли\n\nУ релізі містяться BIN застосунку та відповідний JSON із версією, комітом, розміром і SHA-256. Це образ **app-only**, а не повний образ відновлення флешпам’яті. Використовуйте CDC-образ для native USB CDC.\n",
+    "make_latest": "true",
+    "metadata": {
+      "board": "WAVESHARE_ESP32_C6_ZERO",
+      "commit": "e8ebae8d0c9a7b9645abe303631b2a169a668c8f",
+      "component": "native_usb",
+      "elf": "7cc3a752390273b69d40b785152dde80db14dc546a4e48a3b508370ff25ae142",
+      "file": "FanARGBLight-Waveshare-C6-Zero-CDC-app.bin",
+      "image": "app-only",
+      "pin_map": "ffffffffffffffff",
+      "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
+      "schema": 1,
+      "sha256": "3447f18777e9cf7daa7ee8e4076a64196957e68c2835dcc08db916867e482982",
+      "signature": "",
+      "size": 1261216,
+      "tag": "light-waveshare-c6-zero-r15",
+      "transport": "native_usb",
+      "version": "15"
+    },
+    "metadata_sha256": "9278e72cec03d860938c83f8d58243ad1233427bdbea5d82bbdb65351a796867"
+  },
+  {
+    "repository": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
+    "source_commit": "e8ebae8d0c9a7b9645abe303631b2a169a668c8f",
+    "build_run": 48029818642,
+    "workflow_path": ".github/workflows/light-keyless-build.yml",
+    "artifact": {
+      "id": 16154446387,
+      "name": "FanARGBLight-C6-UART-keyless",
+      "archive_sha256": "ecf4c8bd7112faeba6943e13c0ac6da639e3076c93a24a7bd1287297201f5b66"
+    },
+    "tag": "light-waveshare-c6-zero-r16",
+    "title": "FanARGB Light C6 Zero UART r16",
+    "notes": "## Зміни\n\n- Додано налаштування GPIO статусного RGB-індикатора ESP у спільній таблиці ролей. Типове призначення — GPIO8; індикатор можна вимкнути або перенести на дозволений вільний GPIO. Конфлікти між ролями відхиляються.\n- Остання застосована сцена автоматично зберігається в ESP через 500 мс без змін. Просторові ефекти зберігають порядок каналів, координати XY, повороти, реверси, кольори, швидкість, напрямок та яскравість і відновлюються після перезапуску без ПК.\n- Явні OFF і STOP також запам’ятовуються. Тимчасові RGB-кадри USB, OpenRGB і мережевого потоку не замінюють збережену сцену. Після перезапуску анімація починає нову фазу; реактивним та аудіорежимам потрібні нові вхідні дані.\n- Виправлено відновлення окремої яскравості каналу активної групи та узгоджено повідомлення про вимкнений індикатор при недоступній пам’яті налаштувань.\n\n## Збірка та перевірка\n\n- Плата: Waveshare ESP32-C6 Zero. Транспорт: UART. Лічильник випуску: **16**.\n- [Вихідний коміт у light](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/e8ebae8d0c9a7b9645abe303631b2a169a668c8f).\n- [Успішна збірка CDC/UART](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48029818642). Тести збереження й відновлення охоплюють усі 14 просторових режимів для обох транспортів, відмову запису, пошкоджений запис, OFF/STOP та тимчасові RGB-потоки.\n- Фізична плата в межах цієї перевірки не тестувалася.\n\n## Файли\n\nУ релізі містяться BIN застосунку та відповідний JSON із версією, комітом, розміром і SHA-256. Це образ **app-only**, а не повний образ відновлення флешпам’яті. Використовуйте UART-образ для UART; цей варіант використовує збережене призначення ARGB GPIO.\n",
+    "make_latest": "false",
+    "metadata": {
+      "board": "WAVESHARE_ESP32_C6_ZERO",
+      "commit": "e8ebae8d0c9a7b9645abe303631b2a169a668c8f",
+      "component": "uart",
+      "elf": "32f83255649904ff170629ebe022b8631c0d83d24e731a1beea50efeb1b2283b",
+      "file": "FanARGBLight-Waveshare-C6-Zero-UART-app.bin",
+      "image": "app-only",
+      "pin_map": "ffffffffffffffff",
+      "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
+      "schema": 1,
+      "sha256": "756902416363b297bca989308c4bb68132002a64c46a5191bdcbf119a838abca",
+      "signature": "",
+      "size": 1269232,
+      "tag": "light-waveshare-c6-zero-r16",
+      "transport": "uart",
+      "version": "16"
+    },
+    "metadata_sha256": "4a3d177a73bfb0b994c74a3da2c9b00c7dc5a549590b39c7a4d86657714fd9f1"
+  }
+]
