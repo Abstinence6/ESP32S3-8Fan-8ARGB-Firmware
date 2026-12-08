@@ -21,6 +21,7 @@ class LightC6EffectsTest(unittest.TestCase):
                 out = Path(folder) / 'lan'
                 subprocess.run([
                     os.environ.get('CXX', 'g++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                    '-Wformat', '-Werror=format-security',
                     '-DFANARGB_LIGHT_C6=1', f'-DARDUINO_USB_CDC_ON_BOOT={cdc}',
                     '-DFANARGB_TEST_C6_LOOPBACK=1', f'-DFANARGB_TEST_C6_LAN_PORT={port}',
                     '-Iinclude', '-Isrc/Light', '-Itest/native/mock',

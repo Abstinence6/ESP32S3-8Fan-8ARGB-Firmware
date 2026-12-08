@@ -48,6 +48,11 @@ void runDiscovery(void*) {
 }
 #endif
 
+size_t print(char* out, size_t cap, const char* text) {
+    const int n = snprintf(out, cap, "%s", text);
+    return n >= 0 && size_t(n) < cap ? size_t(n) : cap + 1;
+}
+
 template<class... Args>
 size_t print(char* out, size_t cap, const char* format, Args... args) {
     const int n = snprintf(out, cap, format, args...);
