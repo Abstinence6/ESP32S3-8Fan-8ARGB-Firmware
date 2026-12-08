@@ -153,6 +153,8 @@ bool ArgbController::configureFanLeds(uint8_t ch,uint16_t ring,uint16_t hub) {
 bool ArgbController::begin() {
     lightingEnabled_=true;pcStandby_=false;
 #ifdef FANARGB_LIGHT_C6
+    pcAliveArmed_ = false;
+    pcAliveAt_ = 0;
     restoringLast_ = true;
     lastDirty_ = lastStored_ = false;
     lastLighting_ = LastLighting{};
@@ -611,6 +613,13 @@ void ArgbController::setPcStandby(bool paused) {
     pcStandby_=paused;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
 }
+#ifdef FANARGB_LIGHT_C6
+void ArgbController::notePcAlive(uint32_t nowMs) {
+    pcAliveAt_ = nowMs;
+    pcAliveArmed_ = true;
+    setPcStandby(false);
+}
+#endif
 void ArgbController::markDirty(uint8_t ch) {
     if (pinmap::argbEnabled(ch)) dirty_[ch] = true;
 }
@@ -1274,6 +1283,8 @@ uint8_t ArgbController::getStoredBrightness(uint8_t ch) const {
 }
 void ArgbController::update(uint32_t nowMs) {
 #ifdef FANARGB_LIGHT_C6
+    if (pcAliveArmed_ && !pcStandby_ && nowMs - pcAliveAt_ >= kPcAliveTimeoutMs)
+        setPcStandby(true);
     if (lastDirty_ && nowMs - lastChangeAt_ >= kLastSaveDelayMs) flushLastLighting();
 #endif
     if (identifyChannel_ < board::kChannelCount) {

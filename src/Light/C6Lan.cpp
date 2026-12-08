@@ -40,7 +40,7 @@ Request parseRequest(const uint8_t* bytes, size_t size) {
         line[i] = bytes[i] >= 'a' && bytes[i] <= 'z' ? bytes[i] - ('a' - 'A') : bytes[i];
     }
     struct Exact { const char* line; Verb verb; };
-    for (const Exact& item : {Exact{"PING", Verb::Ping}, {"VERSION?", Verb::Version},
+    for (const Exact& item : {Exact{"PING", Verb::Ping}, {"HOSTALIVE", Verb::HostAlive}, {"VERSION?", Verb::Version},
                               {"WIFI CONFIG?", Verb::Wifi}, {"WIFI STATUS", Verb::Wifi},
                               {"LEDS", Verb::Counts}, {"ARGBSTATE?", Verb::ArgbState},
                               {"PC STATUS", Verb::PowerStatus}, {"ALLOFF", Verb::AllOff},

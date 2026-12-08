@@ -387,6 +387,28 @@ int main() {
     checkSharedSession();
 #endif
     checkAutomaticSpatialState();
+    // Watchdog is opt-in per boot and must preserve the scene, not write OFF to NVS.
+    assert(send("PING") == "PONG 5\n");
+    contains(send("VERSION?"), " HOSTALIVE=1");
+    assert(send("LED 2 20 30 40") == "OK\n");
+    assert(send("BRIGHT 2 255") == "OK\n");
+    mock::currentMs += 11000;
+    renderFrame();
+    assert(Adafruit_NeoPixel::shown(19)[0] != 0);
+    assert(send("HOSTALIVE") == "OK HOSTALIVE\n");
+    const auto heartbeatWrites = Preferences::writeCount();
+    mock::currentMs += 9000;
+    renderFrame();
+    assert(Adafruit_NeoPixel::shown(19)[0] != 0);
+    assert(send("HOSTALIVE extra") == "ERR arguments\n");
+    mock::currentMs += 1100;
+    renderFrame();
+    for (auto pixel : Adafruit_NeoPixel::shown(19)) assert(pixel == 0);
+    contains(send("ARGBSTATE?"), "MODE=1");
+    assert(send("HOSTALIVE") == "OK HOSTALIVE\n");
+    renderFrame();
+    assert(Adafruit_NeoPixel::shown(19)[0] != 0);
+    assert(Preferences::writeCount() == heartbeatWrites);
     assert(send("PINCFG SET -1 19 21 -1 -1 -1 -1 -1")=="OK PINCFG_SAVED\n");
     assert(send("FANLED 2 20 10")=="ERR GPIO pending\n");
     contains(send("FANLED? 2"),"FANLED CH=2 ");

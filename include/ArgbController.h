@@ -21,6 +21,11 @@ public:
     void setLightingEnabled(bool enabled);
     bool lightingEnabled() const {return lightingEnabled_;}
     void setPcStandby(bool paused);
+#ifdef FANARGB_LIGHT_C6
+    // A valid host heartbeat arms a RAM-only lease; expiry gates pixels, not scenes.
+    static constexpr uint32_t kPcAliveTimeoutMs = 10000U;
+    void notePcAlive(uint32_t nowMs);
+#endif
     bool pcStandby() const {return pcStandby_;}
     bool lightingOutputEnabled() const {return lightingEnabled_&&!pcStandby_;}
     bool setRainbow(uint8_t channel);
@@ -249,6 +254,10 @@ private:
     bool warningOn_ = false;
     bool lightingEnabled_ = true;
     bool pcStandby_ = false;
+#ifdef FANARGB_LIGHT_C6
+    bool pcAliveArmed_ = false;
+    uint32_t pcAliveAt_ = 0;
+#endif
     uint8_t identifyChannel_ = board::kChannelCount;
     uint32_t identifyStartMs_ = 0;
     bool identifyOn_ = false;

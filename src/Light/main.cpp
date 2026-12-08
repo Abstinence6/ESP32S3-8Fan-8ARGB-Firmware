@@ -214,6 +214,13 @@ void handleLine(char* line) {
         serial_.print(F("CONSOLE_SYNC ")); serial_.println(token);
         return;
     }
+    if (!strcmp(command, "HOSTALIVE")) {
+        if (!noMore()) return error();
+        if (!rgbSession) { serial_.println(F("ERR input session")); return; }
+        leds_.notePcAlive(millis());
+        serial_.println(F("OK HOSTALIVE"));
+        return;
+    }
     if (!strcmp(command, "PC")) { lightpins::powerConsole(save, serial_); return; }
     if (!strcmp(command, "PINCFG?") || !strcmp(command, "PINCFG")) {
         if (lightpins::console(command, save, serial_)) {
@@ -275,7 +282,7 @@ void handleLine(char* line) {
         serial_.print(lightpins::kDsPin != -1 ? 1 : 0);
         serial_.print(F(" SENSORS=")); serial_.print(probes.count());
 #else
-        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1 FAN_GEOMETRY=1"));
+        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1 FAN_GEOMETRY=1 HOSTALIVE=1"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
         serial_.print(F(" STATUS_LED=1 STATUS_GPIO=1"));
 #endif

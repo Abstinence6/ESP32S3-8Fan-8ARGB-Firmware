@@ -7,7 +7,7 @@ namespace lightlan {
 constexpr uint16_t kPort = 8766;
 constexpr size_t kPayload = 1024;
 constexpr char kHello[] = "FANARGB-LAN-2\n";
-enum class Verb { Rejected, Ping, Version, Wifi, Counts, ArgbState, PowerStatus, Color, AllColor, Off, AllOff, Rainbow,
+enum class Verb { Rejected, Ping, HostAlive, Version, Wifi, Counts, ArgbState, PowerStatus, Color, AllColor, Off, AllOff, Rainbow,
                   FxRead, FxSet, FxSave, GroupRead, GroupSet, GroupStart, GroupStop, GroupSave,
                   StripRead, StripCount, Reverse, FanRead, FanSet, Bright, BudgetRead, Identify, Calibrate, PinsRead, PinsReadAll };
 struct Request {

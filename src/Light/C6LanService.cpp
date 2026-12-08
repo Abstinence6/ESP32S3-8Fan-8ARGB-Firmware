@@ -95,10 +95,13 @@ size_t handle(Request request, char* out, size_t cap) {
     switch (request.verb) {
     case Verb::Rejected: return print(out, cap, "ERR LAN route\r\n");
     case Verb::Ping: return print(out, cap, "PONG 5\r\n"); // unlike USB PING, no side effects
+    case Verb::HostAlive:
+        lights.notePcAlive(millis());
+        return print(out, cap, "OK HOSTALIVE\r\n");
     case Verb::Version:
         for (uint8_t i = 0; i < board::kChannelCount; ++i)
             if (lights.pixelCount(i)) mask |= 1U << i;
-        return print(out, cap, "FW VERSION=13 SERIAL=8 TARGET=%s DEVICE_ID=%s LAN_API=2 ARGB_STATE=1 FANMASK=0 ARGBMASK=%u PC_POWER=0 OTA_LAN=0 LIGHT_CTL=1 FX=1 FXSAVE=1 FXGROUP=1 FXLAYOUT=%u FXMAX=%u IDENTIFY=1 LEDCAL=1 PINCFG=1 PC_GPIO=1 AUTO_FX=1 FAN_GEOMETRY=1"
+        return print(out, cap, "FW VERSION=13 SERIAL=8 TARGET=%s DEVICE_ID=%s LAN_API=2 ARGB_STATE=1 FANMASK=0 ARGBMASK=%u PC_POWER=0 OTA_LAN=0 LIGHT_CTL=1 FX=1 FXSAVE=1 FXGROUP=1 FXLAYOUT=%u FXMAX=%u IDENTIFY=1 LEDCAL=1 PINCFG=1 PC_GPIO=1 AUTO_FX=1 FAN_GEOMETRY=1 HOSTALIVE=1"
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
                      " STATUS_GPIO=1"
 #endif
