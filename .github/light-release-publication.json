@@ -1,68 +1,68 @@
 [
   {
     "repository": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
-    "source_commit": "394bd74c8d3ca86415041d38ea31283b129cf3bd",
-    "build_run": 48096333505,
+    "source_commit": "bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496",
+    "build_run": 48167913333,
     "workflow_path": ".github/workflows/light-keyless-build.yml",
-    "artifact": {
-      "id": 16183908862,
-      "name": "FanARGBLight-C6-CDC-keyless",
-      "archive_sha256": "1ecf66aedb31c87e9f28ce03648fe7e363585cc76aaabdddce16bedea53d0b87"
-    },
-    "tag": "light-waveshare-c6-zero-r19",
-    "title": "FanARGB Light C6 Zero Native USB r19",
-    "notes": "## Зміни\n\n- Додано окремий heartbeat ПК через USB і LAN. FanARGB Light 1.0.9 надсилає його кожні 5 секунд, зокрема без відкритого інтерфейсу та під час роботи в треї.\n- Перший прийнятий heartbeat або коректний RGB-кадр вмикає таймер присутності. Після 30 секунд без такого трафіку фізичні ARGB-виходи гаснуть; новий heartbeat відновлює активні сцени. До першого контакту з ПК автономне освітлення працює без цього обмеження.\n- Гасіння не змінює сцени, групи, кольори, яскравість, геометрію або NVS і не скасовує ручний OFF чи окремий standby. Прострочений зовнішній RGB-потік, як і раніше, потребує нових кадрів.\n- Додано явну полярність PWR_LED та підтверджений стан ПК: on/off/unknown. Полярність зберігається з прив'язкою до GPIO; зміна входу потребує її повторного налаштування.\n- Home Assistant MQTT discovery створює PC Power і PC Force Off. Звичайна ON/OFF-команда дає один імпульс 500 мс лише за відмінності підтвердженого стану; примусове вимкнення утримує PWR_SW 5 секунд лише за підтвердженого ON.\n- Retained, duplicate, прострочені команди й команди попередньої MQTT-сесії відхиляються. Втрата зв'язку не повторює натискання. Відпускання PWR_SW виконує незалежний таймер.\n- Виправлено відновлення MQTT availability після частково невдалої публікації.\n\n## Налаштування\n\nВикористовуйте з [FanARGB Light Windows 1.0.9](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Software/releases/tag/light-windows-v1.0.9). Для MQTT живлення призначте PWR_SW і PWR_LED, застосуйте GPIO та виберіть рівень high/low, що відповідає увімкненому ПК. Невизначений стан не дозволяє автоматичне натискання. Стан показує сигнал індикатора живлення, а не готовність ОС.\n\n[Протокол присутності ПК](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/light/docs/ESP32C6_LIGHT_PC_PRESENCE.md) · [MQTT і налаштування PWR_LED](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/light/docs/ESP32C6_LIGHT_PC_MQTT.md).\n\n## Збірка та перевірка\n\n- Плата: Waveshare ESP32-C6 Zero; транспорт: **native USB CDC**; лічильник випуску: **19**.\n- [Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/394bd74c8d3ca86415041d38ea31283b129cf3bd) та [успішна збірка CDC/UART](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48096333505).\n- Пройшли тести таймера, збереження сцен/NVS, USB/LAN, GPIO, MQTT, помилок сховища, старих сесій і відновлення зв'язку. Спільні desktop/firmware сценарії перевірені з production-кодом і mock hardware. Повний native regression suite також пройшов.\n- Окремо перевірено API/ZIP/BIN/JSON SHA-256, точний вихідний коміт, внутрішню структуру ESP image, плату, транспорт і номер випуску. Фізична плата та материнська плата в цій перевірці не випробовувалися.\n\n## Файли\n\n`FanARGBLight-Waveshare-C6-Zero-CDC-app.bin` і відповідний JSON. Це **app-only** образ для оновлення наявного контролера; вибирайте відповідний транспорт **CDC**. Образ не є повним дампом для відновлення порожньої флешпам'яті.\n",
-    "make_latest": "true",
     "metadata": {
-      "schema": 1,
-      "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
-      "tag": "light-waveshare-c6-zero-r19",
-      "component": "native_usb",
-      "version": "19",
-      "commit": "394bd74c8d3ca86415041d38ea31283b129cf3bd",
-      "file": "FanARGBLight-Waveshare-C6-Zero-CDC-app.bin",
-      "size": 1269648,
-      "sha256": "7f624b0aff2be1d83492d990e2b1466fae6b7dc65f7cd08f9fd0d249322c0dcf",
       "board": "WAVESHARE_ESP32_C6_ZERO",
-      "transport": "native_usb",
-      "elf": "3a5b6e0aea014a41c2e276fa473cb6badb5dd49a52b229136b9c13b3fe3524dc",
+      "commit": "bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496",
+      "component": "native_usb",
+      "elf": "5bb0f92cb5520b84a08eb9d41925f8a1283ad152af1017b28868337aa2c5601c",
+      "file": "FanARGBLight-Waveshare-C6-Zero-CDC-app.bin",
+      "image": "app-only",
       "pin_map": "ffffffffffffffff",
+      "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
+      "schema": 1,
+      "sha256": "d9c5d54ec9f6f7081fbad2a17a014974c53bd4a78bf72c58fa333dc14b292d64",
       "signature": "",
-      "image": "app-only"
+      "size": 1287536,
+      "tag": "light-waveshare-c6-zero-r21",
+      "transport": "native_usb",
+      "version": "21"
     },
-    "metadata_sha256": "aea14eef0d3a706bf9bfc5cd5fa15b21129adc720683b9041d093c381898d13c"
+    "metadata_sha256": "63c470e2029de3b36965eb119b54596e50eb61e4b262d055896d485db4a3bb90",
+    "artifact": {
+      "id": 16219729595,
+      "name": "FanARGBLight-C6-CDC-keyless",
+      "archive_sha256": "74db6c6e591859fd3d45b0082aae4f45b1fae0ed5dd17543714e364f739b53cd"
+    },
+    "tag": "light-waveshare-c6-zero-r21",
+    "title": "FanARGB Light C6 Zero Native USB r21",
+    "make_latest": "true",
+    "notes": "## Нові функції\n\n- Після завершення зовнішнього RGB-потоку контролер відновлює попередню рідну сцену, яскравість і належність до групи. Явний OFF зберігається; інші активні потоки не перериваються.\n- Повне LAN-керування після початкового USB-сполучення: сцени, групи, профілі, геометрія, GPIO, живлення ПК, Wi-Fi/MQTT, датчики, аудіо, RGB та OTA. Керування використовує автентифіковані AES-GCM сесії; повторені або прострочені команди відхиляються.\n- Розширено MQTT/Home Assistant: 30 рідних ефектів, групи, швидкість, напрямок, кольори, запуск після завантаження, кількість і порядок LED, поділ кільця/центру, загальний вимикач, бюджет струму та політика присутності ПК. Стани надходять із контролера.\n- Додано фізичну XYZ-геометрію вентиляторів і стрічок та 8 просторових схем. Геометрія зберігається окремо від старого формату компонування.\n- Налаштовуваний тайм-аут ПК 5–600 секунд, автономний запуск або очікування ПК, реакція на події ОС та відновлення сцени. Виправлено скасування тимчасової калібрувальної підсвітки при простроченому зв'язку перед пробудженням.\n\n## Використання\n\nДля нового інтерфейсу налаштувань використовуйте [FanARGB Light Windows 1.0.11](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Software/releases/tag/light-windows-v1.0.11). Початкове налаштування Wi-Fi та створення або заміна ключа сполучення виконуються через USB. Після сполучення звичайна робота й підтверджене оновлення доступні через LAN.\n\nШифрування стосується керування LAN; DDP-пікселі та MQTT використовують звичайний нешифрований транспорт. Спостережені події ОС та фізичний стан PWR_LED залишаються окремими джерелами.\n\n[LAN](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496/docs/ESP32C6_LIGHT_LAN.md) · [MQTT](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496/docs/ESP32C6_LIGHT_MQTT_SETTINGS.md) · [XYZ](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496/docs/ESP32C6_LIGHT_SPATIAL3D.md) · [Присутність ПК](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496/docs/ESP32C6_LIGHT_PC_PRESENCE.md).\n\n## Перевірки\n\n- [Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496).\n- [C6 CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48167913333): успішні CDC/UART збірки та перевірки LANSEC/OTA з реальним mbedTLS.\n- [Загальна firmware CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48167913432): native/Python/browser перевірки, N16R8 і LC25 збірки та пакування.\n- Незалежно звірено API/ZIP/BIN/JSON SHA-256, точний source commit, структуру ESP image, checksum, плату Waveshare, транспорт, ELF, лічильник випуску та обмеження OTA-розділу.\n- Фізичну плату, материнську плату та реальне радіоз'єднання в цих перевірках не використовували.\n\n## Файли та сумісність\n\nПлата: **Waveshare ESP32-C6-Zero**; транспорт: **Native USB**; лічильник випуску: **21**.\n\n`FanARGBLight-Waveshare-C6-Zero-CDC-app.bin` — app-only образ, 1,287,536 байтів; відповідний JSON містить вихідний коміт, ELF, розмір і SHA-256. Обидва OTA-розділи збережені: `0x10000` і `0x150000`, кожний по `0x140000` байтів. Це образ для оновлення наявної прошивки, а не повний дамп порожньої flash. Вибирайте транспорт, який відповідає вашому підключенню.\n"
   },
   {
     "repository": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
-    "source_commit": "394bd74c8d3ca86415041d38ea31283b129cf3bd",
-    "build_run": 48096333505,
+    "source_commit": "bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496",
+    "build_run": 48167913333,
     "workflow_path": ".github/workflows/light-keyless-build.yml",
-    "artifact": {
-      "id": 16182844177,
-      "name": "FanARGBLight-C6-UART-keyless",
-      "archive_sha256": "4533260d0a7473c73145920e5c3414616d9043cf3d8f8f15d25318d6fdbdb6a1"
-    },
-    "tag": "light-waveshare-c6-zero-r20",
-    "title": "FanARGB Light C6 Zero UART r20",
-    "notes": "## Зміни\n\n- Додано окремий heartbeat ПК через USB і LAN. FanARGB Light 1.0.9 надсилає його кожні 5 секунд, зокрема без відкритого інтерфейсу та під час роботи в треї.\n- Перший прийнятий heartbeat або коректний RGB-кадр вмикає таймер присутності. Після 30 секунд без такого трафіку фізичні ARGB-виходи гаснуть; новий heartbeat відновлює активні сцени. До першого контакту з ПК автономне освітлення працює без цього обмеження.\n- Гасіння не змінює сцени, групи, кольори, яскравість, геометрію або NVS і не скасовує ручний OFF чи окремий standby. Прострочений зовнішній RGB-потік, як і раніше, потребує нових кадрів.\n- Додано явну полярність PWR_LED та підтверджений стан ПК: on/off/unknown. Полярність зберігається з прив'язкою до GPIO; зміна входу потребує її повторного налаштування.\n- Home Assistant MQTT discovery створює PC Power і PC Force Off. Звичайна ON/OFF-команда дає один імпульс 500 мс лише за відмінності підтвердженого стану; примусове вимкнення утримує PWR_SW 5 секунд лише за підтвердженого ON.\n- Retained, duplicate, прострочені команди й команди попередньої MQTT-сесії відхиляються. Втрата зв'язку не повторює натискання. Відпускання PWR_SW виконує незалежний таймер.\n- Виправлено відновлення MQTT availability після частково невдалої публікації.\n\n## Налаштування\n\nВикористовуйте з [FanARGB Light Windows 1.0.9](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Software/releases/tag/light-windows-v1.0.9). Для MQTT живлення призначте PWR_SW і PWR_LED, застосуйте GPIO та виберіть рівень high/low, що відповідає увімкненому ПК. Невизначений стан не дозволяє автоматичне натискання. Стан показує сигнал індикатора живлення, а не готовність ОС.\n\n[Протокол присутності ПК](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/light/docs/ESP32C6_LIGHT_PC_PRESENCE.md) · [MQTT і налаштування PWR_LED](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/light/docs/ESP32C6_LIGHT_PC_MQTT.md).\n\n## Збірка та перевірка\n\n- Плата: Waveshare ESP32-C6 Zero; транспорт: **UART**; лічильник випуску: **20**.\n- [Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/394bd74c8d3ca86415041d38ea31283b129cf3bd) та [успішна збірка CDC/UART](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48096333505).\n- Пройшли тести таймера, збереження сцен/NVS, USB/LAN, GPIO, MQTT, помилок сховища, старих сесій і відновлення зв'язку. Спільні desktop/firmware сценарії перевірені з production-кодом і mock hardware. Повний native regression suite також пройшов.\n- Окремо перевірено API/ZIP/BIN/JSON SHA-256, точний вихідний коміт, внутрішню структуру ESP image, плату, транспорт і номер випуску. Фізична плата та материнська плата в цій перевірці не випробовувалися.\n\n## Файли\n\n`FanARGBLight-Waveshare-C6-Zero-UART-app.bin` і відповідний JSON. Це **app-only** образ для оновлення наявного контролера; вибирайте відповідний транспорт **UART**. Образ не є повним дампом для відновлення порожньої флешпам'яті.\n",
-    "make_latest": "false",
     "metadata": {
-      "schema": 1,
-      "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
-      "tag": "light-waveshare-c6-zero-r20",
-      "component": "uart",
-      "version": "20",
-      "commit": "394bd74c8d3ca86415041d38ea31283b129cf3bd",
-      "file": "FanARGBLight-Waveshare-C6-Zero-UART-app.bin",
-      "size": 1277696,
-      "sha256": "6be7a1899bf8aa3079b7251295cedaa09fe8f366896cd2150a001ce15f363d52",
       "board": "WAVESHARE_ESP32_C6_ZERO",
-      "transport": "uart",
-      "elf": "6001d9beb0bfd6c350f5c0e042377055c3fed48053600322579a1a3c493aa9c5",
+      "commit": "bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496",
+      "component": "uart",
+      "elf": "10333e1672cfb461c2703d4e125601b87072fb75ed7c18c1b37b2f46dbf7eeb5",
+      "file": "FanARGBLight-Waveshare-C6-Zero-UART-app.bin",
+      "image": "app-only",
       "pin_map": "ffffffffffffffff",
+      "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
+      "schema": 1,
+      "sha256": "0632fbcf675b54078c7fae3347e7b80bcf4a08915c07eba2201a72f80f13fc56",
       "signature": "",
-      "image": "app-only"
+      "size": 1296608,
+      "tag": "light-waveshare-c6-zero-r22",
+      "transport": "uart",
+      "version": "22"
     },
-    "metadata_sha256": "ad1c84f1abf60adccfe30bdcf93886e4c69966808bcdf36839f5db1ccc7ef891"
+    "metadata_sha256": "34a97014b9e52c460dcbc10a99f6d44a3493813e977a5fa19049e654e4fb1f4d",
+    "artifact": {
+      "id": 16221776347,
+      "name": "FanARGBLight-C6-UART-keyless",
+      "archive_sha256": "6a1626b3e4249d5aeb326947ae57a21ac2f6714b8988ff1800386210298f11aa"
+    },
+    "tag": "light-waveshare-c6-zero-r22",
+    "title": "FanARGB Light C6 Zero UART r22",
+    "make_latest": "false",
+    "notes": "## Нові функції\n\n- Після завершення зовнішнього RGB-потоку контролер відновлює попередню рідну сцену, яскравість і належність до групи. Явний OFF зберігається; інші активні потоки не перериваються.\n- Повне LAN-керування після початкового USB-сполучення: сцени, групи, профілі, геометрія, GPIO, живлення ПК, Wi-Fi/MQTT, датчики, аудіо, RGB та OTA. Керування використовує автентифіковані AES-GCM сесії; повторені або прострочені команди відхиляються.\n- Розширено MQTT/Home Assistant: 30 рідних ефектів, групи, швидкість, напрямок, кольори, запуск після завантаження, кількість і порядок LED, поділ кільця/центру, загальний вимикач, бюджет струму та політика присутності ПК. Стани надходять із контролера.\n- Додано фізичну XYZ-геометрію вентиляторів і стрічок та 8 просторових схем. Геометрія зберігається окремо від старого формату компонування.\n- Налаштовуваний тайм-аут ПК 5–600 секунд, автономний запуск або очікування ПК, реакція на події ОС та відновлення сцени. Виправлено скасування тимчасової калібрувальної підсвітки при простроченому зв'язку перед пробудженням.\n\n## Використання\n\nДля нового інтерфейсу налаштувань використовуйте [FanARGB Light Windows 1.0.11](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Software/releases/tag/light-windows-v1.0.11). Початкове налаштування Wi-Fi та створення або заміна ключа сполучення виконуються через USB. Після сполучення звичайна робота й підтверджене оновлення доступні через LAN.\n\nШифрування стосується керування LAN; DDP-пікселі та MQTT використовують звичайний нешифрований транспорт. Спостережені події ОС та фізичний стан PWR_LED залишаються окремими джерелами.\n\n[LAN](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496/docs/ESP32C6_LIGHT_LAN.md) · [MQTT](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496/docs/ESP32C6_LIGHT_MQTT_SETTINGS.md) · [XYZ](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496/docs/ESP32C6_LIGHT_SPATIAL3D.md) · [Присутність ПК](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496/docs/ESP32C6_LIGHT_PC_PRESENCE.md).\n\n## Перевірки\n\n- [Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/bf2a21f3b4c6b778ecb4b141f2b66b2deb9fe496).\n- [C6 CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48167913333): успішні CDC/UART збірки та перевірки LANSEC/OTA з реальним mbedTLS.\n- [Загальна firmware CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48167913432): native/Python/browser перевірки, N16R8 і LC25 збірки та пакування.\n- Незалежно звірено API/ZIP/BIN/JSON SHA-256, точний source commit, структуру ESP image, checksum, плату Waveshare, транспорт, ELF, лічильник випуску та обмеження OTA-розділу.\n- Фізичну плату, материнську плату та реальне радіоз'єднання в цих перевірках не використовували.\n\n## Файли та сумісність\n\nПлата: **Waveshare ESP32-C6-Zero**; транспорт: **UART**; лічильник випуску: **22**.\n\n`FanARGBLight-Waveshare-C6-Zero-UART-app.bin` — app-only образ, 1,296,608 байтів; відповідний JSON містить вихідний коміт, ELF, розмір і SHA-256. Обидва OTA-розділи збережені: `0x10000` і `0x150000`, кожний по `0x140000` байтів. Це образ для оновлення наявної прошивки, а не повний дамп порожньої flash. Вибирайте транспорт, який відповідає вашому підключенню.\n"
   }
 ]
