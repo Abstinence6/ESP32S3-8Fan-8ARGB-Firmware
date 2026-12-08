@@ -16,7 +16,7 @@ public:
     enum class Mode : uint8_t { Off, Solid, Rainbow, External, Effect, Reactive, Audio };
     bool begin();
     bool setSolid(uint8_t channel, uint8_t red, uint8_t green, uint8_t blue);
-    bool setOff(uint8_t channel);
+    bool setOff(uint8_t channel, bool remember = true);
     // Master blackout is an output gate, not an effect or group mutation.
     void setLightingEnabled(bool enabled);
     bool lightingEnabled() const {return lightingEnabled_;}
@@ -83,6 +83,9 @@ public:
     uint8_t getBrightness(uint8_t channel) const;
     uint8_t getStoredBrightness(uint8_t channel) const;
     void update(uint32_t nowMs);
+#ifdef FANARGB_LIGHT_C6
+    bool flushLastLighting(); // also called before an intentional controller restart
+#endif
     // Temporary, non-persistent identification overlay. Never changes mode.
     bool identify(uint8_t channel, uint32_t nowMs);
     void cancelIdentification(uint8_t channel);
@@ -151,6 +154,29 @@ private:
         uint8_t boot=0;
         uint32_t crc=0;
     };
+#ifdef FANARGB_LIGHT_C6
+    // Separate automatic record: manual scene drafts and their BOOT flags remain intact.
+    struct LastLighting {
+        uint32_t magic = 0;
+        Mode modes[board::kChannelCount] = {};
+        uint8_t owners[board::kChannelCount] = {};
+        uint8_t brightness[board::kChannelCount] = {};
+        Rgb colors[board::kChannelCount] = {};
+        argbeffects::Scene effects[board::kChannelCount] = {};
+        argbeffects::Group groups[board::kChannelCount] = {};
+        argbreaction::Config reactive[board::kChannelCount] = {};
+        argbaudio::Config audio[board::kChannelCount] = {};
+        uint32_t crc = 0;
+    };
+    static uint32_t lastChecksum(const LastLighting&);
+    bool restoreLastLighting();
+    void rememberChannel(uint8_t ch);
+    void rememberGroup(uint8_t slot);
+    void scheduleLastLighting();
+    LastLighting lastLighting_{};
+    bool restoringLast_ = true, lastDirty_ = false, lastStored_ = false;
+    uint32_t lastChangeAt_ = 0;
+#endif
     static uint32_t groupChecksum(const GroupStore&);
     static uint32_t legacyGroupChecksum(const LegacyGroupStore&);
     void detachGroup(uint8_t ch) {

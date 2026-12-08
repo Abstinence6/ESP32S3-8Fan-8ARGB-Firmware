@@ -1,7 +1,7 @@
 name: FanARGB Light C6 keyless build
 on:
   push:
-    branches: [light]
+    branches: [light, 'chatgpt/light-status-autosave']
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,6 +40,7 @@ jobs:
           test "$(git -C software rev-parse HEAD)" = 7871fbd4bc157e1a567e4acf7853f7457ef39cd8
           python -m pip install platformio==6.1.18 -r software/pc_app/light/requirements.txt
           (cd firmware && python -m unittest discover -s test/python -p 'test_light_c6_runtime_pins.py' -v)
+          (cd firmware && python -m unittest discover -s test/python -p 'test_light_c6_effects.py' -v)
           (cd firmware && pio run -e "$ENVIRONMENT")
           mkdir -p release-assets
           (cd software && python -m scripts.package_light_release firmware-unsigned "../firmware/.pio/build/$ENVIRONMENT/firmware.bin" "$GITHUB_SHA" ../release-assets)

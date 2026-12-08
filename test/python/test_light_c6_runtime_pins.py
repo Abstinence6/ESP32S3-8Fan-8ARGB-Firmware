@@ -36,7 +36,7 @@ class LightC6RuntimePinsTest(unittest.TestCase):
                     'src/ArgbController.cpp', 'src/Light/C6Network.cpp', 'src/Light/C6Ota.cpp',
                     'src/Light/C6PinConfig.cpp', '-o', out,
                 ], cwd=ROOT, check=True, timeout=45)
-                scenarios = ('status-led', 'status-patterns', 'status-failures', 'status-argb-readback', 'strip-rmt')
+                scenarios = ('status-gpio', 'status-led', 'status-patterns', 'status-failures', 'status-argb-readback', 'strip-rmt')
                 if cdc:
                     scenarios += ('default-map', 'persisted-override', 'disabled', 'version', 'duplicate', 'reserved',
                                   'crc', 'truncated', 'type', 'unavailable', 'lookup-error', 'read-error',

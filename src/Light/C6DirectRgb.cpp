@@ -71,7 +71,7 @@ uint32_t boundIp, boundMask, lastBind;
 bool retry;
 
 void release(ArgbController& leds, uint8_t ch) {
-    if (leases[ch].owned() && leds.getMode(ch) == ArgbController::Mode::External) leds.setOff(ch);
+    if (leases[ch].owned() && leds.getMode(ch) == ArgbController::Mode::External) leds.setOff(ch, false);
     leases[ch].clear();
 }
 void closeSockets() {

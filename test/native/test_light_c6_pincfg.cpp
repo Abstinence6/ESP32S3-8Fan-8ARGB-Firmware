@@ -271,6 +271,25 @@ int main(int argc, char** argv) {
 #endif
         return 0;
     }
+    if (argc == 2 && std::string(argv[1]) == "status-gpio") {
+        setup();
+        const auto before = request("PINCFG ALL?");
+        assert(before.find("STATUS_CONFIGURED=8 STATUS_EFFECTIVE=8") != std::string::npos);
+        assert(request("PINCFG SETALL 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 0") == "ERR PINCFG reserved or duplicate GPIO\n");
+        assert(request("PINCFG SETALL -1 -1 -1 -1 -1 -1 -1 -1 18 -1 18") == "ERR PINCFG reserved or duplicate GPIO\n");
+        assert(request("PINCFG SETALL -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 23") == "OK PINCFG_SAVED\n");
+        assert(request("PINCFG ALL?").find("STATUS_CONFIGURED=23 STATUS_EFFECTIVE=8") != std::string::npos);
+        setup();
+        assert(request("PINCFG ALL?").find("STATUS_CONFIGURED=23 STATUS_EFFECTIVE=23") != std::string::npos);
+        assert(request("STATUSLED?").find("STATUS_LED GPIO=23 TX=") == 0);
+        assert(request("PINCFG SET 23 -1 -1 -1 -1 -1 -1 -1") == "ERR PINCFG reserved or duplicate GPIO\n");
+        assert(request("PINCFG SETALL 23 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1") == "ERR PINCFG live GPIO conflict\n");
+        assert(request("PINCFG SETALL -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1") == "OK PINCFG_SAVED\n");
+        setup();
+        assert(request("STATUSLED?").find("STATUS_LED GPIO=-1 TX=DISABLED") == 0);
+        assert(request("PINCFG SET 23 -1 -1 -1 -1 -1 -1 -1") == "OK PINCFG_SAVED\n");
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "status-led") {
         unsigned statusFrames = 0;
         Adafruit_NeoPixel::observeShow([&](uint16_t pin) {

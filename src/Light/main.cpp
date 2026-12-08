@@ -167,7 +167,7 @@ void resetRgbSession(bool enabled) {
     rgbSession = enabled;
     c6lighting::clearInputs(leds_);
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
-        if (leds_.getMode(ch) == ArgbController::Mode::External && !lightnet::ownsDirectRgb(ch)) leds_.setOff(ch);
+        if (leds_.getMode(ch) == ArgbController::Mode::External && !lightnet::ownsDirectRgb(ch)) leds_.setOff(ch, false);
 }
 
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -217,6 +217,7 @@ void handleLine(char* line) {
     if (!strcmp(command, "PC")) { lightpins::powerConsole(save, serial_); return; }
     if (!strcmp(command, "PINCFG?") || !strcmp(command, "PINCFG")) {
         if (lightpins::console(command, save, serial_)) {
+            leds_.flushLastLighting();
             pinRebootAt = millis();
             pinRebootPending = true;
             lightnet::suspend(leds_);
@@ -257,7 +258,7 @@ void handleLine(char* line) {
         serial_.print(lightpins::kDsPin != -1 ? 1 : 0);
         serial_.print(F(" SENSORS=")); serial_.print(probes.count());
 #else
-        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1"));
+        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
         serial_.print(F(" STATUS_LED=1 STATUS_GPIO=1"));
 #endif

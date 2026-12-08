@@ -28,6 +28,10 @@ constexpr uint32_t kReactiveMagic = 0x52584631UL; // RXF1
 constexpr uint32_t kAudioMagic = 0x41554431UL; // AUD1
 constexpr uint32_t kLegacyGroupMagic=0x47525031UL;
 constexpr uint32_t kGroupMagic=0x47525032UL;
+#ifdef FANARGB_LIGHT_C6
+constexpr uint32_t kLastMagic = 0x4c465831UL; // LFX1
+constexpr uint32_t kLastSaveDelayMs = 500;
+#endif
 }
 
 uint32_t ArgbController::checksum(const Config& config) {
@@ -85,6 +89,12 @@ bool ArgbController::readGeometry(Config& config) {
 }
 bool ArgbController::begin() {
     lightingEnabled_=true;pcStandby_=false;
+#ifdef FANARGB_LIGHT_C6
+    restoringLast_ = true;
+    lastDirty_ = lastStored_ = false;
+    lastLighting_ = LastLighting{};
+    memset(groupOwner_, 0, sizeof(groupOwner_));
+#endif
     if (!storage_.begin(kArgbNamespace, false)) return false;
     Config config = {};
     const bool valid = readGeometry(config);
@@ -234,9 +244,144 @@ bool ArgbController::begin() {
             if(saved.boot&(1U<<i)) setGroup(i+1,groups_[i]);
         }
     }
+#ifdef FANARGB_LIGHT_C6
+    if (!restoreLastLighting()) {
+        lastLighting_.magic = kLastMagic;
+        // Seed the in-memory baseline from legacy manual boot state, without writing flash.
+        restoringLast_ = false;
+        for (uint8_t slot = 1; slot <= board::kChannelCount; ++slot)
+            if (groupActiveMask(slot)) rememberGroup(slot);
+        for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) rememberChannel(ch);
+        lastDirty_ = false;
+    }
+    restoringLast_ = false;
+#endif
     previousFrameMs_ = millis();
     return true;
 }
+#ifdef FANARGB_LIGHT_C6
+uint32_t ArgbController::lastChecksum(const LastLighting& record) {
+    uint32_t hash = 2166136261UL;
+    const auto* bytes = reinterpret_cast<const uint8_t*>(&record);
+    for (size_t i = 0; i < offsetof(LastLighting, crc); ++i) {
+        hash ^= bytes[i]; hash *= 16777619UL;
+    }
+    return hash;
+}
+void ArgbController::scheduleLastLighting() {
+    lastDirty_ = true;
+    lastChangeAt_ = millis();
+}
+void ArgbController::rememberChannel(uint8_t ch) {
+    if (restoringLast_ || ch >= board::kChannelCount || modes_[ch] == Mode::External) return;
+    const uint32_t before = lastChecksum(lastLighting_);
+    auto& last = lastLighting_;
+    last.modes[ch] = modes_[ch];
+    last.owners[ch] = groupOwner_[ch];
+    last.brightness[ch] = brightness_[ch];
+    switch (modes_[ch]) {
+    case Mode::Solid: last.colors[ch] = colors_[ch]; break;
+    case Mode::Effect: if (!groupOwner_[ch]) last.effects[ch] = effects_[ch]; break;
+    case Mode::Reactive: last.reactive[ch] = reactive_[ch]; break;
+    case Mode::Audio: last.audio[ch] = audio_[ch]; break;
+    default: break;
+    }
+    if (lastChecksum(last) != before) scheduleLastLighting();
+}
+void ArgbController::rememberGroup(uint8_t slot) {
+    if (restoringLast_) return;
+    auto& saved = lastLighting_.groups[slot-1];
+    if (memcmp(&saved, &groups_[slot-1], sizeof(saved)) != 0) {
+        saved = groups_[slot-1];
+        scheduleLastLighting();
+    }
+    // A new group replaces the previous membership, even if an external stream
+    // temporarily detached a zone from the old runtime group.
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (groupOwner_[ch] == slot) rememberChannel(ch);
+        else if (lastLighting_.owners[ch] == slot) {
+            lastLighting_.owners[ch] = 0;
+            lastLighting_.modes[ch] = Mode::Off;
+            scheduleLastLighting();
+        }
+    }
+}
+bool ArgbController::flushLastLighting() {
+    if (!lastDirty_ || restoringLast_) return true;
+    const uint32_t crc = lastChecksum(lastLighting_);
+    if (lastStored_ && lastLighting_.crc == crc) {
+        lastDirty_ = false; return true;
+    }
+    lastLighting_.crc = crc;
+    if (storage_.putBytes("last-lighting", &lastLighting_, sizeof(lastLighting_)) != sizeof(lastLighting_)) {
+        // A failed commit is not considered saved. Retry after the debounce interval.
+        lastStored_ = false;
+        lastChangeAt_ = millis();
+        return false;
+    }
+    lastStored_ = true;
+    lastDirty_ = false;
+    return true;
+}
+bool ArgbController::restoreLastLighting() {
+    LastLighting saved{};
+    if (storage_.getBytesLength("last-lighting") != sizeof(saved) ||
+        storage_.getBytes("last-lighting", &saved, sizeof(saved)) != sizeof(saved) ||
+        saved.magic != kLastMagic || saved.crc != lastChecksum(saved)) return false;
+    // Validate the entire snapshot before changing any outputs.
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        const auto mode = saved.modes[ch];
+        const uint8_t owner = saved.owners[ch];
+        if (mode > Mode::Audio || mode == Mode::External ||
+            owner > board::kChannelCount || (owner && mode != Mode::Effect)) return false;
+        if (owner) {
+            const auto& group = saved.groups[owner-1];
+            if (!argbeffects::validGroup(group)) return false;
+            bool member = false;
+            for (uint8_t i = 0; i < group.count; ++i) member |= group.channels[i] == ch + 1;
+            if (!member) return false;
+        } else if ((mode == Mode::Effect && !argbeffects::valid(saved.effects[ch])) ||
+                   (mode == Mode::Reactive && !argbreaction::valid(saved.reactive[ch])) ||
+                   (mode == Mode::Audio && !argbaudio::valid(saved.audio[ch]))) return false;
+    }
+    // Automatic state wins over old manual BOOT flags, but does not overwrite them.
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (pinmap::argbEnabled(ch)) setOff(ch, false);
+    for (uint8_t slot = 1; slot <= board::kChannelCount; ++slot) {
+        auto group = saved.groups[slot-1];
+        if (!argbeffects::validGroup(group)) continue;
+        uint8_t count = 0, mask = 0;
+        for (uint8_t i = 0; i < group.count; ++i) {
+            const uint8_t ch = group.channels[i]-1;
+            if (saved.owners[ch] == slot && pinmap::argbEnabled(ch)) {
+                group.channels[count++] = ch+1;
+                mask |= 1U << ch;
+            }
+        }
+        group.count = count;
+        group.reverseMask &= mask;
+        if (count) setGroup(slot, group);
+    }
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        if (!pinmap::argbEnabled(ch) || saved.owners[ch]) continue;
+        switch (saved.modes[ch]) {
+        case Mode::Solid: setSolid(ch, saved.colors[ch].r, saved.colors[ch].g, saved.colors[ch].b); break;
+        case Mode::Rainbow: setRainbow(ch); break;
+        case Mode::Effect: setEffect(ch, saved.effects[ch]); break;
+        case Mode::Reactive: setReactive(ch, saved.reactive[ch]); break;
+        case Mode::Audio: setAudio(ch, saved.audio[ch]); break;
+        default: break;
+        }
+        if (saved.modes[ch] != Mode::Off) {
+            brightness_[ch] = saved.brightness[ch];
+            markDirty(ch);
+        }
+    }
+    lastLighting_ = saved;
+    lastStored_ = true;
+    return true;
+}
+#endif
 uint32_t ArgbController::groupChecksum(const GroupStore& record) {
     uint32_t hash=2166136261UL;
     const auto* p=reinterpret_cast<const uint8_t*>(&record);
@@ -292,6 +437,9 @@ bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uin
     }
     groups_[slot-1]=g;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) if(groupOwner_[ch]==slot) drawGroup(ch,now);
+#ifdef FANARGB_LIGHT_C6
+    rememberGroup(slot);
+#endif
     return true;
 }
 bool ArgbController::stopGroup(uint8_t slot) {
@@ -300,6 +448,15 @@ bool ArgbController::stopGroup(uint8_t slot) {
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) if(groupOwner_[ch]==slot) {
         fadeDuration_[ch]=0;setOff(ch);
     }
+#ifdef FANARGB_LIGHT_C6
+    // Also forget group members currently owned by a temporary external stream.
+    if (!restoringLast_) for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
+        if (lastLighting_.owners[ch] == slot) {
+            lastLighting_.owners[ch] = 0;
+            lastLighting_.modes[ch] = Mode::Off;
+            scheduleLastLighting();
+        }
+#endif
     return true;
 }
 bool ArgbController::saveGroup(uint8_t slot,bool boot) {
@@ -646,9 +803,15 @@ bool ArgbController::setSolid(uint8_t ch, uint8_t r, uint8_t g, uint8_t b) {
     modes_[ch] = Mode::Solid;
     colors_[ch].r = r; colors_[ch].g = g; colors_[ch].b = b;
     drawSolid(ch);
+#ifdef FANARGB_LIGHT_C6
+    rememberChannel(ch);
+#endif
     return true;
 }
-bool ArgbController::setOff(uint8_t ch) {
+bool ArgbController::setOff(uint8_t ch, bool remember) {
+#ifndef FANARGB_LIGHT_C6
+    (void)remember;
+#endif
     if (!pinmap::argbEnabled(ch)) return false;
     if (modes_[ch] == Mode::External || modes_[ch] == Mode::Effect ||
         modes_[ch] == Mode::Reactive || modes_[ch] == Mode::Audio)
@@ -657,6 +820,9 @@ bool ArgbController::setOff(uint8_t ch) {
     modes_[ch] = Mode::Off;
     memset(frame_[ch], 0, sizeof(frame_[ch]));
     markDirty(ch);
+#ifdef FANARGB_LIGHT_C6
+    if (remember) rememberChannel(ch);
+#endif
     // LED output deferred to update() so fan control/serial input get priority.
     return true;
 }
@@ -667,6 +833,9 @@ bool ArgbController::setRainbow(uint8_t ch) {
         brightness_[ch] = savedBrightness_[ch];
     detachGroup(ch);
     modes_[ch] = Mode::Rainbow;
+#ifdef FANARGB_LIGHT_C6
+    rememberChannel(ch);
+#endif
     return true;
 }
 bool ArgbController::setEffect(uint8_t ch, const argbeffects::Scene& config) {
@@ -677,6 +846,9 @@ bool ArgbController::setEffect(uint8_t ch, const argbeffects::Scene& config) {
     brightness_[ch] = config.brightness;
     argbeffects::render(config, strips_[ch].numPixels(), millis(), frame_[ch]);
     markDirty(ch);
+#ifdef FANARGB_LIGHT_C6
+    rememberChannel(ch);
+#endif
     return true;
 }
 bool ArgbController::startEffect(uint8_t ch) {
@@ -731,6 +903,9 @@ bool ArgbController::setAudio(uint8_t ch, const argbaudio::Config& cfg) {
     modes_[ch]=Mode::Audio;
     brightness_[ch]=cfg.brightness;
     drawAudio(ch,millis());
+#ifdef FANARGB_LIGHT_C6
+    rememberChannel(ch);
+#endif
     return true;
 }
 bool ArgbController::startAudio(uint8_t ch) {
@@ -823,6 +998,9 @@ bool ArgbController::setReactive(uint8_t ch, const argbreaction::Config& cfg) {
     modes_[ch] = Mode::Reactive;
     brightness_[ch] = cfg.scene.brightness;
     drawReactive(ch, millis());
+#ifdef FANARGB_LIGHT_C6
+    rememberChannel(ch);
+#endif
     return true;
 }
 bool ArgbController::startReactive(uint8_t ch) {
@@ -981,7 +1159,11 @@ bool ArgbController::setRuntimeBrightness(uint8_t ch,uint8_t value) {
     if(!pinmap::argbEnabled(ch)||groupOwner_[ch])return false;
     if(modes_[ch]==Mode::External||modes_[ch]==Mode::Reactive||modes_[ch]==Mode::Audio)return false;
     if(modes_[ch]==Mode::Effect)effects_[ch].brightness=value;
-    brightness_[ch]=value;markDirty(ch);return true;
+    brightness_[ch]=value;markDirty(ch);
+#ifdef FANARGB_LIGHT_C6
+    if (modes_[ch] != Mode::Off) rememberChannel(ch);
+#endif
+    return true;
 }
 bool ArgbController::setBrightness(uint8_t ch, uint8_t value) {
     if (!pinmap::argbEnabled(ch)) return false;
@@ -1001,6 +1183,9 @@ bool ArgbController::setBrightness(uint8_t ch, uint8_t value) {
     }
     brightness_[ch] = value;
     markDirty(ch);
+#ifdef FANARGB_LIGHT_C6
+    if (modes_[ch] != Mode::Off && !groupOwner_[ch]) rememberChannel(ch);
+#endif
     // LED output deferred to update() so fan control/serial input get priority.
     return true;
 }
@@ -1010,6 +1195,9 @@ uint8_t ArgbController::getStoredBrightness(uint8_t ch) const {
     return ch < board::kChannelCount ? savedBrightness_[ch] : 0;
 }
 void ArgbController::update(uint32_t nowMs) {
+#ifdef FANARGB_LIGHT_C6
+    if (lastDirty_ && nowMs - lastChangeAt_ >= kLastSaveDelayMs) flushLastLighting();
+#endif
     if (identifyChannel_ < board::kChannelCount) {
         const uint8_t ch = identifyChannel_;
         const uint32_t elapsed = nowMs - identifyStartMs_;
@@ -1038,7 +1226,7 @@ void ArgbController::update(uint32_t nowMs) {
     // those handlers can monopolize the USB/TACH control loop.
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch)
         if (modes_[ch] == Mode::External && nowMs - lastExternalFrameMs_[ch] > kExternalTimeoutMs)
-            setOff(ch);
+            setOff(ch, false);
     if (nowMs - previousFrameMs_ >= board::kArgbFrameMs) {
         previousFrameMs_ = nowMs;
         for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {

@@ -177,6 +177,31 @@ int main() {
         assert(boot.getMode(1) == ArgbController::Mode::Audio);
         assert(!boot.audioFresh(millis()));
     }
+    // The last applied scene is independent of the manual SAVE and BOOT flags.
+    assert(send("FX SET 3 4 1 2 3 4 5 6 7 99 0") == "OK FX\n");
+    mock::currentMs += 600;
+    loop();
+    {
+        ArgbController boot;
+        const auto writes = Preferences::writeCount();
+        assert(boot.begin());
+        assert(boot.getMode(2) == ArgbController::Mode::Effect);
+        assert(boot.effect(2).pattern == 4 && boot.effect(2).primary[0] == 1);
+        assert(boot.getBrightness(2) == 99 && !boot.effectBoot(2));
+        assert(Preferences::writeCount() == writes);
+        const uint8_t rgb[] = {1, 2, 3};
+        assert(boot.setPixels(2, rgb, 1));
+        boot.update(millis() + 4000);
+        assert(Preferences::writeCount() == writes);
+    }
+    assert(send("OFF 3") == "OK\n");
+    mock::currentMs += 600;
+    loop();
+    {
+        ArgbController boot;
+        assert(boot.begin());
+        assert(boot.getMode(2) == ArgbController::Mode::Off);
+    }
     assert(send("FAN 2 1") == "ERR unknown Light command\n");
     assert(send("PUMP 1 255") == "ERR unknown Light command\n");
     assert(mock::gpioEvents.empty() && mock::pwmSetupCalls == 0);
