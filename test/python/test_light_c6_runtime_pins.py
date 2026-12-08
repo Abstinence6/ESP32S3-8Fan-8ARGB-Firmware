@@ -65,7 +65,7 @@ class LightC6RuntimePinsTest(unittest.TestCase):
                     'src/Light/C6Network.cpp', 'src/Light/C6Ota.cpp', 'src/Light/C6PinConfig.cpp',
                     '-o', out,
                 ], cwd=ROOT, check=True, timeout=45)
-                for args in ([], ['unavailable'], ['lighting-unavailable'], ['version'],
+                for args in ([], ['console-sync'], ['unavailable'], ['lighting-unavailable'], ['version'],
                              ['duplicate'], ['reserved'], ['crc'], ['truncated'], ['disabled'], ['pc-roles']):
                     with self.subTest(cdc=cdc, scenario=args or 'save and reboot'):
                         subprocess.run([out, *args], cwd=folder, check=True, timeout=5)

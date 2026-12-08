@@ -33,6 +33,13 @@ static std::string status(const std::string& state, bool pending, const std::str
 int main(int argc, char** argv) {
     constexpr const char* empty = "-1,-1,-1,-1,-1,-1,-1,-1";
     constexpr const char* mapped = "0,23,-1,-1,-1,-1,-1,-1";
+    if (argc == 2 && std::string(argv[1]) == "console-sync") {
+        setup();
+        assert(request("CONSOLE_SYNC 0123456789abcdef") == "CONSOLE_SYNC 0123456789abcdef\n");
+        assert(request("CONSOLE_SYNC 0123456789abcdeg") == "ERR arguments\n");
+        assert(request("CONSOLE_SYNC 0123456789abcdef extra") == "ERR arguments\n");
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "pc-roles") {
         constexpr const char* legacy = "0,1,2,3,19,20,21,22";
         setup();

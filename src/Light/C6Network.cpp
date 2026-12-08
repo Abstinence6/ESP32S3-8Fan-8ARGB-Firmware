@@ -1,4 +1,5 @@
 #include "C6Network.h"
+#include "ReceiverSettings.h"
 #include "Arduino.h"
 #include "Preferences.h"
 #include "ConfigWire.h"
@@ -28,6 +29,11 @@ struct Settings {
 Settings settings;
 Preferences nvs;
 bool ready;
+#ifdef ARDUINO_ARCH_ESP32
+bool saveReceiver(const char* key, bool enabled) {
+    return receiver_settings::save(nvs, ready, key, enabled);
+}
+#endif
 char base[40] = "fanargb-c6-000000000000";
 #ifdef ARDUINO_ARCH_ESP32
 LightMqtt mqtt;
@@ -40,8 +46,6 @@ ArgbController* outputs;
 std::atomic<uint32_t> lostLink{0};
 uint32_t seenLink;
 void stopWifi() {
-    lanEnabled = false;
-    rgbEnabled = false;
     if (outputs) suspend(*outputs);
     lightota::disarm();
     if (!wifiStarted) return;
@@ -116,6 +120,10 @@ void begin() {
         (!stored.mqtt || stored.host[0])) settings = stored;
     lightota::setTrust(settings.publisher);
 #ifdef ARDUINO_ARCH_ESP32
+    // Missing or malformed settings are fail-closed. These flags are only
+    // changed by the explicit USB receiver commands.
+    lanEnabled = receiver_settings::load(nvs, ready, "lan-rx");
+    rgbEnabled = receiver_settings::load(nvs, ready, "rgb-rx");
     uint8_t mac[6];
     if (esp_read_mac(mac, ESP_MAC_WIFI_STA) == ESP_OK) {
         snprintf(base, sizeof(base), "fanargb-c6-%02x%02x%02x%02x%02x%02x", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
@@ -166,7 +174,7 @@ void poll(ArgbController& leds) {
         seenLink = epoch;
         suspend(leds);
     }
-    const bool available = stationReady() && !lightota::busy();
+    const bool available = stationReady() && lightlan::trustedAddress(WiFi.localIP()) && !lightota::busy();
     if (rgbEnabled && available) lightrgb::poll(leds, now, WiFi.localIP(), WiFi.subnetMask());
     else lightrgb::stop(leds);
     if (lanEnabled && available) lightlan::poll(leds, deviceId, now, WiFi.localIP(), WiFi.subnetMask());
@@ -202,9 +210,19 @@ void usbFrameAccepted(uint8_t ch) {
 
 bool console(const char* command, char*& arguments, Stream& out) {
 #ifdef ARDUINO_ARCH_ESP32
+    if (!strcmp(command, "RXSTORE?")) {
+        if (strtok_r(nullptr, " \t", &arguments)) { out.println(F("ERR RXSTORE arguments")); return true; }
+        const uint8_t lan = ready ? nvs.getUChar("lan-rx", 0) : 0xff;
+        const uint8_t rgb = ready ? nvs.getUChar("rgb-rx", 0) : 0xff;
+        if (lan > 1 || rgb > 1) { out.println(F("ERR RXSTORE NVS")); return true; }
+        out.print(F("RXSTORE LAN=")); out.print(lan); out.print(F(" RGB=")); out.println(rgb);
+        return true;
+    }
     const bool rgbQuery = !strcmp(command, "RGBNET?");
     if (rgbQuery || !strcmp(command, "RGBNET")) {
         const char* op = strtok_r(nullptr, " \t", &arguments);
+        const bool persistent = op && !strcmp(op, "PERSIST");
+        if (persistent) op = strtok_r(nullptr, " \t", &arguments);
         if (rgbQuery && !op) {
             out.print(F("RGBNET ENABLED=")); out.print(rgbEnabled ? 1 : 0);
             out.print(F(" LISTENING=")); out.print(lightrgb::listening() ? 1 : 0);
@@ -213,6 +231,7 @@ bool console(const char* command, char*& arguments, Stream& out) {
                    !strtok_r(nullptr, " \t", &arguments)) {
             if (!strcmp(op, "ON") && (!stationReady() || !lightlan::trustedAddress(WiFi.localIP()) || lightota::busy()))
                 out.println(F("ERR RGBNET not ready"));
+            else if (persistent && !saveReceiver("rgb-rx", !strcmp(op, "ON"))) out.println(F("ERR RGBNET NVS"));
             else {
                 rgbEnabled = !strcmp(op, "ON");
                 if (!rgbEnabled && outputs) lightrgb::stop(*outputs);
@@ -224,6 +243,8 @@ bool console(const char* command, char*& arguments, Stream& out) {
     const bool lanQuery = !strcmp(command, "LAN?");
     if (lanQuery || !strcmp(command, "LAN")) {
         const char* op = strtok_r(nullptr, " \t", &arguments);
+        const bool persistent = op && !strcmp(op, "PERSIST");
+        if (persistent) op = strtok_r(nullptr, " \t", &arguments);
         if (lanQuery && !op) {
             lightlan::status(out, deviceId[0], lanEnabled, connected() ? WiFi.localIP().toString().c_str() : "-");
         } else if (!lanQuery && op && (!strcmp(op, "ON") || !strcmp(op, "OFF")) &&
@@ -231,6 +252,7 @@ bool console(const char* command, char*& arguments, Stream& out) {
             if (!strcmp(op, "ON") && (!deviceId[0] || !stationReady() ||
                                       !lightlan::trustedAddress(WiFi.localIP()) || lightota::busy()))
                 out.println(F("ERR LAN not ready"));
+            else if (persistent && !saveReceiver("lan-rx", !strcmp(op, "ON"))) out.println(F("ERR LAN NVS"));
             else {
                 lanEnabled = !strcmp(op, "ON");
                 if (!lanEnabled) lightlan::suspend();

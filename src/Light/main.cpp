@@ -204,6 +204,16 @@ void handleLine(char* line) {
     auto unavailable = []() { serial_.println(F("ERR ARGB unavailable channel or NVS")); };
 
 #ifdef FANARGB_LIGHT_C6
+    // A unique read-only boundary for the PC's exclusive USB console.
+    // Unlike PING, this does not reset an RGB session or touch outputs.
+    if (!strcmp(command, "CONSOLE_SYNC")) {
+        const char* token = next();
+        if (!token || strlen(token) != 16 || !noMore()) return error();
+        for (const char* p = token; *p; ++p)
+            if (!(*p >= '0' && *p <= '9') && !(*p >= 'a' && *p <= 'f')) return error();
+        serial_.print(F("CONSOLE_SYNC ")); serial_.println(token);
+        return;
+    }
     if (!strcmp(command, "PC")) { lightpins::powerConsole(save, serial_); return; }
     if (!strcmp(command, "PINCFG?") || !strcmp(command, "PINCFG")) {
         if (lightpins::console(command, save, serial_)) {
@@ -247,7 +257,7 @@ void handleLine(char* line) {
         serial_.print(lightpins::kDsPin != -1 ? 1 : 0);
         serial_.print(F(" SENSORS=")); serial_.print(probes.count());
 #else
-        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1"));
+        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
         serial_.print(F(" STATUS_LED=1"));
 #endif
@@ -257,7 +267,7 @@ void handleLine(char* line) {
         serial_.print(F(" USB=UART NETCFG=1 OTA=1"));
 #endif
 #ifdef ARDUINO_ARCH_ESP32
-        serial_.print(F(" NET_RX=1"));
+        serial_.print(F(" NET_RX=1 NET_RX_PERSIST=1"));
         printUsbUpdateIdentity();
 #endif
 #endif
