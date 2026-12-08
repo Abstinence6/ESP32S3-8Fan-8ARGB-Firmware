@@ -93,7 +93,11 @@ size_t handle(Request request, char* out, size_t cap) {
     case Verb::Version:
         for (uint8_t i = 0; i < board::kChannelCount; ++i)
             if (lights.pixelCount(i)) mask |= 1U << i;
-        return print(out, cap, "FW VERSION=13 SERIAL=8 TARGET=%s DEVICE_ID=%s LAN_API=2 ARGB_STATE=1 FANMASK=0 ARGBMASK=%u PC_POWER=0 OTA_LAN=0 LIGHT_CTL=1 FX=1 FXSAVE=1 FXGROUP=1 FXLAYOUT=%u FXMAX=%u IDENTIFY=1 LEDCAL=1 PINCFG=1 PC_GPIO=1 RELEASE=%lu\r\n",
+        return print(out, cap, "FW VERSION=13 SERIAL=8 TARGET=%s DEVICE_ID=%s LAN_API=2 ARGB_STATE=1 FANMASK=0 ARGBMASK=%u PC_POWER=0 OTA_LAN=0 LIGHT_CTL=1 FX=1 FXSAVE=1 FXGROUP=1 FXLAYOUT=%u FXMAX=%u IDENTIFY=1 LEDCAL=1 PINCFG=1 PC_GPIO=1"
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+                     " STATUS_GPIO=1"
+#endif
+                     " RELEASE=%lu\r\n",
                      lightota::kIdentity.target, link.id, mask, unsigned(argbeffects::kMaxLayout),
                      unsigned(argbeffects::kPatternCount), static_cast<unsigned long>(lightota::kIdentity.version));
     case Verb::Wifi:
@@ -119,6 +123,12 @@ size_t handle(Request request, char* out, size_t cap) {
     case Verb::StripRead: lightargb::strip(reply, lights, request.channel); return reply.size();
     case Verb::BudgetRead: lightargb::budget(reply, lights); return reply.size();
     case Verb::PinsRead: lightpins::readStatus(reply, true); return reply.size();
+    case Verb::PinsReadAll:
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+        lightpins::readStatus(reply, true, true); return reply.size();
+#else
+        return print(out, cap, "ERR LAN route\r\n");
+#endif
     default: break;
     }
     if (lightota::busy()) return print(out, cap, "ERR LAN OTA busy\r\n");

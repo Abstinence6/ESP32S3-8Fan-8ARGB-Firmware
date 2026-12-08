@@ -5,18 +5,19 @@
 #include "LightPins.h"
 
 class C6StatusLed {
-    static constexpr uint8_t kPin = 8;
+    static constexpr uint8_t kBoardPin = 8;
     static constexpr unsigned kBootDelayMs = 150, kBootEndMs = 650;
     static constexpr unsigned kMinFrameMs = 200, kRetryMs = 1000, kRefreshMs = 5000;
-    static_assert(!lightpins::allowed(kPin), "Status LED GPIO must be reserved from ARGB");
+    static_assert(!lightpins::allowed(kBoardPin), "Onboard strap GPIO must remain reserved from ARGB");
 #ifdef ARDUINO_ARCH_ESP32
-    static_assert(PIN_RGB_LED == kPin && RGB_BUILTIN_LED_COLOR_ORDER == LED_COLOR_ORDER_RGB,
+    static_assert(PIN_RGB_LED == kBoardPin && RGB_BUILTIN_LED_COLOR_ORDER == LED_COLOR_ORDER_RGB,
                   "Expected the Waveshare ESP32-C6-Zero GPIO8 RGB pin variant");
     static_assert(SOC_RMT_TX_CANDIDATES_PER_GROUP >= 2 && SOC_RMT_MEM_WORDS_PER_CHANNEL > 25,
                   "Status LED requires a second TX channel and one memory block");
 #endif
 public:
-    void begin(uint32_t now) {
+    void begin(uint32_t now, int pin = kBoardPin) {
+        pin_ = pin;
         bootAt_ = phaseAt_ = now;
         booting_ = true;
         attempted_ = false;
@@ -26,7 +27,7 @@ public:
     void update(uint32_t now, lightnet::IndicatorState state) {
         using State = lightnet::IndicatorState;
         const uint32_t bootElapsed = now - bootAt_;
-        if (fatal_ || (booting_ && bootElapsed < kBootDelayMs)) return;
+        if (pin_ < 0 || fatal_ || (booting_ && bootElapsed < kBootDelayMs)) return;
         const uint32_t elapsed = now - lastAttempt_;
         if (attempted_ && elapsed < (lastResult_ == ESP_OK ? kMinFrameMs : kRetryMs)) return;
         if (booting_ && bootElapsed >= kBootEndMs) booting_ = false;
@@ -59,8 +60,8 @@ public:
     }
 
     void printStatus(Stream& out) const {
-        out.print(F("STATUS_LED GPIO=8 TX="));
-        out.print(!attempted_ ? "WAIT" : fatal_ ? "HALTED" : lastResult_ == ESP_OK ? "OK" : "ERROR");
+        out.print(F("STATUS_LED GPIO=")); out.print(pin_); out.print(F(" TX="));
+        out.print(pin_ < 0 ? "DISABLED" : !attempted_ ? "WAIT" : fatal_ ? "HALTED" : lastResult_ == ESP_OK ? "OK" : "ERROR");
         out.print(F(" ATTEMPTS=")); out.print(attempts_);
         out.print(F(" OK=")); out.print(successes_);
         out.print(F(" FAIL=")); out.print(failures_);
@@ -78,12 +79,13 @@ private:
         for (unsigned i = 0; i < 3; ++i)
             c6pixel::encodeByte(color >> (16U - i * 8U), symbols_ + i * 8U);
         c6pixel::encodeLatch(symbols_[24]);
-        const auto result = c6pixel::transmit(kPin, symbols_, 25, 2);
+        const auto result = c6pixel::transmit(static_cast<uint8_t>(pin_), symbols_, 25, 2);
         stage_ = result.stage;
         fatal_ = c6pixel::halted;
         return result.error;
     }
 
+    int pin_ = kBoardPin;
     rmt_symbol_word_t symbols_[25]{};
     lightnet::IndicatorState state_ = lightnet::IndicatorState::Offline;
     bool booting_ = false, attempted_ = false, fatal_ = false;

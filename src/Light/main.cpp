@@ -259,7 +259,7 @@ void handleLine(char* line) {
 #else
         serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
-        serial_.print(F(" STATUS_LED=1"));
+        serial_.print(F(" STATUS_LED=1 STATUS_GPIO=1"));
 #endif
 #if ARDUINO_USB_CDC_ON_BOOT
         serial_.print(F(" USB=CDC NETCFG=1 OTA=1"));
@@ -591,9 +591,6 @@ void pollConsole() {
 
 void setup() {
 #ifdef FANARGB_LIGHT_C6
-#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
-    statusLed.begin(millis());
-#endif
     Serial.setRxBufferSize(kUsbRxSize);
 #if ARDUINO_USB_CDC_ON_BOOT
     // HWCDC's default 256-byte TX queue is smaller than one ARGBSTATE frame.
@@ -610,6 +607,9 @@ void setup() {
     pinRebootPending = false;
     lightpins::begin();
     if (!leds_.begin()) lightpins::disableOutputs();
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+    statusLed.begin(millis(), lightpins::statusLedPin());
+#endif
 #else
     leds_.begin();
 #endif

@@ -44,7 +44,7 @@ Request parseRequest(const uint8_t* bytes, size_t size) {
                               {"WIFI CONFIG?", Verb::Wifi}, {"WIFI STATUS", Verb::Wifi},
                               {"LEDS", Verb::Counts}, {"ARGBSTATE?", Verb::ArgbState},
                               {"PC STATUS", Verb::PowerStatus}, {"ALLOFF", Verb::AllOff},
-                              {"ARGBSTATUS", Verb::BudgetRead}, {"PINCFG FULL?", Verb::PinsRead}}) {
+                              {"ARGBSTATUS", Verb::BudgetRead}, {"PINCFG FULL?", Verb::PinsRead}, {"PINCFG ALL?", Verb::PinsReadAll}}) {
         if (!strcmp(line, item.line)) return {item.verb};
     }
     char* rest = nullptr;

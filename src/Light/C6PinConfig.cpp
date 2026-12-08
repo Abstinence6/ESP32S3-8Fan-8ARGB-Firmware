@@ -24,22 +24,33 @@ extern "C" esp_err_t __wrap_nvs_flash_init() {
 
 namespace lightpins {
 namespace {
-constexpr size_t kPowerSwitch = kArgbPinCount, kPowerLed = kPowerSwitch + 1;
+constexpr size_t kPowerSwitch = kArgbPinCount, kPowerLed = kPowerSwitch + 1, kStatusLed = kPowerLed + 1;
 using LegacyMap = std::array<int8_t, kArgbPinCount>;
-using Map = std::array<int8_t, kArgbPinCount + 2>;
-constexpr Map kNone = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
-#ifdef FANARGB_LIGHT_C6_DEFAULT_MAP
-constexpr Map kDefault = {0, 1, 2, 3, 19, 20, 21, 22, -1, -1};
+using RoleMap = std::array<int8_t, kArgbPinCount + 2>;
+using Map = std::array<int8_t, kArgbPinCount + 3>;
+constexpr Map kNone = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1};
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+constexpr int8_t kStatusDefault = 8;
+constexpr bool statusAllowed(int pin) { return allowed(pin) || pin == 8; }
 #else
-constexpr Map kDefault = kNone;
+constexpr int8_t kStatusDefault = -1;
+constexpr bool statusAllowed(int pin) { return pin == -1; }
+#endif
+#ifdef FANARGB_LIGHT_C6_DEFAULT_MAP
+constexpr Map kDefault = {0, 1, 2, 3, 19, 20, 21, 22, -1, -1, kStatusDefault};
+#else
+constexpr Map kDefault = {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,kStatusDefault};
 #endif
 constexpr uint32_t kLegacyFormat = 0x31475036; // C6 ARGB pin record, version 1
 constexpr uint32_t kRoleFormat = 0x32475036;   // C6 ARGB and PC roles, version 2
+constexpr uint32_t kStatusFormat = 0x33475036; // v3: adds configurable status LED
 constexpr char kKey[] = "map";
 struct LegacyRecord { uint32_t format; LegacyMap pins; uint32_t crc; };
-struct RoleRecord { uint32_t format; Map pins; uint8_t reserved[2]; uint32_t crc; };
+struct RoleRecord { uint32_t format; RoleMap pins; uint8_t reserved[2]; uint32_t crc; };
+struct StatusRecord { uint32_t format; Map pins; uint8_t reserved; uint32_t crc; };
 static_assert(sizeof(LegacyRecord) == 16 && offsetof(LegacyRecord, crc) == 12, "C6 pin record v1 layout");
 static_assert(sizeof(RoleRecord) == 20 && offsetof(RoleRecord, crc) == 16, "C6 pin record v2 layout");
+static_assert(sizeof(StatusRecord) == 20 && offsetof(StatusRecord, crc) == 16, "C6 pin record v3 layout");
 enum class State { Empty, Valid, Invalid, Unavailable };
 const char* const kStates[] = {"EMPTY", "VALID", "INVALID", "UNAVAILABLE"};
 nvs_handle_t nvs;
@@ -65,8 +76,9 @@ void releasePower(void*) {
 
 constexpr bool valid(const Map& pins) {
     uint32_t used = 0;
-    for (int pin : pins) {
-        if (!allowed(pin)) return false;
+    for (size_t i = 0; i < pins.size(); ++i) {
+        const int pin = pins[i];
+        if (!(i == kStatusLed ? statusAllowed(pin) : allowed(pin))) return false;
         if (pin == -1) continue;
         const uint32_t bit = 1U << pin;
         if (used & bit) return false;
@@ -88,12 +100,13 @@ State readSaved(Map& pins) {
     if (found == ESP_ERR_NVS_NOT_FOUND) return State::Empty;
     if (found != ESP_OK) return State::Unavailable;
     if (type != NVS_TYPE_BLOB) return State::Invalid;
-    uint8_t bytes[sizeof(RoleRecord)];
+    uint8_t bytes[sizeof(StatusRecord)];
     size_t length = sizeof(bytes);
     const esp_err_t loaded = nvs_get_blob(nvs, kKey, bytes, &length);
     if (loaded != ESP_OK && loaded != ESP_ERR_NVS_INVALID_LENGTH) return State::Unavailable;
     if (loaded != ESP_OK) return State::Invalid;
     Map candidate = kNone;
+    candidate[kStatusLed] = kStatusDefault; // v1/v2 migration retains the onboard LED.
     if (length == sizeof(LegacyRecord)) {
         LegacyRecord record;
         memcpy(&record, bytes, sizeof(record));
@@ -102,9 +115,16 @@ State readSaved(Map& pins) {
     } else if (length == sizeof(RoleRecord)) {
         RoleRecord record;
         memcpy(&record, bytes, sizeof(record));
-        if (record.format != kRoleFormat || record.reserved[0] || record.reserved[1] ||
-            record.crc != checksum(record)) return State::Invalid;
-        candidate = record.pins;
+        if (record.format == kStatusFormat) {
+            StatusRecord statusRecord;
+            memcpy(&statusRecord, bytes, sizeof(statusRecord));
+            if (statusRecord.reserved || statusRecord.crc != checksum(statusRecord)) return State::Invalid;
+            candidate = statusRecord.pins;
+        } else {
+            if (record.format != kRoleFormat || record.reserved[0] || record.reserved[1] ||
+                record.crc != checksum(record)) return State::Invalid;
+            for (size_t i = 0; i < record.pins.size(); ++i) candidate[i] = record.pins[i];
+        }
     } else {
         return State::Invalid;
     }
@@ -122,12 +142,14 @@ void printMap(Stream& out, const Map& pins, size_t first, size_t end) {
     }
 }
 
-void printStatus(Stream& out, bool full) {
+void printStatus(Stream& out, bool full, bool status = false) {
     // Existing PC settings need a usable baseline map to be reported as VALID.
-    const State reported = state == State::Empty && kDefault != kNone ? State::Valid : state;
+    const bool legacyDefault = memcmp(kDefault.data(), kNone.data(), kStatusLed) != 0;
+    const State reported = state == State::Empty && (legacyDefault || (status && kStatusDefault >= 0)) ? State::Valid : state;
     out.print(F("PINCFG STATE=")); out.print(kStates[static_cast<unsigned>(reported)]);
     const bool argbPending = memcmp(configured.data(), effective.data(), kArgbPinCount) != 0;
-    out.print(F(" PENDING=")); out.print((full ? pending() : state == State::Valid && argbPending) ? 1 : 0);
+    const bool pcPending = memcmp(configured.data(), effective.data(), kStatusLed) != 0;
+    out.print(F(" PENDING=")); out.print((status ? pending() : state == State::Valid && (full ? pcPending : argbPending)) ? 1 : 0);
     out.print(F(" ALLOWED="));
     bool first = true;
     for (int pin = 0; pin < 31; ++pin) {
@@ -139,10 +161,20 @@ void printStatus(Stream& out, bool full) {
     out.print(F(" CONFIGURED=")); printMap(out, configured, 0, kArgbPinCount);
     out.print(F(" EFFECTIVE=")); printMap(out, effective, 0, kArgbPinCount);
     if (full) {
-        out.print(F(" PC_CONFIGURED=")); printMap(out, configured, kPowerSwitch, configured.size());
-        out.print(F(" PC_EFFECTIVE=")); printMap(out, effective, kPowerSwitch, effective.size());
+        out.print(F(" PC_CONFIGURED=")); printMap(out, configured, kPowerSwitch, kStatusLed);
+        out.print(F(" PC_EFFECTIVE=")); printMap(out, effective, kPowerSwitch, kStatusLed);
         out.print(F(" PWR_LED_LEVEL="));
         out.print(powerLed.level());
+    }
+    if (status) {
+        out.print(F(" STATUS_CONFIGURED=")); out.print(static_cast<int>(configured[kStatusLed]));
+        out.print(F(" STATUS_EFFECTIVE=")); out.print(static_cast<int>(effective[kStatusLed]));
+        out.print(F(" STATUS_ALLOWED="));
+        bool firstStatus = true;
+        for (int pin = 0; pin < 31; ++pin) if (statusAllowed(pin)) {
+            if (!firstStatus) out.print(",");
+            out.print(pin); firstStatus = false;
+        }
     }
     out.println("");
 }
@@ -160,21 +192,27 @@ bool conflictsWithLive(const Map& candidate) {
 }
 
 esp_err_t store(const Map& candidate) {
+    if (candidate[kStatusLed] != kStatusDefault) {
+        StatusRecord record{kStatusFormat, candidate, 0, 0};
+        record.crc = checksum(record);
+        return nvs_set_blob(nvs, kKey, &record, sizeof(record));
+    }
     if (candidate[kPowerSwitch] < 0 && candidate[kPowerLed] < 0) {
         LegacyRecord record{kLegacyFormat, {}, 0};
         for (size_t i = 0; i < kArgbPinCount; ++i) record.pins[i] = candidate[i];
         record.crc = checksum(record);
         return nvs_set_blob(nvs, kKey, &record, sizeof(record));
     }
-    RoleRecord record{kRoleFormat, candidate, {}, 0};
+    RoleRecord record{kRoleFormat, {}, {}, 0};
+    for (size_t i = 0; i < record.pins.size(); ++i) record.pins[i] = candidate[i];
     record.crc = checksum(record);
     return nvs_set_blob(nvs, kKey, &record, sizeof(record));
 }
 
-const char* save(char*& arguments, bool full) {
+const char* save(char*& arguments, size_t count) {
     // Old clients may still change ARGB, but must never clear or repurpose PC roles.
     Map candidate = configured;
-    for (size_t i = 0; i < (full ? candidate.size() : kArgbPinCount); ++i) {
+    for (size_t i = 0; i < count; ++i) {
         auto& pin = candidate[i];
         const char* token = strtok_r(nullptr, " \t", &arguments);
         if (token && !strcmp(token, "-1")) { pin = -1; continue; }
@@ -223,7 +261,8 @@ void begin() {
 
 void pollPowerSense(uint32_t now) { powerLed.poll(now); }
 const char* powerLedLevel() { return powerLed.level(); }
-void readStatus(Stream& out, bool full) { printStatus(out, full); }
+void readStatus(Stream& out, bool full, bool status) { printStatus(out, full, status); }
+int statusLedPin() { return effective[kStatusLed]; }
 bool restartPending() { return pending(); }
 
 void powerConsole(char*& arguments, Stream& out) {
@@ -270,8 +309,14 @@ bool console(const char* command, char*& arguments, Stream& out) {
         printStatus(out, false);
     } else if (!strcmp(command, "PINCFG") && op && !strcmp(op, "FULL?") && !strtok_r(nullptr, " \t", &arguments)) {
         printStatus(out, true);
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+    } else if (!strcmp(command, "PINCFG") && op && !strcmp(op, "ALL?") && !strtok_r(nullptr, " \t", &arguments)) {
+        printStatus(out, true, true);
+    } else if (!strcmp(command, "PINCFG") && op && !strcmp(op, "SETALL")) {
+        out.println(save(arguments, configured.size()));
+#endif
     } else if (!strcmp(command, "PINCFG") && op && (!strcmp(op, "SET") || !strcmp(op, "SETROLES"))) {
-        out.println(save(arguments, !strcmp(op, "SETROLES")));
+        out.println(save(arguments, !strcmp(op, "SETROLES") ? kStatusLed : kArgbPinCount));
     } else if (!strcmp(command, "PINCFG") && op && !strcmp(op, "REBOOT") &&
                !strtok_r(nullptr, " \t", &arguments)) {
         if (lightota::busy()) out.println(F("ERR PINCFG OTA busy"));

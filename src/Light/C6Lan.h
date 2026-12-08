@@ -9,7 +9,7 @@ constexpr size_t kPayload = 1024;
 constexpr char kHello[] = "FANARGB-LAN-2\n";
 enum class Verb { Rejected, Ping, Version, Wifi, Counts, ArgbState, PowerStatus, Color, AllColor, Off, AllOff, Rainbow,
                   FxRead, FxSet, FxSave, GroupRead, GroupSet, GroupStart, GroupStop, GroupSave,
-                  StripRead, StripCount, Reverse, Bright, BudgetRead, Identify, Calibrate, PinsRead };
+                  StripRead, StripCount, Reverse, Bright, BudgetRead, Identify, Calibrate, PinsRead, PinsReadAll };
 struct Request {
     Verb verb = Verb::Rejected;
     uint8_t channel = 0, r = 0, g = 0, b = 0;
