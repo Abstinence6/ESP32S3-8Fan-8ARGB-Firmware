@@ -136,6 +136,30 @@ enum class Layout : uint8_t { Strip, Mirror, Offset, Sequential, Alternate, Oppo
 constexpr uint8_t kMaxLayout=24, kFirstSpatialLayout=11;
 constexpr uint16_t kCaseWidth=555,kCaseHeight=493;
 constexpr float kRingRadius=24.0f;
+constexpr float kHubRadius=kRingRadius*0.18f/0.86f;
+struct FanGeometry { uint16_t ring=0,hub=0; };
+inline bool validFanGeometry(const FanGeometry& fan,uint16_t count) {
+    return count>=1 && count<=170 && fan.ring<=170 && fan.hub<=170 &&
+           static_cast<uint32_t>(fan.ring)+fan.hub==count;
+}
+// Physical order is outer LEDs followed by hub LEDs. Rotation is quantized
+// independently to each partition's LED count; group reversal reverses only
+// that partition. Channel REVERSE remains the controller's output mapping.
+// The returned offset uses the case plane: zero at the top, clockwise, Y down.
+inline bool fanSpatialPoint(uint16_t led,uint16_t count,const FanGeometry& fan,
+                            uint16_t rotation,bool reverse,float& x,float& y) {
+    if(!validFanGeometry(fan,count)||led>=count||rotation>359) return false;
+    const bool hub=led>=fan.ring;
+    const uint16_t n=hub?fan.hub:fan.ring;
+    const uint16_t local=hub?led-fan.ring:led;
+    const uint16_t shift=static_cast<uint32_t>(rotation)*n/360U;
+    const uint16_t rotated=(local+shift)%n;
+    const uint16_t index=reverse?n-rotated-1U:rotated;
+    constexpr float tau=6.28318530718f;
+    const float angle=tau*index/n,radius=hub?kHubRadius:kRingRadius;
+    x=radius*sinf(angle);y=-radius*cosf(angle);
+    return true;
+}
 inline bool spatial(uint8_t layout) { return layout>=kFirstSpatialLayout && layout<=kMaxLayout; }
 // The old NVS ABI is intentionally kept separately for migration.
 struct LegacyGroup {
@@ -224,7 +248,8 @@ inline uint16_t ringIndex(uint8_t layout,uint8_t index,uint8_t count) {
     if(layout==static_cast<uint8_t>(Layout::RingCenterOut))return p>=128?2U*p-255U:255U-2U*p;
     return p;
 }
-inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_t nowMs,uint8_t* dest) {
+inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_t nowMs,uint8_t* dest,
+                        const FanGeometry* fans=nullptr) {
     if(!validGroup(g)||!counts||!dest||!ch||ch>8) return;
     uint16_t total=0,offset=0,longest=1; uint8_t index=8;
     for(uint8_t j=0;j<g.count;++j) {
@@ -256,6 +281,29 @@ inline void renderGroup(const Group& g,const uint16_t* counts,uint8_t ch,uint32_
             const uint32_t tick=(nowMs/40U)*g.scene.speed;
             const float angle=(g.scene.direction?-tau:tau)*(tick%1024U)/1024.0f;
             cs=cosf(angle);sn=sinf(angle);
+        }
+        if(fans&&fans[ch-1].hub&&validFanGeometry(fans[ch-1],n)) {
+            const auto& fan=fans[ch-1];
+            // Two recurrences keep trigonometry outside the per-LED loop.
+            // The all-outer path below retains its exact historical math.
+            for(uint8_t part=0;part<2;++part) {
+                const uint16_t size=part?fan.hub:fan.ring;
+                if(!size) continue;
+                const uint16_t offset=part?fan.ring:0;
+                const uint16_t turn=static_cast<uint32_t>(g.rotation[ch-1])*size/360U;
+                const uint16_t first=reverse?size-turn-1U:turn;
+                const float angle=tau*first/size,delta=(reverse?-tau:tau)/size;
+                const float dsPart=sinf(delta),dcPart=cosf(delta),radius=part?kHubRadius:kRingRadius;
+                float sxPart=sinf(angle),cyPart=cosf(angle);
+                for(uint16_t i=0;i<size;++i) {
+                    const float x=g.xy[ch-1][0]+radius*sxPart;
+                    const float y=g.xy[ch-1][1]-radius*cyPart;
+                    sample(g.scene,spatialIndex(g.layout,x,y,cs,sn),256,nowMs,dest+(offset+i)*3U);
+                    const float nextS=sxPart*dcPart+cyPart*dsPart;
+                    cyPart=cyPart*dcPart-sxPart*dsPart;sxPart=nextS;
+                }
+            }
+            return;
         }
         for(uint16_t i=0;i<n;++i) {
             const float x=g.xy[ch-1][0]+kRingRadius*sx;

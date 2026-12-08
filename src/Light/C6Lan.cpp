@@ -95,6 +95,8 @@ Request parseRequest(const uint8_t* bytes, size_t size) {
     else if (!strcmp(verb, "STRIPCFG?")) request.verb = Verb::StripRead;
     else if (!strcmp(verb, "STRIP")) request.verb = Verb::StripCount;
     else if (!strcmp(verb, "REVERSE")) request.verb = Verb::Reverse;
+    else if (!strcmp(verb, "FANLED?")) request.verb = Verb::FanRead;
+    else if (!strcmp(verb, "FANLED")) request.verb = Verb::FanSet;
     else if (!strcmp(verb, "BRIGHT")) request.verb = Verb::Bright;
     else if (!strcmp(verb, "IDENTIFY")) request.verb = Verb::Identify;
     else if (!strcmp(verb, "LEDCAL")) request.verb = Verb::Calibrate;
@@ -103,6 +105,9 @@ Request parseRequest(const uint8_t* bytes, size_t size) {
     if ((request.verb == Verb::Color || request.verb == Verb::AllColor) &&
         (!number(next(), 255, request.r) || !number(next(), 255, request.g) || !number(next(), 255, request.b))) return {};
     if (request.verb == Verb::StripCount && (!number(next(), 170, request.value) || !request.value)) return {};
+    if (request.verb == Verb::FanSet &&
+        (!number(next(),170,request.fan.ring) || !number(next(),170,request.fan.hub) ||
+         !argbeffects::validFanGeometry(request.fan,request.fan.ring+request.fan.hub))) return {};
     if ((request.verb == Verb::Reverse || request.verb == Verb::Calibrate) && !number(next(), 1, request.value)) return {};
     if (request.verb == Verb::Bright && !number(next(), 255, request.value)) return {};
     return next() ? Request{} : request;

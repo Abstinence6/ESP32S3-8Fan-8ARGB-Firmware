@@ -31,6 +31,7 @@ constexpr uint32_t kGroupMagic=0x47525032UL;
 #ifdef FANARGB_LIGHT_C6
 constexpr uint32_t kLastMagic = 0x4c465831UL; // LFX1
 constexpr uint32_t kLastSaveDelayMs = 500;
+constexpr uint32_t kFanLedMagic = 0x464c4431UL; // FLD1
 #endif
 }
 
@@ -87,6 +88,68 @@ bool ArgbController::readGeometry(Config& config) {
             return false;
     return true;
 }
+#ifdef FANARGB_LIGHT_C6
+uint32_t ArgbController::fanLedChecksum(const FanLedStore& record) {
+    static_assert(sizeof(FanLedStore)==44 && offsetof(FanLedStore,crc)==40,"C6 fan LED record v1 layout");
+    const auto* bytes=reinterpret_cast<const uint8_t*>(&record);
+    uint32_t crc=2166136261UL;
+    for(size_t i=0;i<offsetof(FanLedStore,crc);++i) {crc^=bytes[i];crc*=16777619UL;}
+    return crc;
+}
+void ArgbController::loadFanLeds() {
+    fanLeds_=FanLedStore{};
+    fanLedsNeedSave_=false;
+    FanLedStore saved{};
+    if(storage_.getBytesLength("fan-leds")!=sizeof(saved) ||
+       storage_.getBytes("fan-leds",&saved,sizeof(saved))!=sizeof(saved) ||
+       saved.magic!=kFanLedMagic || saved.version!=1 ||
+       saved.reserved[0] || saved.reserved[1] || saved.reserved[2] ||
+       saved.crc!=fanLedChecksum(saved)) return;
+    for(const auto& fan:saved.channels) {
+        const uint32_t total=static_cast<uint32_t>(fan.ring)+fan.hub;
+        if(total && (total>170 || !argbeffects::validFanGeometry(fan,total))) return;
+    }
+    fanLeds_=saved;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
+        auto& fan=fanLeds_.channels[ch];
+        if(!fan.ring&&!fan.hub) continue;
+        // Old firmware may have changed the count. Do not revive a stale
+        // split, and flush the invalidation on the next explicit mutation.
+        if(!fan.hub || !argbeffects::validFanGeometry(fan,pixelCount(ch))) {
+            fan={};
+            fanLedsNeedSave_=true;
+        }
+    }
+}
+argbeffects::FanGeometry ArgbController::fanGeometry(uint8_t ch) const {
+    if(ch>=board::kChannelCount) return {};
+    const uint16_t count=pixelCount(ch);
+    const auto& saved=fanLeds_.channels[ch];
+    return argbeffects::validFanGeometry(saved,count)?saved:argbeffects::FanGeometry{count,0};
+}
+bool ArgbController::storeFanLeds(uint8_t ch,const argbeffects::FanGeometry& fan) {
+    auto next=fanLeds_;
+    const auto& previous=next.channels[ch];
+    if(previous.ring==fan.ring && previous.hub==fan.hub && !fanLedsNeedSave_) return true;
+    next.channels[ch]=fan;
+    next.magic=kFanLedMagic;
+    next.version=1;
+    next.crc=fanLedChecksum(next);
+    if(storage_.putBytes("fan-leds",&next,sizeof(next))!=sizeof(next)) return false;
+    fanLeds_=next;
+    fanLedsNeedSave_=false;
+    return true;
+}
+bool ArgbController::configureFanLeds(uint8_t ch,uint16_t ring,uint16_t hub) {
+    const argbeffects::FanGeometry fan{ring,hub};
+    if(ch>=board::kChannelCount || !pinmap::argbEnabled(ch) ||
+       !argbeffects::validFanGeometry(fan,pixelCount(ch))) return false;
+    // Empty record entries mean all-outer at any current channel count.
+    if(!storeFanLeds(ch,hub?fan:argbeffects::FanGeometry{})) return false;
+    if(groupOwner_[ch]) drawGroup(ch,millis());
+    return true;
+}
+#endif
 bool ArgbController::begin() {
     lightingEnabled_=true;pcStandby_=false;
 #ifdef FANARGB_LIGHT_C6
@@ -133,6 +196,9 @@ bool ArgbController::begin() {
         }
         latchedColorUnits_[i] = 0;
     }
+#ifdef FANARGB_LIGHT_C6
+    loadFanLeds();
+#endif
     // Preserve legacy ARG4 geometry NVS layout. Brightness is a separate
     // atomic record, avoiding any destructive migration of strip settings.
     BrightnessConfig savedBrightness = {};
@@ -413,7 +479,13 @@ void ArgbController::drawGroup(uint8_t ch,uint32_t nowMs) {
     const uint8_t slot=groupOwner_[ch]-1;
     auto g=groups_[slot];
     if(gameActive_[slot])g.scene=gameScenes_[slot];
+#ifdef FANARGB_LIGHT_C6
+    argbeffects::FanGeometry fans[board::kChannelCount]={};
+    fans[ch]=fanGeometry(ch);
+    argbeffects::renderGroup(g,counts,ch+1,nowMs,frame_[ch],fans);
+#else
     argbeffects::renderGroup(g,counts,ch+1,nowMs,frame_[ch]);
+#endif
     markDirty(ch);
 }
 bool ArgbController::setGroup(uint8_t slot,const argbeffects::Group& request,uint16_t fadeMs) {
@@ -1097,8 +1169,14 @@ bool ArgbController::configureStripAndBudget(uint8_t ch, uint16_t count,
         config.reversed[i] = (i == ch) ? reversed : reversed_[i];
     }
     config.crc = checksum(config);
+#ifdef FANARGB_LIGHT_C6
+    // Invalidate the old split before publishing a different strip count.
+    // If the following Config write fails, the old count remains valid with
+    // all LEDs on the outer ring; a stale split can never return after A-B-A.
+    if (strips_[ch].numPixels()!=count && !storeFanLeds(ch,{})) return false;
+#endif
     if (storage_.putBytes("config", &config, sizeof(config)) != sizeof(config))
-        return false; // never alter RAM settings on a failed NVS commit
+        return false; // count, reversal and budget remain unchanged
 
     if (board::kLc25) {
         // Increases may precede a larger idle baseline. Decreases become

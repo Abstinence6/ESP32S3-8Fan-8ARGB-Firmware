@@ -96,6 +96,14 @@ int main() {
     assert(parse("PC STATUS\n").verb == Verb::PowerStatus);
     auto color = parse("LED 8 255 0 17\n");
     assert(color.verb == Verb::Color && color.channel == 8 && color.r == 255 && color.g == 0 && color.b == 17);
+    const auto fan=parse("FANLED 8 128 42\n");
+    assert(fan.verb==Verb::FanSet && fan.channel==8 && fan.fan.ring==128 && fan.fan.hub==42);
+    assert(parse("FANLED? 1\n").verb==Verb::FanRead);
+    for(const char* text : {"FANLED 1 0 170\n","FANLED 1 170 0\n","FANLED 1 1 0\n"})
+        assert(parse(text).verb==Verb::FanSet);
+    for(const char* text : {"FANLED? 0\n","FANLED? 9\n","FANLED? 1 extra\n","FANLED 1 0 0\n",
+                           "FANLED 1 170 1\n","FANLED 1 -1 31\n","FANLED 1 1\n","FANLED 1 1 1 extra\n"})
+        assert(parse(text).verb==Verb::Rejected);
     for (auto good : {"FX? 1\n", "FX SAVE 1 1\n", "FX SET 8 1 255 1 15 2 30 40 10 255 1\n",
                       "FXGROUP SET 1 11 64 10000 0 1 255 2 3 4 5 6 10 255 1 2 8 1 359 0 1 2 3 4 5 6 515 453 40 40 40 40 40 40 40 40 40 40 40 40 40 40\n",
                       "FXGROUP SAVE 1 0\n", "FXGROUP STOP 8\n", "FXGROUP START 2\n", "FXGROUP? 8\n",

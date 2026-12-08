@@ -93,7 +93,7 @@ size_t handle(Request request, char* out, size_t cap) {
     case Verb::Version:
         for (uint8_t i = 0; i < board::kChannelCount; ++i)
             if (lights.pixelCount(i)) mask |= 1U << i;
-        return print(out, cap, "FW VERSION=13 SERIAL=8 TARGET=%s DEVICE_ID=%s LAN_API=2 ARGB_STATE=1 FANMASK=0 ARGBMASK=%u PC_POWER=0 OTA_LAN=0 LIGHT_CTL=1 FX=1 FXSAVE=1 FXGROUP=1 FXLAYOUT=%u FXMAX=%u IDENTIFY=1 LEDCAL=1 PINCFG=1 PC_GPIO=1 AUTO_FX=1"
+        return print(out, cap, "FW VERSION=13 SERIAL=8 TARGET=%s DEVICE_ID=%s LAN_API=2 ARGB_STATE=1 FANMASK=0 ARGBMASK=%u PC_POWER=0 OTA_LAN=0 LIGHT_CTL=1 FX=1 FXSAVE=1 FXGROUP=1 FXLAYOUT=%u FXMAX=%u IDENTIFY=1 LEDCAL=1 PINCFG=1 PC_GPIO=1 AUTO_FX=1 FAN_GEOMETRY=1"
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
                      " STATUS_GPIO=1"
 #endif
@@ -121,6 +121,9 @@ size_t handle(Request request, char* out, size_t cap) {
     case Verb::FxRead: lightargb::effect(reply, lights, request.channel); return reply.size();
     case Verb::GroupRead: lightargb::group(reply, lights, request.channel); return reply.size();
     case Verb::StripRead: lightargb::strip(reply, lights, request.channel); return reply.size();
+    case Verb::FanRead:
+        if(!lights.pixelCount(ch)) return print(out,cap,"ERR LAN ARGB unavailable\r\n");
+        lightargb::fanLeds(reply,lights,request.channel); return reply.size();
     case Verb::BudgetRead: lightargb::budget(reply, lights); return reply.size();
     case Verb::PinsRead: lightpins::readStatus(reply, true); return reply.size();
     case Verb::PinsReadAll:
@@ -178,6 +181,11 @@ size_t handle(Request request, char* out, size_t cap) {
         changed = request.verb == Verb::StripCount ? lights.configureStrip(ch, request.value, lights.isReversed(ch)) :
                                                     lights.configureStrip(ch, lights.pixelCount(ch), request.value);
         ack = "OK STRIP_SAVED";
+        break;
+    case Verb::FanSet:
+        if (lightpins::restartPending()) return print(out, cap, "ERR LAN GPIO pending\r\n");
+        changed=lights.configureFanLeds(ch,request.fan.ring,request.fan.hub);
+        ack="OK FANLED";
         break;
     case Verb::Identify:
         if (lights.identify(ch, millis())) return print(out, cap, "OK IDENTIFY CH=%u\r\n", unsigned(request.channel));

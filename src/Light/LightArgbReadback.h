@@ -66,4 +66,14 @@ inline void budget(Stream& out, const ArgbController& leds) {
     out.print(F(" LIMITED_MA=")); out.println(leds.estimatedLimitedCurrent());
 }
 
+#ifdef FANARGB_LIGHT_C6
+inline void fanLeds(Stream& out,const ArgbController& leds,uint8_t channel) {
+    const auto fan=leds.fanGeometry(channel-1);
+    out.print(F("FANLED CH="));out.print(channel);
+    out.print(F(" RING="));out.print(fan.ring);
+    out.print(F(" HUB="));out.print(fan.hub);
+    out.print(F(" LEDS="));out.println(leds.pixelCount(channel-1));
+}
+#endif
+
 }

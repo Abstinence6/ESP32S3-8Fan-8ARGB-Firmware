@@ -227,6 +227,23 @@ void handleLine(char* line) {
     }
     if (lightnet::console(command, save, serial_)) return;
     if (c6lighting::run(command, serial_, leds_, next, noMore, parseByte, parseU16, rgbSession)) return;
+    if (!strcmp(command,"FANLED?") || !strcmp(command,"FANLED")) {
+        uint8_t ch=0;
+        if(!parseByte(next(),board::kChannelCount,ch)||!ch) return error();
+        if(!strcmp(command,"FANLED?")) {
+            if(!noMore()) return error();
+            if(!leds_.pixelCount(ch-1)) return unavailable();
+            lightargb::fanLeds(serial_,leds_,ch);
+        } else {
+            uint16_t ring=0,hub=0;
+            if(!parseU16(next(),board::kMaxArgbPixelsPerFrame,ring) ||
+               !parseU16(next(),board::kMaxArgbPixelsPerFrame,hub) || !noMore()) return error();
+            if(lightpins::restartPending()) {serial_.println(F("ERR GPIO pending"));return;}
+            if(!leds_.configureFanLeds(ch-1,ring,hub)) return unavailable();
+            serial_.println(F("OK FANLED"));
+        }
+        return;
+    }
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
     if (!strcmp(command, "STATUSLED?")) {
         if (!noMore()) return error();
@@ -258,7 +275,7 @@ void handleLine(char* line) {
         serial_.print(lightpins::kDsPin != -1 ? 1 : 0);
         serial_.print(F(" SENSORS=")); serial_.print(probes.count());
 #else
-        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1"));
+        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1 FAN_GEOMETRY=1"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
         serial_.print(F(" STATUS_LED=1 STATUS_GPIO=1"));
 #endif

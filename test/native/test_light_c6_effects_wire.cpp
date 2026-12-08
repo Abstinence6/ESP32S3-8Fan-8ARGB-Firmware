@@ -260,6 +260,24 @@ int main() {
     setup();
     contains(send("VERSION?"), " FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1");
     contains(send("VERSION?"), " AUTO_FX=1");
+    contains(send("VERSION?"), " FAN_GEOMETRY=1");
+    assert(send("FANLED? 2")=="FANLED CH=2 RING=30 HUB=0 LEDS=30\n");
+    for(const char* invalid : {"FANLED? 0", "FANLED? 9", "FANLED? 1", "FANLED? 2 extra",
+                              "FANLED 2 0 0", "FANLED 2 20 9", "FANLED 2 170 1", "FANLED 2 -1 31",
+                              "FANLED 2 20 10 extra", "FANLED 1 20 10"})
+        assert(send(invalid).find("ERR ")==0);
+    assert(send("FANLED 2 20 10")=="OK FANLED\n");
+    assert(send("FANLED? 2")=="FANLED CH=2 RING=20 HUB=10 LEDS=30\n");
+    Preferences::failNextWrite();
+    assert(send("FANLED 2 18 12").find("ERR ")==0);
+    assert(send("FANLED? 2")=="FANLED CH=2 RING=20 HUB=10 LEDS=30\n");
+    assert(send("REVERSE 2 1")=="OK STRIP_SAVED\n");
+    assert(send("FANLED? 2")=="FANLED CH=2 RING=20 HUB=10 LEDS=30\n");
+    assert(send("STRIP 2 31")=="OK STRIP_SAVED\n");
+    assert(send("FANLED? 2")=="FANLED CH=2 RING=31 HUB=0 LEDS=31\n");
+    assert(send("STRIP 2 30")=="OK STRIP_SAVED\n");
+    assert(send("REVERSE 2 0")=="OK STRIP_SAVED\n");
+    assert(send("FANLED? 2")=="FANLED CH=2 RING=30 HUB=0 LEDS=30\n");
     assert(send("RVAL 1 500") == "ERR input session\n");
     assert(send("AUDIO 1 2 3 4") == "ERR input session\n");
     assert(send("PING") == "PONG 5\n");
@@ -369,4 +387,7 @@ int main() {
     checkSharedSession();
 #endif
     checkAutomaticSpatialState();
+    assert(send("PINCFG SET -1 19 21 -1 -1 -1 -1 -1")=="OK PINCFG_SAVED\n");
+    assert(send("FANLED 2 20 10")=="ERR GPIO pending\n");
+    contains(send("FANLED? 2"),"FANLED CH=2 ");
 }

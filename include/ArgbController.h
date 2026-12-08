@@ -85,6 +85,8 @@ public:
     void update(uint32_t nowMs);
 #ifdef FANARGB_LIGHT_C6
     bool flushLastLighting(); // also called before an intentional controller restart
+    argbeffects::FanGeometry fanGeometry(uint8_t channel) const;
+    bool configureFanLeds(uint8_t channel,uint16_t ring,uint16_t hub);
 #endif
     // Temporary, non-persistent identification overlay. Never changes mode.
     bool identify(uint8_t channel, uint32_t nowMs);
@@ -155,6 +157,20 @@ private:
         uint32_t crc=0;
     };
 #ifdef FANARGB_LIGHT_C6
+    // Independent of Config, GroupStore and LastLighting: old firmware can
+    // continue to read its original records without an ABI migration.
+    struct FanLedStore {
+        uint32_t magic=0;
+        uint8_t version=1;
+        uint8_t reserved[3]={};
+        argbeffects::FanGeometry channels[board::kChannelCount]={};
+        uint32_t crc=0;
+    };
+    static uint32_t fanLedChecksum(const FanLedStore&);
+    void loadFanLeds();
+    bool storeFanLeds(uint8_t ch,const argbeffects::FanGeometry& fan);
+    FanLedStore fanLeds_{};
+    bool fanLedsNeedSave_=false;
     // Separate automatic record: manual scene drafts and their BOOT flags remain intact.
     struct LastLighting {
         uint32_t magic = 0;
