@@ -21,12 +21,17 @@ int main() {
     assert(pins("PINCFG SETROLES -1 -1 -1 -1 -1 -1 -1 -1 18 23")=="OK PINCFG_SAVED\n");
     lightpins::begin();
     assert(mock::pinModes[18] == OUTPUT && mock::digitalLevels[18] == LOW);
+    assert(pc("FORCE")=="ERR PC unavailable\n");
+    assert(pins("PCSTATE POLARITY high")=="OK PCSTATE_SAVED\n");
+    mock::digitalLevels[23] = HIGH;
+    lightpins::pollPowerSense(0);
+    lightpins::pollPowerSense(100);
     assert(pc("PRESS")=="OK PC_PULSE\n");
     assert(mock::digitalLevels[18] == HIGH && testTimer.micros==500000);
     assert(pc("FORCE")=="ERR PC busy\n");
     testTimer.callback(testTimer.arg); assert(mock::digitalLevels[18]==LOW);
     assert(pc("FORCE")=="OK PC_PULSE\n");
-    assert(mock::digitalLevels[18] == HIGH && testTimer.micros==2000000);
+    assert(mock::digitalLevels[18] == HIGH && testTimer.micros==5000000);
     testTimer.callback(testTimer.arg); assert(mock::digitalLevels[18]==LOW);
     testTimer.fail=true; assert(pc("PRESS")=="ERR PC unavailable\n"); assert(mock::digitalLevels[18]==LOW);
 }

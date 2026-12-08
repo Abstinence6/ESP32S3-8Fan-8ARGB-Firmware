@@ -59,6 +59,12 @@ class LightC6EffectsTest(unittest.TestCase):
                                 return exact(length).decode('ascii')
 
                             self.assertIn(' FAN_GEOMETRY=1', command('VERSION?'))
+                            self.assertIn(' PC_HEARTBEAT=1 PC_TIMEOUT_MS=30000', command('VERSION?'))
+                            self.assertRegex(command('PCPRESENCE?'), r'^PCPRESENCE STATE=UNARMED TIMEOUT_MS=30000 REMAIN_MS=0\r\n$')
+                            self.assertTrue(command('PCHEARTBEAT extra').startswith('ERR '))
+                            self.assertTrue(command('PCPRESENCE? extra').startswith('ERR '))
+                            self.assertEqual(command('PCHEARTBEAT'), 'OK PCHEARTBEAT\r\n')
+                            self.assertRegex(command('PCPRESENCE?'), r'^PCPRESENCE STATE=ALIVE TIMEOUT_MS=30000 REMAIN_MS=\d+\r\n$')
                             self.assertEqual(command('FANLED? 1'), 'FANLED CH=1 RING=30 HUB=0 LEDS=30\r\n')
                             for invalid in ('FANLED? 2', 'FANLED 2 20 10', 'FANLED 1 20 9',
                                             'FANLED 1 0 0', 'FANLED 1 170 1', 'FANLED? 0',
@@ -87,6 +93,19 @@ class LightC6EffectsTest(unittest.TestCase):
                 '-DFANARGB_LIGHT_C6=1', '-DARDUINO_USB_CDC_ON_BOOT=1',
                 '-Iinclude', '-Isrc/Light', '-Itest/native/mock',
                 'test/native/test_light_c6_fan_geometry.cpp', 'test/native/mock/Arduino.cpp',
+                'src/Light/C6PinConfig.cpp', 'src/Light/C6Ota.cpp', 'src/ArgbController.cpp',
+                '-o', out,
+            ], cwd=ROOT, check=True, timeout=60)
+            subprocess.run([out], cwd=folder, check=True, timeout=5)
+
+    def test_pc_presence_timeout_and_preserved_lighting(self):
+        with tempfile.TemporaryDirectory(prefix='light-c6-presence-') as folder:
+            out = Path(folder) / 'pc-presence'
+            subprocess.run([
+                os.environ.get('CXX', 'g++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                '-DFANARGB_LIGHT_C6=1', '-DARDUINO_USB_CDC_ON_BOOT=1',
+                '-Iinclude', '-Isrc/Light', '-Itest/native/mock',
+                'test/native/test_light_c6_pc_presence.cpp', 'test/native/mock/Arduino.cpp',
                 'src/Light/C6PinConfig.cpp', 'src/Light/C6Ota.cpp', 'src/ArgbController.cpp',
                 '-o', out,
             ], cwd=ROOT, check=True, timeout=60)

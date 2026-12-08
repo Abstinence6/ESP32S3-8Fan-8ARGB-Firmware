@@ -7,6 +7,9 @@
 #include "ArgbEffects.h"
 #include "ArgbReactive.h"
 #include "ArgbAudio.h"
+#ifdef FANARGB_LIGHT_C6
+#include "LightPcPresence.h"
+#endif
 
 // Eight RGB24 addressable outputs. Internal raw pixel buffers allow a single
 // *global* approximate power budget to be applied to every output, including
@@ -22,7 +25,13 @@ public:
     bool lightingEnabled() const {return lightingEnabled_;}
     void setPcStandby(bool paused);
     bool pcStandby() const {return pcStandby_;}
-    bool lightingOutputEnabled() const {return lightingEnabled_&&!pcStandby_;}
+    bool lightingOutputEnabled() const {
+#ifdef FANARGB_LIGHT_C6
+        return lightingEnabled_&&!pcStandby_&&!pcPresence_.paused();
+#else
+        return lightingEnabled_&&!pcStandby_;
+#endif
+    }
     bool setRainbow(uint8_t channel);
     bool setEffect(uint8_t channel, const argbeffects::Scene& config);
     bool startEffect(uint8_t channel);
@@ -87,6 +96,9 @@ public:
     bool flushLastLighting(); // also called before an intentional controller restart
     argbeffects::FanGeometry fanGeometry(uint8_t channel) const;
     bool configureFanLeds(uint8_t channel,uint16_t ring,uint16_t hub);
+    void pcHeartbeat(uint32_t nowMs);
+    lightpresence::State pcPresenceState(uint32_t nowMs) const {return pcPresence_.state(nowMs);}
+    uint32_t pcPresenceRemainingMs(uint32_t nowMs) const {return pcPresence_.remainingMs(nowMs);}
 #endif
     // Temporary, non-persistent identification overlay. Never changes mode.
     bool identify(uint8_t channel, uint32_t nowMs);
@@ -157,6 +169,7 @@ private:
         uint32_t crc=0;
     };
 #ifdef FANARGB_LIGHT_C6
+    lightpresence::Watchdog pcPresence_;
     // Independent of Config, GroupStore and LastLighting: old firmware can
     // continue to read its original records without an ABI migration.
     struct FanLedStore {

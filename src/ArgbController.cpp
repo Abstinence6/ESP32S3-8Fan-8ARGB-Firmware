@@ -153,6 +153,7 @@ bool ArgbController::configureFanLeds(uint8_t ch,uint16_t ring,uint16_t hub) {
 bool ArgbController::begin() {
     lightingEnabled_=true;pcStandby_=false;
 #ifdef FANARGB_LIGHT_C6
+    pcPresence_.begin(millis());
     restoringLast_ = true;
     lastDirty_ = lastStored_ = false;
     lastLighting_ = LastLighting{};
@@ -611,10 +612,23 @@ void ArgbController::setPcStandby(bool paused) {
     pcStandby_=paused;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
 }
+#ifdef FANARGB_LIGHT_C6
+void ArgbController::pcHeartbeat(uint32_t nowMs) {
+    // A packet can arrive before update() observes an elapsed timeout.
+    const bool wasAbsent=pcPresence_.state(nowMs)==lightpresence::State::Absent;
+    if(wasAbsent && identifyChannel_<board::kChannelCount) cancelIdentification(identifyChannel_);
+    pcPresence_.heartbeat(nowMs);
+    if(wasAbsent)
+        for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
+}
+#endif
 void ArgbController::markDirty(uint8_t ch) {
     if (pinmap::argbEnabled(ch)) dirty_[ch] = true;
 }
 bool ArgbController::identify(uint8_t ch, uint32_t nowMs) {
+#ifdef FANARGB_LIGHT_C6
+    if(pcStandby_ || pcPresence_.state(nowMs)==lightpresence::State::Absent) return false;
+#endif
     if (!pinmap::argbEnabled(ch) || !pixelCount(ch)) return false;
     if (identifyChannel_ < board::kChannelCount) markDirty(identifyChannel_);
     identifyChannel_ = ch;
@@ -650,6 +664,9 @@ uint8_t ArgbController::safetyWarning(uint8_t ch) const {
     return ch < board::kChannelCount ? safetyWarnings_[ch] : 0;
 }
 ArgbController::Rgb ArgbController::effectiveColor(uint8_t ch, uint16_t pixel) const {
+#ifdef FANARGB_LIGHT_C6
+    if(pcPresence_.paused()) return Rgb();
+#endif
     // A non-destructive override on only the first three LEDs: original scene
     // buffers remain intact and can immediately resume when the fault clears.
     if (safetyWarnings_[ch] && warningOn_ && pixel < 3U) {
@@ -676,6 +693,9 @@ ArgbController::Rgb ArgbController::effectiveColor(uint8_t ch, uint16_t pixel) c
     return Rgb(frame_[ch][index], frame_[ch][index + 1], frame_[ch][index + 2]);
 }
 uint8_t ArgbController::effectiveBrightness(uint8_t ch, uint16_t pixel) const {
+#ifdef FANARGB_LIGHT_C6
+    if(pcPresence_.paused()) return 0;
+#endif
     // Even an intentionally-off zone can warn. Limit indicator brightness,
     // and apply the SAME global power budget as the underlying RGB scene.
     if (safetyWarnings_[ch] && warningOn_ && pixel < 3U) return 64;
@@ -1136,6 +1156,11 @@ bool ArgbController::setPixels(uint8_t ch, const uint8_t* rgb, uint16_t count) {
     memcpy(frame_[ch], rgb, count * 3U);
     memset(frame_[ch] + count * 3U, 0, (strips_[ch].numPixels() - count) * 3U);
     markDirty(ch);
+#ifdef FANARGB_LIGHT_C6
+    // USB and direct LAN receivers call only after frame/session/lease checks.
+    // Rejected or disabled traffic, queries and MQTT cannot renew this lease.
+    pcHeartbeat(lastExternalFrameMs_[ch]);
+#endif
     // LED output deferred to update() so fan control/serial input get priority.
     return true;
 }
@@ -1274,6 +1299,13 @@ uint8_t ArgbController::getStoredBrightness(uint8_t ch) const {
 }
 void ArgbController::update(uint32_t nowMs) {
 #ifdef FANARGB_LIGHT_C6
+    const bool wasAbsent=pcPresence_.paused();
+    pcPresence_.poll(nowMs);
+    if(!wasAbsent && pcPresence_.paused()) {
+        // Volatile output gating does not modify scene state or other gates.
+        if(identifyChannel_<board::kChannelCount) cancelIdentification(identifyChannel_);
+        for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
+    }
     if (lastDirty_ && nowMs - lastChangeAt_ >= kLastSaveDelayMs) flushLastLighting();
 #endif
     if (identifyChannel_ < board::kChannelCount) {

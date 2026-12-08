@@ -1,5 +1,6 @@
 #include "LightMqtt.h"
 #include "LightPins.h"
+#include "C6PinConfig.h"
 
 namespace lightnet {
 namespace {
@@ -17,13 +18,17 @@ void LightMqtt::poll(ArgbController& leds, bool discovery, uint32_t now) {
     const auto session = session_.load();
     LightCommand command;
     for (unsigned n = 0; n < 8 && commands_.pop(command); ++n) {
-        if (connected() && freshCommand(command, session_.load(), millis())) applyCommand(leds, command);
+        if (!connected() || !freshCommand(command, session_.load(), millis())) continue;
+        if (powerCommand(command)) lightpins::requestPcPower(pcAction(command));
+        else applyCommand(leds, command);
     }
     if (session == snapshotSession_ && now - snapshotAt_ < 200U) return;
     Snapshot snapshot;
     snapshot.generation = desired_.generation;
     snapshot.session = session;
+    snapshot.when = now;
     snapshot.discovery = discovery;
+    snapshot.pc = lightpins::pcPowerStatus();
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) snapshot.zones[ch] = readLight(leds, ch);
     if (snapshots_.push(snapshot)) { snapshotAt_ = now; snapshotSession_ = session; }
 }
@@ -90,8 +95,12 @@ void LightMqtt::step() {
         return;
     }
     Snapshot snap;
-    if (!snapshots_.pop(snap) || snap.generation != generation_.load() || snap.session != session_.load() || !snap.session) return;
+    if (!snapshots_.pop(snap)) return;
+    Snapshot newer;
+    if (snapshots_.pop(newer)) snap = newer;
+    if (!current(snap)) return;
     if (publishState(snap)) { last_ = snap; sent_ = true; }
+    else sent_ = false; // Repair partial writes even if the next state matches last_.
 }
 void LightMqtt::event(void* arg, esp_event_base_t, int32_t id, void* raw) {
     auto& self = *static_cast<LightMqtt*>(arg);
@@ -108,6 +117,10 @@ void LightMqtt::event(void* arg, esp_event_base_t, int32_t id, void* raw) {
                 zoneTopic(topic, cfg.base, ch + 1, suffix);
                 if (esp_mqtt_client_subscribe(event->client, topic, 0) < 0) { ok = false; break; }
             }
+        }
+        for (const char* suffix : {"set", "force_off/set"}) {
+            snprintf(topic, sizeof(topic), "%s/pc/%s", cfg.base, suffix);
+            if (esp_mqtt_client_subscribe(event->client, topic, 0) < 0) ok = false;
         }
         if (ok) {
             self.session_.store(self.serial_.fetch_add(1) + 1);
@@ -127,36 +140,77 @@ void LightMqtt::event(void* arg, esp_event_base_t, int32_t id, void* raw) {
 bool LightMqtt::publish(const char* topic, const char* text) const {
     return esp_mqtt_client_publish(client_, topic, text, 0, 0, true) >= 0;
 }
-bool LightMqtt::publishDiscovery(uint8_t ch, bool enabled) const {
+bool LightMqtt::current(const Snapshot& snapshot) const {
+    return snapshot.session && snapshot.session == session_.load() && snapshot.generation == generation_.load() &&
+           millis() - snapshot.when <= 1000U;
+}
+bool LightMqtt::publish(const Snapshot& snapshot, const char* topic, const char* text) const {
+    // The preceding publish may have blocked through a reconnect or long stall.
+    return current(snapshot) && publish(topic, text);
+}
+bool LightMqtt::publishDiscovery(const Snapshot& snapshot, uint8_t ch, bool enabled) const {
     char topic[100], config[640];
     return discoveryRecord(running_.base, ch + 1, enabled, topic, sizeof(topic), config, sizeof(config)) &&
-           publish(topic, config);
+           publish(snapshot, topic, config);
+}
+
+bool LightMqtt::publishPower(const Snapshot& snapshot, bool first) const {
+    const auto& now = snapshot.pc;
+    const auto& before = last_.pc;
+    char topic[110], config[768];
+    // Clear retained availability first on a new session. State is always
+    // published before re-enabling commands, including unknown (HA: "None").
+    if (first || now.available != before.available || now.forceAvailable != before.forceAvailable) {
+        for (const char* suffix : {"availability", "force_off/availability"}) {
+            snprintf(topic, sizeof(topic), "%s/pc/%s", running_.base, suffix);
+            if (!publish(snapshot, topic, "offline")) return false;
+        }
+    }
+    if (first || snapshot.discovery != last_.discovery || now.configured != before.configured) {
+        for (bool force : {false, true}) {
+            if (!powerDiscoveryRecord(running_.base, force, snapshot.discovery && now.configured,
+                                      topic, sizeof(topic), config, sizeof(config)) || !publish(snapshot, topic, config)) return false;
+        }
+    }
+    if (first || now.state != before.state) {
+        snprintf(topic, sizeof(topic), "%s/pc/state", running_.base);
+        const char* value = now.state == lightpower::State::On ? "ON" : now.state == lightpower::State::Off ? "OFF" : "None";
+        if (!publish(snapshot, topic, value)) return false;
+    }
+    if (first || now.available != before.available || now.forceAvailable != before.forceAvailable) {
+        snprintf(topic, sizeof(topic), "%s/pc/availability", running_.base);
+        if (!publish(snapshot, topic, now.available ? "online" : "offline")) return false;
+        snprintf(topic, sizeof(topic), "%s/pc/force_off/availability", running_.base);
+        if (!publish(snapshot, topic, now.forceAvailable ? "online" : "offline")) return false;
+    }
+    return true;
 }
 
 bool LightMqtt::publishState(const Snapshot& snapshot) {
     const bool first = !sent_ || last_.session != snapshot.session;
     char topic[90], value[16];
-    if (first) {
-        snprintf(topic, sizeof(topic), "%s/availability", running_.base);
-        if (!publish(topic, "online")) return false;
-    }
+    if (!publishPower(snapshot, first)) return false;
     for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
-        if (snapshot.session != session_.load() || snapshot.generation != generation_.load()) return false;
+        if (!current(snapshot)) return false;
         const auto& now = snapshot.zones[ch];
         const auto& before = last_.zones[ch];
         // A zone removed by a saved pin map may still have a retained HA
         // entity from the previous boot. Publish a tombstone for it too.
         if ((first || snapshot.discovery != last_.discovery || now.available != before.available) &&
-            !publishDiscovery(ch, snapshot.discovery && now.available)) return false;
+            !publishDiscovery(snapshot, ch, snapshot.discovery && now.available)) return false;
         if (!now.available || (!first && sameState(now, before))) continue;
         zoneTopic(topic, running_.base, ch + 1, "state");
-        if (!publish(topic, now.on ? "ON" : "OFF")) return false;
+        if (!publish(snapshot, topic, now.on ? "ON" : "OFF")) return false;
         zoneTopic(topic, running_.base, ch + 1, "rgb/state");
         snprintf(value, sizeof(value), "%u,%u,%u", now.r, now.g, now.b);
-        if (!publish(topic, value)) return false;
+        if (!publish(snapshot, topic, value)) return false;
         zoneTopic(topic, running_.base, ch + 1, "brightness/state");
         snprintf(value, sizeof(value), "%u", now.brightness);
-        if (!publish(topic, value)) return false;
+        if (!publish(snapshot, topic, value)) return false;
+    }
+    if (first) {
+        snprintf(topic, sizeof(topic), "%s/availability", running_.base);
+        if (!publish(snapshot, topic, "online")) return false;
     }
     return true;
 }

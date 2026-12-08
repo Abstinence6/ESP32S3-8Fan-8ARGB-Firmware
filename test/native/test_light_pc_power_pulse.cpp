@@ -10,6 +10,6 @@ int main() {
     f.fail=false; assert(p.start(true, false)==lightpower::PulseResult::Started && f.high && f.ms==500);
     assert(p.start(true, true)==lightpower::PulseResult::Busy && f.ms==500);
     p.release(); assert(!f.high && !p.active());
-    assert(p.start(true, true)==lightpower::PulseResult::Started && f.high && f.ms==2000);
+    assert(p.start(true, true)==lightpower::PulseResult::Started && f.high && f.ms==5000);
     p.release(); assert(!f.high && !p.active());
 }

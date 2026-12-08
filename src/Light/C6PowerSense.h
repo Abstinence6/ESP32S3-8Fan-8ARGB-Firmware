@@ -1,13 +1,15 @@
 #pragma once
 #include <Arduino.h>
+#include "C6PowerState.h"
 
 namespace lightpower {
-// Report only debounced electrical level. No circuit/polarity evidence exists,
-// so an input reading cannot authorize or even imply a motherboard power state.
+// Legacy inputs report only an electrical level. Interpreting PC state needs
+// an explicit, persisted polarity bound to the applied PWR_LED pin.
 class LedSense {
 public:
-    void begin(int pin) {
+    void begin(int pin, Polarity polarity = Polarity::None) {
         pin_ = pin;
+        polarity_ = polarity;
         observed_ = level_ = -1;
         if (pin_ >= 0) pinMode(pin_, INPUT);
     }
@@ -19,11 +21,20 @@ public:
             observed_ = sample;
             level_ = -1;
             since_ = now;
-        } else if (now - since_ >= (sample == HIGH ? 100U : 2000U)) level_ = sample;
+        } else {
+            const int active = polarity_ == Polarity::Low ? LOW : HIGH;
+            if (now - since_ >= (sample == active ? 100U : 2000U)) level_ = sample;
+        }
     }
     const char* level() const { return level_ < 0 ? "NA" : level_ == HIGH ? "1" : "0"; }
+    State state() const {
+        if (level_ < 0 || polarity_ == Polarity::None) return State::Unknown;
+        const int active = polarity_ == Polarity::High ? HIGH : LOW;
+        return level_ == active ? State::On : State::Off;
+    }
 private:
     int pin_ = -1, observed_ = -1, level_ = -1;
     uint32_t since_ = 0;
+    Polarity polarity_ = Polarity::None;
 };
 }

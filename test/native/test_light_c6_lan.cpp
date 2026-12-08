@@ -93,6 +93,10 @@ static void testSocket() {
 
 int main() {
     assert(parse("VERSION?\n").verb == Verb::Version);
+    assert(parse("PCHEARTBEAT\n").verb==Verb::PcHeartbeat);
+    assert(parse("PCPRESENCE?\n").verb==Verb::PcPresenceRead);
+    assert(parse("PCHEARTBEAT extra\n").verb==Verb::Rejected);
+    assert(parse("PCPRESENCE? extra\n").verb==Verb::Rejected);
     assert(parse("PC STATUS\n").verb == Verb::PowerStatus);
     auto color = parse("LED 8 255 0 17\n");
     assert(color.verb == Verb::Color && color.channel == 8 && color.r == 255 && color.g == 0 && color.b == 17);

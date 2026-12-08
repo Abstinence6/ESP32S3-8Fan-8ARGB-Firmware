@@ -43,17 +43,21 @@ private:
         char host[64] = {}, user[32] = {}, password[64] = {}, base[40] = {};
     };
     struct Snapshot {
-        uint32_t generation = 0, session = 0;
+        uint32_t generation = 0, session = 0, when = 0;
         bool discovery = false;
         LightState zones[board::kChannelCount];
+        lightpower::Status pc;
     };
     static void run(void* arg);
     static void event(void* arg, esp_event_base_t base, int32_t id, void* raw);
     void step();
     void shutdown();
     bool publish(const char* topic, const char* text) const;
+    bool current(const Snapshot& value) const;
+    bool publish(const Snapshot& value, const char* topic, const char* text) const;
     bool publishState(const Snapshot& value);
-    bool publishDiscovery(uint8_t channel, bool enabled) const;
+    bool publishDiscovery(const Snapshot& value, uint8_t channel, bool enabled) const;
+    bool publishPower(const Snapshot& value, bool first) const;
 
     taskmailbox::Queue<Config, 3> configs_;
     taskmailbox::Queue<LightCommand, 8> commands_;

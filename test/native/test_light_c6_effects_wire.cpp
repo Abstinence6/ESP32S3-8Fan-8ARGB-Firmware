@@ -47,6 +47,49 @@ static void renderFrame() {
     }
 }
 
+static uint32_t presenceRemaining() {
+    const auto reply=send("PCPRESENCE?");
+    const auto at=reply.find(" REMAIN_MS=");
+    assert(at!=std::string::npos);
+    return std::stoul(reply.substr(at+11));
+}
+
+static std::string usbPixel(uint8_t channel) {
+    std::string usb={char(0xa5),char(0x5a),char(channel),1,0,12,34,56};
+    uint16_t crc=0xffff;
+    for(size_t i=2;i<usb.size();++i) {
+        crc^=uint16_t(uint8_t(usb[i]))<<8;
+        for(unsigned bit=0;bit<8;++bit) crc=(crc<<1)^((crc&0x8000)?0x1021:0);
+    }
+    usb+=char(crc);usb+=char(crc>>8);
+    return usb;
+}
+
+static void checkPresenceBootWire() {
+    assert(send("PCPRESENCE?")=="PCPRESENCE STATE=UNARMED TIMEOUT_MS=30000 REMAIN_MS=0\n");
+    mock::currentMs+=90000;
+    contains(send("VERSION?"),"PC_HEARTBEAT=1 PC_TIMEOUT_MS=30000");
+    assert(send("PCHEARTBEAT extra")=="ERR arguments\n");
+    assert(send("PCPRESENCE? extra")=="ERR arguments\n");
+    assert(send("PCPRESENCE?")=="PCPRESENCE STATE=UNARMED TIMEOUT_MS=30000 REMAIN_MS=0\n");
+    // A CRC-valid USB frame cannot arm presence before USB PING enabled RX.
+    Serial.send(usbPixel(2));loop();
+    assert(send("PCPRESENCE?")=="PCPRESENCE STATE=UNARMED TIMEOUT_MS=30000 REMAIN_MS=0\n");
+    assert(send("PCHEARTBEAT")=="OK PCHEARTBEAT\n");
+    mock::currentMs+=29999;
+    contains(send("VERSION?"),"PC_HEARTBEAT=1 PC_TIMEOUT_MS=30000");
+    assert(send("PCHEARTBEAT extra")=="ERR arguments\n");
+    assert(presenceRemaining()==1);
+    ++mock::currentMs;
+    contains(send("CONSOLE_SYNC 0123456789abcdef"),"CONSOLE_SYNC 0123456789abcdef");
+    assert(send("PCPRESENCE?")=="PCPRESENCE STATE=ABSENT TIMEOUT_MS=30000 REMAIN_MS=0\n");
+    // A CRC-valid USB frame cannot wake the controller before USB PING enabled RX.
+    Serial.send(usbPixel(2));loop();
+    assert(presenceRemaining()==0);
+    assert(send("PCHEARTBEAT")=="OK PCHEARTBEAT\n");
+    assert(send("PCPRESENCE?")=="PCPRESENCE STATE=ALIVE TIMEOUT_MS=30000 REMAIN_MS=30000\n");
+}
+
 static argbeffects::Group spatialGroup(uint8_t layout) {
     argbeffects::Group group{};
     group.layout = layout;
@@ -218,29 +261,38 @@ static void checkSharedSession() {
         const uint8_t frame[] = {0x41, sequence, 1, ch, 0, 0, 0, 0, 0, 3, 33, 66, 99};
         assert(sendto(fd, frame, sizeof(frame), 0, reinterpret_cast<sockaddr*>(&target), sizeof(target)) == sizeof(frame));
     };
+    mock::currentMs+=30000;
+    assert(send("PING")=="PONG 5\n");
+    assert(presenceRemaining()==0); // A generic handshake is not PC presence.
     assert(lightrgb::listening());
     sendDdp(2, 1);
     sendDdp(3, 1);
     renderFrame();
+    contains(send("PCPRESENCE?"),"STATE=ALIVE");
     assert(lightrgb::owns(1) && lightrgb::owns(2));
+    const auto beforeRejected=presenceRemaining();
+    mock::currentMs+=100;
+    sendDdp(2,1); // duplicate sequence
+    sendDdp(1,1); // unassigned channel
+    loop();
+    assert(presenceRemaining()==beforeRejected-100);
     assert(send("PING") == "PONG 5\n");
     renderFrame();
     assert(lightrgb::owns(1) && lightrgb::owns(2));
     assert(Adafruit_NeoPixel::shown(19)[0] == 0x214263);
     assert(Adafruit_NeoPixel::shown(20)[0] == 0x214263);
 
-    // One USB pixel, CRC-16/CCITT over channel, length and RGB.
-    std::string usb = {char(0xA5), char(0x5A), 2, 1, 0, 12, 34, 56};
-    uint16_t crc = 0xffff;
-    for (size_t i = 2; i < usb.size(); ++i) {
-        crc ^= uint16_t(uint8_t(usb[i])) << 8;
-        for (unsigned b = 0; b < 8; ++b) crc = (crc << 1) ^ ((crc & 0x8000) ? 0x1021 : 0);
-    }
-    usb += char(crc);
-    usb += char(crc >> 8);
+    const auto usb=usbPixel(2);
+    auto invalid=usb;
+    invalid.back()^=1;
+    const auto beforeCorrupt=presenceRemaining();
+    mock::currentMs+=100;
+    Serial.send(invalid);loop();
+    assert(presenceRemaining()==beforeCorrupt-100);
     Serial.send(usb);
     sendDdp(2, 2);
     renderFrame();
+    assert(presenceRemaining()>beforeCorrupt-100); // only the accepted USB frame renewed it
     assert(!lightrgb::owns(1) && lightrgb::owns(2));
     assert(Adafruit_NeoPixel::shown(19)[0] == 0x0c2238);
 #if ARDUINO_USB_CDC_ON_BOOT
@@ -258,6 +310,7 @@ static void checkSharedSession() {
 int main() {
     seedLightC6Pins("-1 19 20 -1 -1 -1 -1 -1");
     setup();
+    checkPresenceBootWire();
     contains(send("VERSION?"), " FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1");
     contains(send("VERSION?"), " AUTO_FX=1");
     contains(send("VERSION?"), " FAN_GEOMETRY=1");

@@ -45,18 +45,25 @@ constexpr uint32_t kLegacyFormat = 0x31475036; // C6 ARGB pin record, version 1
 constexpr uint32_t kRoleFormat = 0x32475036;   // C6 ARGB and PC roles, version 2
 constexpr uint32_t kStatusFormat = 0x33475036; // v3: adds configurable status LED
 constexpr char kKey[] = "map";
+constexpr uint32_t kSenseFormat = 0x31535036; // PC sense polarity, version 1
+constexpr char kSenseKey[] = "pc-sense";
 struct LegacyRecord { uint32_t format; LegacyMap pins; uint32_t crc; };
 struct RoleRecord { uint32_t format; RoleMap pins; uint8_t reserved[2]; uint32_t crc; };
 struct StatusRecord { uint32_t format; Map pins; uint8_t reserved; uint32_t crc; };
+struct SenseRecord { uint32_t format; int8_t pin; lightpower::Polarity polarity; uint8_t reserved[2]; uint32_t crc; };
 static_assert(sizeof(LegacyRecord) == 16 && offsetof(LegacyRecord, crc) == 12, "C6 pin record v1 layout");
 static_assert(sizeof(RoleRecord) == 20 && offsetof(RoleRecord, crc) == 16, "C6 pin record v2 layout");
 static_assert(sizeof(StatusRecord) == 20 && offsetof(StatusRecord, crc) == 16, "C6 pin record v3 layout");
+static_assert(sizeof(SenseRecord) == 12 && offsetof(SenseRecord, crc) == 8, "C6 PC sense record v1 layout");
 enum class State { Empty, Valid, Invalid, Unavailable };
 const char* const kStates[] = {"EMPTY", "VALID", "INVALID", "UNAVAILABLE"};
 nvs_handle_t nvs;
 Map configured = kNone, effective = kNone;
 State state = State::Unavailable;
 lightpower::LedSense powerLed;
+SenseRecord sense{};
+bool senseValid = false;
+lightpower::CommandLatch powerCommands;
 #if defined(ARDUINO_ARCH_ESP32)
 std::mutex powerLock;
 esp_timer_handle_t powerTimer = nullptr;
@@ -134,6 +141,81 @@ State readSaved(Map& pins) {
 }
 
 bool pending() { return state == State::Valid && configured != effective; }
+
+bool readSense(SenseRecord& candidate) {
+    nvs_type_t type;
+    size_t length = sizeof(candidate);
+    if (!nvs || nvs_find_key(nvs, kSenseKey, &type) != ESP_OK || type != NVS_TYPE_BLOB ||
+        nvs_get_blob(nvs, kSenseKey, &candidate, &length) != ESP_OK || length != sizeof(candidate) ||
+        candidate.format != kSenseFormat || candidate.reserved[0] || candidate.reserved[1] ||
+        candidate.crc != checksum(candidate)) return false;
+    if (candidate.polarity == lightpower::Polarity::None) return candidate.pin == -1;
+    return (candidate.polarity == lightpower::Polarity::High || candidate.polarity == lightpower::Polarity::Low) &&
+           candidate.pin >= 0 && allowed(candidate.pin);
+}
+
+lightpower::Polarity configuredPolarity() {
+    return senseValid && sense.pin >= 0 && sense.pin == configured[kPowerLed]
+        ? sense.polarity : lightpower::Polarity::None;
+}
+
+lightpower::Polarity appliedPolarity() {
+    return !pending() && sense.pin == effective[kPowerLed]
+        ? configuredPolarity() : lightpower::Polarity::None;
+}
+
+void resetPowerSense() {
+    powerLed.begin(effective[kPowerLed], appliedPolarity());
+    powerCommands = lightpower::CommandLatch{};
+}
+
+bool saveSense(lightpower::Polarity polarity, int8_t pin) {
+    SenseRecord candidate{kSenseFormat, polarity == lightpower::Polarity::None ? int8_t(-1) : pin, polarity, {}, 0};
+    candidate.crc = checksum(candidate);
+    if (senseValid && !memcmp(&candidate, &sense, sizeof(candidate))) return true;
+    if (!nvs || state == State::Unavailable || nvs_set_blob(nvs, kSenseKey, &candidate, sizeof(candidate)) != ESP_OK)
+        return false;
+    SenseRecord saved{};
+    if (nvs_commit(nvs) != ESP_OK || !readSense(saved) || memcmp(&saved, &candidate, sizeof(candidate))) {
+        // A partially successful NVS operation cannot authorize an input level.
+        senseValid = false;
+        resetPowerSense();
+        return false;
+    }
+    sense = saved;
+    senseValid = true;
+    resetPowerSense();
+    return true;
+}
+
+void printPcState(Stream& out) {
+    const auto polarity = configuredPolarity();
+    const auto actual = pcPowerStatus().state;
+    out.print(F("PCSTATE POLARITY="));
+    out.print(polarity == lightpower::Polarity::High ? "high" : polarity == lightpower::Polarity::Low ? "low" : "none");
+    out.print(F(" STATE="));
+    out.print(actual == lightpower::State::On ? "on" : actual == lightpower::State::Off ? "off" : "unknown");
+    out.print(F(" PWR_LED_LEVEL=")); out.println(powerLed.level());
+}
+
+const char* savePolarity(char*& arguments) {
+    const char* value = strtok_r(nullptr, " \t", &arguments);
+    if (!value || strtok_r(nullptr, " \t", &arguments)) return "ERR PCSTATE arguments";
+    lightpower::Polarity polarity;
+    if (!strcmp(value, "none")) polarity = lightpower::Polarity::None;
+    else if (!strcmp(value, "high")) polarity = lightpower::Polarity::High;
+    else if (!strcmp(value, "low")) polarity = lightpower::Polarity::Low;
+    else return "ERR PCSTATE arguments";
+    if (polarity != lightpower::Polarity::None && configured[kPowerLed] < 0) return "ERR PCSTATE PWR_LED unavailable";
+    if (lightota::busy()) return "ERR PCSTATE OTA busy";
+#if defined(ARDUINO_ARCH_ESP32)
+    {
+        std::lock_guard<std::mutex> guard(powerLock);
+        if (powerPulse.active()) return "ERR PCSTATE busy";
+    }
+#endif
+    return saveSense(polarity, configured[kPowerLed]) ? "OK PCSTATE_SAVED" : "ERR PCSTATE NVS";
+}
 
 void printMap(Stream& out, const Map& pins, size_t first, size_t end) {
     for (size_t i = first; i < end; ++i) {
@@ -226,6 +308,10 @@ const char* save(char*& arguments, size_t count) {
     if (lightota::busy()) return "ERR PINCFG OTA busy";
     if (state == State::Unavailable) return "ERR PINCFG NVS";
     if (state == State::Valid && candidate == configured) return "OK PINCFG_SAVED";
+    // Invalidate before the map write, even for A -> B -> A without a reboot.
+    // A failed map save may leave polarity unset, but cannot revive old wiring.
+    if (candidate[kPowerLed] != configured[kPowerLed] && !saveSense(lightpower::Polarity::None, -1))
+        return "ERR PINCFG NVS";
     if (store(candidate) != ESP_OK || nvs_commit(nvs) != ESP_OK)
         return "ERR PINCFG NVS";
     state = readSaved(configured);
@@ -235,12 +321,17 @@ const char* save(char*& arguments, size_t count) {
 
 void begin() {
     configured = effective = kNone;
+    sense = SenseRecord{};
+    senseValid = false;
     if (nvs) nvs_close(nvs);
     nvs = 0;
     state = nvs_open("light-c6-pins", NVS_READWRITE, &nvs) == ESP_OK
         ? readSaved(configured) : State::Unavailable;
     if (state == State::Empty) configured = kDefault;
     effective = configured;
+#if defined(ARDUINO_ARCH_ESP32)
+    powerPin = -1;
+#endif
     if (effective[kPowerSwitch] >= 0) {
 #if defined(ARDUINO_ARCH_ESP32)
         powerPin = effective[kPowerSwitch];
@@ -256,11 +347,63 @@ void begin() {
         pinMode(effective[kPowerSwitch], INPUT);
 #endif
     }
-    powerLed.begin(effective[kPowerLed]);
+    senseValid = readSense(sense);
+    resetPowerSense();
 }
 
-void pollPowerSense(uint32_t now) { powerLed.poll(now); }
+void pollPowerSense(uint32_t now) {
+    powerLed.poll(now);
+    powerCommands.observe(appliedPolarity() == lightpower::Polarity::None ? lightpower::State::Unknown : powerLed.state());
+}
 const char* powerLedLevel() { return powerLed.level(); }
+lightpower::Status pcPowerStatus() {
+    lightpower::Status result;
+    result.configured = effective[kPowerSwitch] >= 0 && effective[kPowerLed] >= 0;
+    const bool hasPolarity = appliedPolarity() != lightpower::Polarity::None;
+    if (hasPolarity) result.state = powerLed.state();
+#if defined(ARDUINO_ARCH_ESP32)
+    std::lock_guard<std::mutex> guard(powerLock);
+    result.available = result.configured && hasPolarity && powerTimer && powerPin == effective[kPowerSwitch] &&
+                       !pending() && !lightota::busy();
+    result.busy = powerPulse.active();
+    result.forceAvailable = result.available && result.state == lightpower::State::On && !result.busy &&
+                            !powerCommands.repeated(lightpower::Command::ForceOff);
+#endif
+    return result;
+}
+
+lightpower::Result requestPcPower(lightpower::Command command) {
+#if defined(ARDUINO_ARCH_ESP32)
+    const auto actual = pcPowerStatus();
+    if (!actual.available || actual.state == lightpower::State::Unknown) return lightpower::Result::Unavailable;
+    switch (command) {
+        case lightpower::Command::On:
+            if (actual.state == lightpower::State::On) return lightpower::Result::NoChange;
+            break;
+        case lightpower::Command::Off:
+            if (actual.state == lightpower::State::Off) return lightpower::Result::NoChange;
+            break;
+        case lightpower::Command::ForceOff:
+            if (actual.state != lightpower::State::On) return lightpower::Result::Unavailable;
+            break;
+        default: return lightpower::Result::Unavailable;
+    }
+    powerCommands.observe(actual.state);
+    if (powerCommands.repeated(command)) return lightpower::Result::Repeated;
+    std::lock_guard<std::mutex> guard(powerLock);
+    const bool available = powerPin >= 0 && powerTimer && !pending() && !lightota::busy();
+    const auto pulse = powerPulse.start(available, command == lightpower::Command::ForceOff);
+    if (pulse == lightpower::PulseResult::Started) {
+        powerCommands.started(command);
+        return lightpower::Result::Started;
+    }
+    if (pulse == lightpower::PulseResult::Busy) return lightpower::Result::Busy;
+    if (pulse == lightpower::PulseResult::TimerFailed) return lightpower::Result::TimerFailed;
+#else
+    (void)command;
+#endif
+    return lightpower::Result::Unavailable;
+}
 void readStatus(Stream& out, bool full, bool status) { printStatus(out, full, status); }
 int statusLedPin() { return effective[kStatusLed]; }
 bool restartPending() { return pending(); }
@@ -268,10 +411,17 @@ bool restartPending() { return pending(); }
 void powerConsole(char*& arguments, Stream& out) {
     const char* op = strtok_r(nullptr, " \t", &arguments);
 #if defined(ARDUINO_ARCH_ESP32)
-    if (op && (!strcmp(op, "PRESS") || !strcmp(op, "FORCE")) && !strtok_r(nullptr, " \t", &arguments)) {
+    if (op && !strcmp(op, "FORCE") && !strtok_r(nullptr, " \t", &arguments)) {
+        const auto result = requestPcPower(lightpower::Command::ForceOff);
+        if (result == lightpower::Result::Started) out.println(F("OK PC_PULSE"));
+        else if (result == lightpower::Result::Busy || result == lightpower::Result::Repeated) out.println(F("ERR PC busy"));
+        else out.println(F("ERR PC unavailable"));
+        return;
+    }
+    if (op && !strcmp(op, "PRESS") && !strtok_r(nullptr, " \t", &arguments)) {
         std::lock_guard<std::mutex> guard(powerLock);
         const bool available = powerPin >= 0 && powerTimer && !pending() && !lightota::busy();
-        const auto result = powerPulse.start(available, !strcmp(op, "FORCE"));
+        const auto result = powerPulse.start(available, false);
         if (result == lightpower::PulseResult::Started) out.println(F("OK PC_PULSE"));
         else if (result == lightpower::PulseResult::Busy) out.println(F("ERR PC busy"));
         else out.println(F("ERR PC unavailable"));
@@ -305,7 +455,13 @@ uint8_t argbPin(uint8_t ch) { return static_cast<uint8_t>(effective[ch]); }
 
 bool console(const char* command, char*& arguments, Stream& out) {
     const char* op = strtok_r(nullptr, " \t", &arguments);
-    if (!strcmp(command, "PINCFG?") && !op) {
+    if (!strcmp(command, "PCSTATE?") && !op) {
+        printPcState(out);
+    } else if (!strcmp(command, "PCSTATE") && op && !strcmp(op, "POLARITY")) {
+        out.println(savePolarity(arguments));
+    } else if (!strcmp(command, "PCSTATE?") || !strcmp(command, "PCSTATE")) {
+        out.println(F("ERR PCSTATE arguments"));
+    } else if (!strcmp(command, "PINCFG?") && !op) {
         printStatus(out, false);
     } else if (!strcmp(command, "PINCFG") && op && !strcmp(op, "FULL?") && !strtok_r(nullptr, " \t", &arguments)) {
         printStatus(out, true);

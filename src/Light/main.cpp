@@ -204,6 +204,17 @@ void handleLine(char* line) {
     auto unavailable = []() { serial_.println(F("ERR ARGB unavailable channel or NVS")); };
 
 #ifdef FANARGB_LIGHT_C6
+    if(!strcmp(command,"PCHEARTBEAT")) {
+        if(!noMore()) return error();
+        leds_.pcHeartbeat(millis());
+        serial_.println(F("OK PCHEARTBEAT"));
+        return;
+    }
+    if(!strcmp(command,"PCPRESENCE?")) {
+        if(!noMore()) return error();
+        lightargb::pcPresence(serial_,leds_,millis());
+        return;
+    }
     // A unique read-only boundary for the PC's exclusive USB console.
     // Unlike PING, this does not reset an RGB session or touch outputs.
     if (!strcmp(command, "CONSOLE_SYNC")) {
@@ -215,7 +226,8 @@ void handleLine(char* line) {
         return;
     }
     if (!strcmp(command, "PC")) { lightpins::powerConsole(save, serial_); return; }
-    if (!strcmp(command, "PINCFG?") || !strcmp(command, "PINCFG")) {
+    if (!strcmp(command, "PINCFG?") || !strcmp(command, "PINCFG") ||
+        !strcmp(command, "PCSTATE?") || !strcmp(command, "PCSTATE")) {
         if (lightpins::console(command, save, serial_)) {
             leds_.flushLastLighting();
             pinRebootAt = millis();
@@ -275,7 +287,7 @@ void handleLine(char* line) {
         serial_.print(lightpins::kDsPin != -1 ? 1 : 0);
         serial_.print(F(" SENSORS=")); serial_.print(probes.count());
 #else
-        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1 FAN_GEOMETRY=1"));
+        serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 PC_FORCE_MS=5000 PC_STATE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1 FAN_GEOMETRY=1 PC_HEARTBEAT=1 PC_TIMEOUT_MS=30000"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
         serial_.print(F(" STATUS_LED=1 STATUS_GPIO=1"));
 #endif

@@ -12,6 +12,7 @@ The basic records are `PING`, `VERSION?`, `WIFI CONFIG?` (or `WIFI STATUS`), `LE
 
 | Area | Allowed LAN records | Effect |
 | --- | --- | --- |
+| PC presence (`PC_HEARTBEAT=1`) | `PCHEARTBEAT`; `PCPRESENCE?` | A heartbeat renews the 30-second lighting gate; readback does not. See [PC presence](ESP32C6_LIGHT_PC_PRESENCE.md). |
 | Single strip | `BRIGHT <ch> <byte>`; `FX? <ch>`; `FX SET <ch> …`; `FX SAVE <ch> <0 or 1>` | Brightness or an explicit one-strip save persists; apply is live. No unscoped save. |
 | Spatial groups | `FXGROUP? <slot>`; `FXGROUP SET <slot> …`; `FXGROUP START/STOP <slot>`; `FXGROUP SAVE <slot> <0 or 1>` | The same order, angles and XY as USB; explicit save alone changes boot settings. |
 | Fan LED partitions (`FAN_GEOMETRY=1`) | `FANLED? <ch>`; `FANLED <ch> <ring> <hub>` | Persistent outer/hub counts for spatial sampling; sum must match the current strip count. See [fan geometry](ESP32C6_LIGHT_FAN_GEOMETRY.md). |
@@ -27,4 +28,4 @@ All records are parsed into a fixed set of typed requests; bytes are never passe
 
 ## PC power
 
-`PC STATUS` is read-only; see [C6 GPIO configuration](ESP32C6_LIGHT_PINCFG.md). The sampled input reports an electrical level or `NA`, never an inferred PC power state. `PWR_SW` is high impedance with no actuation code until this board's wiring, polarity and fail-release behavior can be confirmed independently of the PC.
+`PC STATUS` remains read-only and reports an electrical level or `NA`. The LAN dispatcher does not configure PC polarity or actuate the power switch. USB configuration and MQTT power controls have their own [PC power contract](ESP32C6_LIGHT_PC_MQTT.md); physical power state is independent of the lighting heartbeat.

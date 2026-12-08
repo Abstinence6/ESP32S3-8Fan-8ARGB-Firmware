@@ -5,6 +5,10 @@
 // hardware-backed release before driving HIGH; failure must leave the pin LOW.
 // The independently confirmed external hardware limiter remains required.
 namespace lightpower {
+constexpr uint32_t kPressMilliseconds = 500U;
+// ACPI power-button override requires more than four seconds. Release remains
+// timer-backed and bounded even if the host never changes its PWR_LED signal.
+constexpr uint32_t kForceMilliseconds = 5000U;
 enum class PulseResult { Started, Busy, Unavailable, TimerFailed };
 class Pulse {
 public:
@@ -15,7 +19,7 @@ public:
         if (!available) return PulseResult::Unavailable;
         if (active_) return PulseResult::Busy;
         active_ = true;
-        if (!arm_(force ? 2000U : 500U, context_)) {
+        if (!arm_(force ? kForceMilliseconds : kPressMilliseconds, context_)) {
             active_ = false;
             drive_(false, context_);
             return PulseResult::TimerFailed;

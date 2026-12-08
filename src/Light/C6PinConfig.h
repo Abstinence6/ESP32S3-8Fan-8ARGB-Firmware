@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include "C6PowerState.h"
 
 class Stream;
 namespace lightpins {
@@ -7,6 +8,9 @@ void begin();
 void disableOutputs();
 void pollPowerSense(uint32_t now);
 const char* powerLedLevel();
+// Main-loop-owned state and actuation; network tasks enqueue typed commands.
+lightpower::Status pcPowerStatus();
+lightpower::Result requestPcPower(lightpower::Command command);
 void readStatus(Stream& out, bool full, bool status = false);
 int statusLedPin();
 bool restartPending();

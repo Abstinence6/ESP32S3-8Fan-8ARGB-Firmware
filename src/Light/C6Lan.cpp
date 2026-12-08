@@ -43,7 +43,8 @@ Request parseRequest(const uint8_t* bytes, size_t size) {
     for (const Exact& item : {Exact{"PING", Verb::Ping}, {"VERSION?", Verb::Version},
                               {"WIFI CONFIG?", Verb::Wifi}, {"WIFI STATUS", Verb::Wifi},
                               {"LEDS", Verb::Counts}, {"ARGBSTATE?", Verb::ArgbState},
-                              {"PC STATUS", Verb::PowerStatus}, {"ALLOFF", Verb::AllOff},
+                              {"PC STATUS", Verb::PowerStatus}, {"PCHEARTBEAT", Verb::PcHeartbeat},
+                              {"PCPRESENCE?", Verb::PcPresenceRead}, {"ALLOFF", Verb::AllOff},
                               {"ARGBSTATUS", Verb::BudgetRead}, {"PINCFG FULL?", Verb::PinsRead}, {"PINCFG ALL?", Verb::PinsReadAll}}) {
         if (!strcmp(line, item.line)) return {item.verb};
     }
