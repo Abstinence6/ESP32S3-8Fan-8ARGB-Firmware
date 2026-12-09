@@ -1,68 +1,68 @@
 [
   {
     "repository": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
-    "source_commit": "40bd7ad658654619009b73476b0c68ec33281ee9",
-    "build_run": 48246607826,
+    "source_commit": "f7997c01c70b499cbdf8d3860f8573cb7362f5b8",
+    "build_run": 48329904237,
     "workflow_path": ".github/workflows/light-keyless-build.yml",
     "metadata": {
       "board": "WAVESHARE_ESP32_C6_ZERO",
-      "commit": "40bd7ad658654619009b73476b0c68ec33281ee9",
+      "commit": "f7997c01c70b499cbdf8d3860f8573cb7362f5b8",
       "component": "native_usb",
-      "elf": "9940cf96f32a3a40a7e8fb19c3ab2203f913d3a9a8d9007e894e31c5990d9c4b",
+      "elf": "3ebade903df0767b625f8eb354c414c39e261dbf80be23378b03375c292a7240",
       "file": "FanARGBLight-Waveshare-C6-Zero-CDC-app.bin",
       "image": "app-only",
       "pin_map": "ffffffffffffffff",
       "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
       "schema": 1,
-      "sha256": "aaac652ea5b3765f3e318dc8c5c3efd224b6ed7710276fc96005fca402efe819",
+      "sha256": "d3867085a37d07409aaabaf94177bcd52eefb4f3a709cc9fc8951a3eecc49265",
       "signature": "",
-      "size": 1290992,
-      "tag": "light-waveshare-c6-zero-r23",
+      "size": 1266800,
+      "tag": "light-waveshare-c6-zero-r25",
       "transport": "native_usb",
-      "version": "23"
+      "version": "25"
     },
-    "metadata_sha256": "fca356a6c0b5f6578d51b0cb5d13e6888d4a1d8299db676423da771bb721f0d3",
+    "metadata_sha256": "e160be156358ddaf40216bcf57b992f54ff670b884f85cb941f8550dc040143a",
     "artifact": {
-      "id": 16256713854,
+      "id": 16298216256,
       "name": "FanARGBLight-C6-CDC-keyless",
-      "archive_sha256": "89370a9e317371aa0d9c2ba865e7f68bf13f626390827d882e9c974440fb3d85"
+      "archive_sha256": "55f863eaa673bffc3a9255eff5272084792b463bffbbb4d848f68e4938da678e"
     },
-    "tag": "light-waveshare-c6-zero-r23",
-    "title": "FanARGB Light C6 Zero Native USB r23",
+    "tag": "light-waveshare-c6-zero-r25",
+    "title": "FanARGB Light C6 Zero Native USB r25",
     "make_latest": "true",
-    "notes": "## Атомарне збереження XYZ\n\nДодано SPATIAL3D SNAPSHOT з ревізією та SPATIAL3D APPLY для одночасного збереження розмірів корпусу й усіх восьми каналів. Контролер перевіряє весь набір, відхиляє застарілу ревізію, зберігає один NVS-блок і лише тоді змінює поточну геометрію. Незмінний набір не спричиняє запису у flash.\n\nКоманда працює через USB і автентифікований LAN; старе читання SPATIAL3D? та формат збереження геометрії сумісні з попередньою версією.\n\n## Перевірка запуску після OTA\n\nДодано BOOTHEALTH? зі станами CHECKING, HEALTHY і FAILED та ідентичністю активного образу. Arduino більше не підтверджує pending-образ перед setup: підтвердження відбувається після успішної локальної ініціалізації, щонайменше чотирьох завершених проходів loop та двох секунд роботи.\n\nКоли новий образ очікує підтвердження і є придатний попередній образ, помилка або перевищення 15-секундного строку запуску дозволяє rollback через сумісний завантажувач. Без придатного попереднього образу програма не обіцяє автоматичного відновлення. Доступність точки Wi-Fi чи MQTT-брокера не є умовою HEALTHY.\n\nНа всіх C6-варіантах збережено NVS при помилках ініціалізації, за яких Arduino зазвичай намагається стерти розділ. Розмітку flash та формат XYZ-NVS не змінено.\n\n## Використання\n\nСпочатку оновіть програму до [FanARGB Light Windows 1.0.12](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Software/releases/tag/light-windows-v1.0.12). Потім установіть цей образ C6. Версія програми 1.0.12 витримує необхідну паузу перед повторним відкриттям USB після OTA, перевіряє запуск саме очікуваного нового образу й показує результат у налаштуваннях прошивки.\n\n## Межі перевірки\n\nПройдено native/Python перевірки протоколів, справжнього mbedTLS, помилок NVS, перерваних команд, boot-health і сценаріїв OTA, а також збірки CDC/UART та перевірки спільного коду. Фізичну плату та реальне радіоз’єднання не використовували.\n\n## Вихідний код і CI\n\n[Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/40bd7ad658654619009b73476b0c68ec33281ee9) · [C6 CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48246607826) · [Загальна firmware CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48246607744).\n\n[Протокол XYZ](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/40bd7ad658654619009b73476b0c68ec33281ee9/docs/ESP32C6_LIGHT_SPATIAL3D.md) · [OTA і перевірка запуску](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/40bd7ad658654619009b73476b0c68ec33281ee9/docs/ESP32C6_LIGHT_PC_UPDATE_CONTRACT.md).\n\n## Файли та сумісність\n\n**Waveshare ESP32-C6-Zero · Native USB (CDC) · лічильник випуску 23.**\n\n`FanARGBLight-Waveshare-C6-Zero-CDC-app.bin` — app-only образ, 1,290,992 байтів. SHA-256: `aaac652ea5b3765f3e318dc8c5c3efd224b6ed7710276fc96005fca402efe819`. Супровідний JSON містить точний source commit, ELF, розмір і SHA-256.\n\nOTA-розділи залишаються на `0x10000` і `0x150000`, по `0x140000` байтів. Запас цього образу — 19,728 байтів. Це образ для оновлення наявної прошивки; виберіть транспорт свого контролера.\n\nФайл не має підпису видавця. Контрольні суми перевіряють цілісність; локальне встановлення виконується через наявне підтвердження USB або автентифіковане LAN-сполучення.\n"
+    "notes": "## Більше місця для розвитку C6\n\nУвімкнено LTO для C6 зі збереженням оптимізації розміру `-Os`. Для Adafruit NeoPixel 1.15.2 додано типізований C/C++-адаптер; несумісність типів під час LTO вважається помилкою збірки. Оптимізація охоплює програму, Arduino core та бібліотеки, які збираються з вихідного коду.\n\nCI тепер перевіряє повний app BIN разом із заголовками, вирівнюванням і контрольними сумами. Кожен OTA-слот має залишати щонайменше **32 768 байтів** вільного місця. Максимальний прийнятний app BIN — **1 277 952 байти**. Недостатній запас блокує створення релізного пакета.\n\nКожна збірка публікує окремий звіт із розміром, запасом, SHA-256 образу та таблиці розділів. Перевірка охоплює контрольну суму таблиці, точні адреси й розміри обох OTA-слотів та тип чипа.\n\n## Сумісність та оновлення\n\nЦе app-only образ для **Waveshare ESP32-C6-Zero**. Використовуйте варіант транспорту свого контролера: CDC / Native USB або UART. Обидва OTA-слоти мають розмір `0x140000` (1 310 720 байтів) і розташовані за адресами `0x10000` та `0x150000`. Збережено сумісність наявних налаштувань NVS, GPIO, протоколів, атомарного XYZ та перевірки запуску після OTA.\n\nСпочатку оновіть програму до [FanARGB Light Windows 1.0.14](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Software/releases/tag/light-windows-v1.0.14), потім установіть відповідний образ через її засоби оновлення. Бінарний файл і супровідний JSON призначені для оновлення наявної прошивки.\n\nФайл не має підпису видавця. Контрольні суми перевіряють цілісність; локальне встановлення використовує наявне підтвердження USB або автентифіковане LAN-сполучення.\n\n## Перевірки\n\nПройдено складання CDC/UART, перевірки бюджету flash, захищеного LAN, MQTT, справжнього mbedTLS, P-256, boot-health і сценаріїв OTA. Хостовий тест із реальною закріпленою бібліотекою NeoPixel перевіряє точні GRB-байти, 800-кГц символи, вісім GPIO загального C6-шляху та чотири штатні/аварійні сценарії Waveshare CDC/UART; негативні контрольні сценарії залишаються дієвими.\n\nЗагальна firmware CI також перевіряє макет/схему, команди контролера, конфігурації й пакування S3. Незалежна перевірка готового релізного архіву зіставляє його з точним успішним CI-прогоном, вихідним комітом, метаданими, SHA-256 та звітом розміру.\n\nФізична плата для перевірок не підключалася; електричні сигнали, реальне радіоз’єднання та USB-перепідключення на апаратурі тут не вимірювались.\n\n## Точні результати релізної CI\n| Варіант | App BIN, байтів | Запас OTA, байтів | Мінімум, байтів |\n| --- | ---: | ---: | ---: |\n| CDC r25 | 1 266 800 | 43 920 | 32 768 |\n| UART r26 | 1 275 040 | 35 680 | 32 768 |\n\nЦе вимірювання опублікованих CI-образів. У звіті локальних порівнянь можуть бути дещо інші розміри через шлях збірки; рішення про випуск приймається за наведеними готовими BIN.\n\n[Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/f7997c01c70b499cbdf8d3860f8573cb7362f5b8) · [C6 CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48329904237) · [Загальна firmware CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48329904372) · [Методика й бюджет flash](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/f7997c01c70b499cbdf8d3860f8573cb7362f5b8/docs/ESP32C6_LIGHT_SIZE_BUDGET.md).\n\n## Файли цього випуску\n**Waveshare ESP32-C6-Zero · Native USB (CDC) · лічильник 25.**\n\n`FanARGBLight-Waveshare-C6-Zero-CDC-app.bin` — app-only образ, **1 266 800 байтів**, запас OTA **43 920 байтів**. SHA-256: `d3867085a37d07409aaabaf94177bcd52eefb4f3a709cc9fc8951a3eecc49265`.\n\n`FanARGBLight-Waveshare-C6-Zero-CDC-app.bin.json` містить транспорт, версію, точний вихідний коміт, ELF, розмір і SHA-256 образу.\n"
   },
   {
     "repository": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
-    "source_commit": "40bd7ad658654619009b73476b0c68ec33281ee9",
-    "build_run": 48246607826,
+    "source_commit": "f7997c01c70b499cbdf8d3860f8573cb7362f5b8",
+    "build_run": 48329904237,
     "workflow_path": ".github/workflows/light-keyless-build.yml",
     "metadata": {
       "board": "WAVESHARE_ESP32_C6_ZERO",
-      "commit": "40bd7ad658654619009b73476b0c68ec33281ee9",
+      "commit": "f7997c01c70b499cbdf8d3860f8573cb7362f5b8",
       "component": "uart",
-      "elf": "3f62baad8bfffaca00c28a88fdd872a5b06f2e2440dfea46e88428abe4a6a53e",
+      "elf": "6d963fea8ebfc3a7d819fe66f2fd12d4185f71818fec7be4d96e2dafea19e402",
       "file": "FanARGBLight-Waveshare-C6-Zero-UART-app.bin",
       "image": "app-only",
       "pin_map": "ffffffffffffffff",
       "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
       "schema": 1,
-      "sha256": "727f395a942d89312c1ab5703d9b04d8b03ff4848dccce0d662e8c1ef5d6cb08",
+      "sha256": "4e7053fece8f4354a0d36c88562bb4d63be3c2ca35301901efaa87cc2103124d",
       "signature": "",
-      "size": 1300112,
-      "tag": "light-waveshare-c6-zero-r24",
+      "size": 1275040,
+      "tag": "light-waveshare-c6-zero-r26",
       "transport": "uart",
-      "version": "24"
+      "version": "26"
     },
-    "metadata_sha256": "6f0bd2d6f0c3acef8dbe028f237f5f44983bad2b11744f56617a3e586a8f99dc",
+    "metadata_sha256": "0cdbd3f7e5ff1bf57f9e249224c5cdf7988df919a70715930b9ec2e764d3ac11",
     "artifact": {
-      "id": 16256948147,
+      "id": 16297629324,
       "name": "FanARGBLight-C6-UART-keyless",
-      "archive_sha256": "890688318982b0faabc2ad83af0d7976d8a5e76a170ebeb24526f59846de857f"
+      "archive_sha256": "162eb90c97fb389233d084e3156f4736dd7112f106335005bbb2f9e0f1817e5d"
     },
-    "tag": "light-waveshare-c6-zero-r24",
-    "title": "FanARGB Light C6 Zero UART r24",
+    "tag": "light-waveshare-c6-zero-r26",
+    "title": "FanARGB Light C6 Zero UART r26",
     "make_latest": "false",
-    "notes": "## Атомарне збереження XYZ\n\nДодано SPATIAL3D SNAPSHOT з ревізією та SPATIAL3D APPLY для одночасного збереження розмірів корпусу й усіх восьми каналів. Контролер перевіряє весь набір, відхиляє застарілу ревізію, зберігає один NVS-блок і лише тоді змінює поточну геометрію. Незмінний набір не спричиняє запису у flash.\n\nКоманда працює через USB і автентифікований LAN; старе читання SPATIAL3D? та формат збереження геометрії сумісні з попередньою версією.\n\n## Перевірка запуску після OTA\n\nДодано BOOTHEALTH? зі станами CHECKING, HEALTHY і FAILED та ідентичністю активного образу. Arduino більше не підтверджує pending-образ перед setup: підтвердження відбувається після успішної локальної ініціалізації, щонайменше чотирьох завершених проходів loop та двох секунд роботи.\n\nКоли новий образ очікує підтвердження і є придатний попередній образ, помилка або перевищення 15-секундного строку запуску дозволяє rollback через сумісний завантажувач. Без придатного попереднього образу програма не обіцяє автоматичного відновлення. Доступність точки Wi-Fi чи MQTT-брокера не є умовою HEALTHY.\n\nНа всіх C6-варіантах збережено NVS при помилках ініціалізації, за яких Arduino зазвичай намагається стерти розділ. Розмітку flash та формат XYZ-NVS не змінено.\n\n## Використання\n\nСпочатку оновіть програму до [FanARGB Light Windows 1.0.12](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Software/releases/tag/light-windows-v1.0.12). Потім установіть цей образ C6. Версія програми 1.0.12 витримує необхідну паузу перед повторним відкриттям USB після OTA, перевіряє запуск саме очікуваного нового образу й показує результат у налаштуваннях прошивки.\n\n## Межі перевірки\n\nПройдено native/Python перевірки протоколів, справжнього mbedTLS, помилок NVS, перерваних команд, boot-health і сценаріїв OTA, а також збірки CDC/UART та перевірки спільного коду. Фізичну плату та реальне радіоз’єднання не використовували.\n\n## Вихідний код і CI\n\n[Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/40bd7ad658654619009b73476b0c68ec33281ee9) · [C6 CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48246607826) · [Загальна firmware CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48246607744).\n\n[Протокол XYZ](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/40bd7ad658654619009b73476b0c68ec33281ee9/docs/ESP32C6_LIGHT_SPATIAL3D.md) · [OTA і перевірка запуску](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/40bd7ad658654619009b73476b0c68ec33281ee9/docs/ESP32C6_LIGHT_PC_UPDATE_CONTRACT.md).\n\n## Файли та сумісність\n\n**Waveshare ESP32-C6-Zero · UART · лічильник випуску 24.**\n\n`FanARGBLight-Waveshare-C6-Zero-UART-app.bin` — app-only образ, 1,300,112 байтів. SHA-256: `727f395a942d89312c1ab5703d9b04d8b03ff4848dccce0d662e8c1ef5d6cb08`. Супровідний JSON містить точний source commit, ELF, розмір і SHA-256.\n\nOTA-розділи залишаються на `0x10000` і `0x150000`, по `0x140000` байтів. Запас цього образу — 10,608 байтів. Це образ для оновлення наявної прошивки; виберіть транспорт свого контролера.\n\nФайл не має підпису видавця. Контрольні суми перевіряють цілісність; локальне встановлення виконується через наявне підтвердження USB або автентифіковане LAN-сполучення.\n"
+    "notes": "## Більше місця для розвитку C6\n\nУвімкнено LTO для C6 зі збереженням оптимізації розміру `-Os`. Для Adafruit NeoPixel 1.15.2 додано типізований C/C++-адаптер; несумісність типів під час LTO вважається помилкою збірки. Оптимізація охоплює програму, Arduino core та бібліотеки, які збираються з вихідного коду.\n\nCI тепер перевіряє повний app BIN разом із заголовками, вирівнюванням і контрольними сумами. Кожен OTA-слот має залишати щонайменше **32 768 байтів** вільного місця. Максимальний прийнятний app BIN — **1 277 952 байти**. Недостатній запас блокує створення релізного пакета.\n\nКожна збірка публікує окремий звіт із розміром, запасом, SHA-256 образу та таблиці розділів. Перевірка охоплює контрольну суму таблиці, точні адреси й розміри обох OTA-слотів та тип чипа.\n\n## Сумісність та оновлення\n\nЦе app-only образ для **Waveshare ESP32-C6-Zero**. Використовуйте варіант транспорту свого контролера: CDC / Native USB або UART. Обидва OTA-слоти мають розмір `0x140000` (1 310 720 байтів) і розташовані за адресами `0x10000` та `0x150000`. Збережено сумісність наявних налаштувань NVS, GPIO, протоколів, атомарного XYZ та перевірки запуску після OTA.\n\nСпочатку оновіть програму до [FanARGB Light Windows 1.0.14](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Software/releases/tag/light-windows-v1.0.14), потім установіть відповідний образ через її засоби оновлення. Бінарний файл і супровідний JSON призначені для оновлення наявної прошивки.\n\nФайл не має підпису видавця. Контрольні суми перевіряють цілісність; локальне встановлення використовує наявне підтвердження USB або автентифіковане LAN-сполучення.\n\n## Перевірки\n\nПройдено складання CDC/UART, перевірки бюджету flash, захищеного LAN, MQTT, справжнього mbedTLS, P-256, boot-health і сценаріїв OTA. Хостовий тест із реальною закріпленою бібліотекою NeoPixel перевіряє точні GRB-байти, 800-кГц символи, вісім GPIO загального C6-шляху та чотири штатні/аварійні сценарії Waveshare CDC/UART; негативні контрольні сценарії залишаються дієвими.\n\nЗагальна firmware CI також перевіряє макет/схему, команди контролера, конфігурації й пакування S3. Незалежна перевірка готового релізного архіву зіставляє його з точним успішним CI-прогоном, вихідним комітом, метаданими, SHA-256 та звітом розміру.\n\nФізична плата для перевірок не підключалася; електричні сигнали, реальне радіоз’єднання та USB-перепідключення на апаратурі тут не вимірювались.\n\n## Точні результати релізної CI\n| Варіант | App BIN, байтів | Запас OTA, байтів | Мінімум, байтів |\n| --- | ---: | ---: | ---: |\n| CDC r25 | 1 266 800 | 43 920 | 32 768 |\n| UART r26 | 1 275 040 | 35 680 | 32 768 |\n\nЦе вимірювання опублікованих CI-образів. У звіті локальних порівнянь можуть бути дещо інші розміри через шлях збірки; рішення про випуск приймається за наведеними готовими BIN.\n\n[Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/f7997c01c70b499cbdf8d3860f8573cb7362f5b8) · [C6 CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48329904237) · [Загальна firmware CI](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/48329904372) · [Методика й бюджет flash](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/f7997c01c70b499cbdf8d3860f8573cb7362f5b8/docs/ESP32C6_LIGHT_SIZE_BUDGET.md).\n\n## Файли цього випуску\n**Waveshare ESP32-C6-Zero · UART · лічильник 26.**\n\n`FanARGBLight-Waveshare-C6-Zero-UART-app.bin` — app-only образ, **1 275 040 байтів**, запас OTA **35 680 байтів**. SHA-256: `4e7053fece8f4354a0d36c88562bb4d63be3c2ca35301901efaa87cc2103124d`.\n\n`FanARGBLight-Waveshare-C6-Zero-UART-app.bin.json` містить транспорт, версію, точний вихідний коміт, ELF, розмір і SHA-256 образу.\n"
   }
 ]
