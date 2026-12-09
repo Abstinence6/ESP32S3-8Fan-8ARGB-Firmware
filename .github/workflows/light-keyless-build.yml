@@ -68,7 +68,14 @@ jobs:
           (cd firmware && python -m unittest discover -s test/python -p 'test_light_c6_runtime_pins.py' -v)
           (cd firmware && python -m unittest discover -s test/python -p 'test_light_c6_effects.py' -v)
           (cd firmware && python -m unittest discover -s test/python -p 'test_light_c6_pc_mqtt.py' -v)
+          (cd firmware && python -m unittest discover -s test/python -p 'test_light_c6_size.py' -v)
           (cd firmware && pio run -e "$ENVIRONMENT")
+          python firmware/scripts/check_c6_size.py "firmware/.pio/build/$ENVIRONMENT" \
+            --environment "$ENVIRONMENT" --output "size-reports/C6-size-$CONNECTOR.json" \
+            --summary "$GITHUB_STEP_SUMMARY"
+          if [ "$CONNECTOR" = CDC ]; then
+            (cd firmware && C6_TEST_SIZE_OPT=1 bash test/native/run_c6_pinned_neo.sh ".pio/libdeps/$ENVIRONMENT/Adafruit NeoPixel")
+          fi
           mkdir -p release-assets
           (cd software && python -m scripts.package_light_release firmware-unsigned "../firmware/.pio/build/$ENVIRONMENT/firmware.bin" "$GITHUB_SHA" ../release-assets)
           test -f "release-assets/FanARGBLight-Waveshare-C6-Zero-$CONNECTOR-app.bin.json"
@@ -78,3 +85,10 @@ jobs:
           name: FanARGBLight-C6-${{ matrix.connector }}-keyless
           path: release-assets/
           if-no-files-found: error
+      - name: Preserve the measured OTA headroom report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FanARGBLight-C6-${{ matrix.connector }}-size
+          path: size-reports/
+          if-no-files-found: ignore

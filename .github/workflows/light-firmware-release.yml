@@ -44,16 +44,12 @@ jobs:
             *) exit 2 ;;
           esac
           python -m pip install platformio==6.1.18
+          python -m unittest discover -s test/python -p 'test_light_c6_size.py' -v
           pio run -e "$environment"
-          python - "$environment" <<'PY'
-          import sys
-          from pathlib import Path
-          image = Path('.pio/build') / sys.argv[1] / 'firmware.bin'
-          size = image.stat().st_size
-          if not 1024 <= size <= 0x140000:
-              raise SystemExit(f'{image}: {size} bytes exceed the C6 OTA slot or are not a valid app size')
-          print(f'App size: {size} / {0x140000} bytes')
-          PY
+          python scripts/check_c6_size.py ".pio/build/$environment" \
+            --environment "$environment" --output "size-reports/C6-size-$CONNECTOR.json" \
+            --summary "$GITHUB_STEP_SUMMARY"
+          C6_TEST_SIZE_OPT=1 bash test/native/run_c6_pinned_neo.sh ".pio/libdeps/$environment/Adafruit NeoPixel"
           mkdir signing-input
           cp ".pio/build/$environment/firmware.bin" signing-input/app.bin
           (
@@ -67,6 +63,13 @@ jobs:
           name: light-c6-signing-input-${{ inputs.connector }}-${{ github.run_attempt }}
           path: signing-input/
           if-no-files-found: error
+      - name: Preserve the measured OTA headroom report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: light-c6-size-${{ inputs.connector }}-${{ github.run_attempt }}
+          path: size-reports/
+          if-no-files-found: ignore
 
   package:
     if: github.repository == 'Abstinence6/ESP32S3-8Fan-8ARGB-Firmware' && github.ref == 'refs/heads/light' && inputs.build_run != ''

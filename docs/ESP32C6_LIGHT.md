@@ -66,6 +66,8 @@ Reactive rendering uses the S3 `RFX` grammar, but C6 accepts only host sources 2
 
 PlatformIO uses pioarduino `55.03.36` (Arduino-ESP32 `3.3.6` and ESP-IDF `5.5.2`) and Adafruit NeoPixel `1.15.2`. Use a separate `PLATFORMIO_CORE_DIR` from legacy C3/S3 builds to keep the toolchain packages isolated.
 
+C6 builds use type-checked LTO while retaining `-Os`. Release CI requires at least 32 KiB spare in each unchanged OTA slot, measured from the actual BIN. See the [size measurements, typed NeoPixel adapter and CI budget](ESP32C6_LIGHT_SIZE_BUDGET.md).
+
 ```sh
 export PLATFORMIO_CORE_DIR="$PWD/.pio/core-c6"
 pio run -e esp32c6_light_native_usb -e esp32c6_light_uart
