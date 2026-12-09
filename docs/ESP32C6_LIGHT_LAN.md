@@ -117,7 +117,7 @@ The encrypted envelope, itself an outer record payload, is:
 LANSEC <canonical decimal counter> <standard Base64(ciphertext || 16-byte tag)>\n
 ```
 
-Plaintext requests are 1–512 printable ASCII bytes, **without** a line ending.
+Plaintext requests are 1–768 printable ASCII bytes, **without** a line ending.
 Plaintext replies are at most 1408 bytes, including terminal CRLF; multiline
 readbacks are permitted. Only bounded complete requests reach typed handlers.
 The first encrypted request must be `LANSEC CONFIRM` and its authenticated
@@ -141,11 +141,11 @@ remain in force.
 | Profiles and layouts | Existing typed scene/group operations plus META?/META BEGIN/CHUNK/COMMIT/READ/CANCEL. LAN staging has its own owner and is cancelled on disconnect. |
 | Reactive/audio | RFX/RFX?, RVAL, AUDIOCFG/AUDIOCFG?, AUDIO and RGBBUDGET use the same bounded handlers/readback as USB. Valid USB-fed inputs have 2.5-second priority; stale ownership can yield to LAN. Disconnect invalidates only that transport's live inputs. |
 | Presence | PCPOLICY?; PCPOLICY SET enabled timeout_ms wait_at_boot host_events restore_stream; PCHOST? and PCHOST UNKNOWN/AWAKE/SUSPEND/SESSION_END; PCHEARTBEAT/PCPRESENCE? |
-| Physical XYZ | SPATIAL3D? returns a header, eight channel records and SPATIAL3D_END. SPATIAL3D BOX/SET persists independently from the legacy group record. See [spatial geometry](ESP32C6_LIGHT_SPATIAL3D.md). |
+| Physical XYZ | SPATIAL3D? returns a header, eight channel records and SPATIAL3D_END. SPATIAL3D BOX/SET remains compatible. With SPATIAL3D_TX=1, SNAPSHOT returns version 2 and a revision token; APPLY validates and saves the entire eight-channel XYZ record once. SNAPSHOT is read-only during maintenance. See [spatial geometry](ESP32C6_LIGHT_SPATIAL3D.md). |
 | GPIO and PC sensing | PINCFG?/FULL?/ALL?, typed PINCFG changes/reboot, PCSTATE?/PCSTATE. Pending changes still need explicit reboot and fresh readback. |
 | Network | WIFI/MQTT settings and diagnostics; LAN/RGBNET receiver permissions; RXSTORE?. Secret values are not returned by configuration readback. |
 | Physical PC power | PC ON/OFF/FORCE; PRESS resolves from fresh PWR_LED state. Unknown/unavailable state is refused. Started pulses return OK PC_PULSE; an already-satisfied desired state returns OK PC_NO_CHANGE. Pulse timers, busy guards and duplicate-action latches remain shared with MQTT. |
-| OTA | OTA?, publisher trust/signed ARM/DISARM, and authenticated ARMSEC described below. ARMLOCAL is explicitly USB-only. |
+| OTA | BOOTHEALTH? reports startup verification bound to the running image; OTA?, publisher trust/signed ARM/DISARM, and authenticated ARMSEC are described below. ARMLOCAL is explicitly USB-only. |
 
 Policy timeout is 5000–600000 ms in 1000 ms steps. Defaults remain enabled,
 30000 ms, standalone startup, host events enabled, native stream restoration.

@@ -5,7 +5,7 @@
 class Stream;
 namespace lightlan {
 // FANARGB-LAN-SEC-1 uses two fresh nonces and separate directional keys.
-constexpr size_t kSecureCommand = 512, kSecureReply = 1408;
+constexpr size_t kSecureCommand = 768, kSecureReply = 1408;
 void authBegin();
 bool authPaired();
 const char* authKeyId();

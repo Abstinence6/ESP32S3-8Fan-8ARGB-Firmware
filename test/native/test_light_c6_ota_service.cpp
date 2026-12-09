@@ -11,7 +11,7 @@ FakeTimer testTimer{};
 #include "seed_light_c6_pins.h"
 
 using namespace lightota;
-#ifdef FANARGB_LIGHT_C6_DEFAULT_MAP
+#ifdef FANARGB_LIGHT_C6_PRESERVE_NVS
 extern "C" int nvs_flash_init() { return ESP_OK; } // SDK entry point for the production linker wrap.
 #endif
 void tick(uint32_t ms = 1) { mock::currentMs += ms; poll(millis(), WiFi.connected); }

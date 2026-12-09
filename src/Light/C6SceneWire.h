@@ -21,11 +21,15 @@ inline void policy(Stream& out,const ArgbController& leds) {
     out.print(F(" HOST_EVENTS="));out.print(p.hostEvents?1:0);
     out.print(F(" RESTORE_STREAM="));out.println(p.restoreStream?1:0);
 }
-inline void spatial(Stream& out,const ArgbController& leds) {
+inline void spatial(Stream& out,const ArgbController& leds,bool snapshot=false) {
     const auto* box=leds.spatialDimensions();uint8_t mask=0;
     for(uint8_t ch=0;ch<board::kChannelCount;++ch)
         if(argbeffects::validSpatialGeometry(leds.spatialGeometry(ch)))mask|=1U<<ch;
-    out.print(F("SPATIAL3D VERSION=1 X="));out.print(box[0]);out.print(F(" Y="));out.print(box[1]);
+    if(snapshot) {
+        out.print(F("SPATIAL3D VERSION=2 REV="));out.print(static_cast<unsigned long>(leds.spatialRevision()));
+        out.print(F(" X="));
+    } else out.print(F("SPATIAL3D VERSION=1 X="));
+    out.print(box[0]);out.print(F(" Y="));out.print(box[1]);
     out.print(F(" Z="));out.print(box[2]);out.print(F(" MASK="));out.println(mask);
     for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
         const auto& g=leds.spatialGeometry(ch);
@@ -37,6 +41,19 @@ inline void spatial(Stream& out,const ArgbController& leds) {
         out.print(F(" SIZE="));out.println(g.size);
     }
     out.println(F("SPATIAL3D_END"));
+}
+template<typename Next>
+bool spatialShape(Next next,argbeffects::SpatialGeometry& g,bool allowNone) {
+    const char* kind=next();if(!kind)return false;
+    if(!strcmp(kind,"FAN"))g.kind=1;
+    else if(!strcmp(kind,"STRIP"))g.kind=2;
+    else if(!allowNone||strcmp(kind,"NONE"))return false;
+    for(uint8_t i=0;i<3;++i){uint32_t value=0;if(!number(next(),1000,value))return false;g.center[i]=value;}
+    for(uint8_t i=0;i<3;++i)if(!signedBasis(next(),g.u[i]))return false;
+    for(uint8_t i=0;i<3;++i)if(!signedBasis(next(),g.v[i]))return false;
+    uint32_t size=0;if(!number(next(),1000,size))return false;g.size=size;
+    const argbeffects::SpatialGeometry empty{};
+    return g.kind?argbeffects::validSpatialGeometry(g):!memcmp(&g,&empty,sizeof(g));
 }
 template<typename Next,typename End>
 bool run(const char* command,Stream& out,ArgbController& leds,Next next,End end) {
@@ -68,6 +85,25 @@ bool run(const char* command,Stream& out,ArgbController& leds,Next next,End end)
     if(!strcmp(command,"SPATIAL3D?")){if(!end())return error();spatial(out,leds);return true;}
     if(!strcmp(command,"SPATIAL3D")) {
         const char* op=next();if(!op)return error();
+        if(!strcmp(op,"SNAPSHOT")){if(!end())return error();spatial(out,leds,true);return true;}
+        if(!strcmp(op,"APPLY")) {
+            uint32_t revision=0;uint16_t dimensions[3]={};
+            argbeffects::SpatialGeometry channels[board::kChannelCount]={};
+            if(!number(next(),UINT32_MAX,revision))return error();
+            for(uint8_t i=0;i<3;++i){uint32_t value=0;if(!number(next(),1000,value))return error();dimensions[i]=value;}
+            if(!argbeffects::validSpatialDimensions(dimensions))return error();
+            for(auto& g:channels)if(!spatialShape(next,g,true))return error();
+            if(!end())return error();
+            using Result=ArgbController::SpatialApplyResult;
+            switch(leds.configureSpatialLayout(revision,dimensions,channels)) {
+            case Result::Saved:
+                out.print(F("OK SPATIAL3D_SAVED REV="));out.println(static_cast<unsigned long>(leds.spatialRevision()));break;
+            case Result::Conflict:out.println(F("ERR SPATIAL3D conflict"));break;
+            case Result::Invalid:out.println(F("ERR SPATIAL3D invalid"));break;
+            case Result::StorageError:out.println(F("ERR SPATIAL3D NVS"));break;
+            }
+            return true;
+        }
         if(!strcmp(op,"BOX")) {
             uint32_t x=0,y=0,z=0;
             if(!number(next(),1000,x)||!number(next(),1000,y)||!number(next(),1000,z)||!end()||
@@ -76,16 +112,8 @@ bool run(const char* command,Stream& out,ArgbController& leds,Next next,End end)
         }
         if(strcmp(op,"SET"))return error();
         uint32_t ch=0;if(!number(next(),board::kChannelCount,ch)||!ch)return error();
-        const char* kind=next();if(!kind)return error();
         argbeffects::SpatialGeometry g{};
-        if(!strcmp(kind,"FAN"))g.kind=1;
-        else if(!strcmp(kind,"STRIP"))g.kind=2;
-        else return error();
-        for(uint8_t i=0;i<3;++i){uint32_t value=0;if(!number(next(),1000,value))return error();g.center[i]=value;}
-        for(uint8_t i=0;i<3;++i)if(!signedBasis(next(),g.u[i]))return error();
-        for(uint8_t i=0;i<3;++i)if(!signedBasis(next(),g.v[i]))return error();
-        uint32_t size=0;if(!number(next(),1000,size)||!end())return error();g.size=size;
-        if(!argbeffects::validSpatialGeometry(g))return error();
+        if(!spatialShape(next,g,false)||!end())return error();
         out.println(leds.configureSpatialGeometry(ch-1,g)?"OK SPATIAL3D_SAVED":"ERR SPATIAL3D NVS");return true;
     }
     return false;

@@ -62,11 +62,19 @@ def main():
 
         run(exe, encode_public(key), encode_public(other), signed(b'C6 Light signed OTA offline test'))
         print('PASS: real ECDSA verification accepts signed bytes and rejects wrong key, hash and signature', flush=True)
+        for rollback in (False, True):
+            run(*cxx, '-DARDUINO_USB_CDC_ON_BOOT=1', '-DARDUINO_ARCH_ESP32=1', '-DCONFIG_IDF_TARGET_ESP32C6=1',
+                *(['-DCONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=1'] if rollback else []),
+                '-Itest/native/c6_ota_mock', '-Itest/native/pc_power_mock',
+                f'-I{args.mbedtls_include.resolve()}', 'test/native/test_light_c6_boot_health.cpp',
+                'src/Light/C6Ota.cpp', 'test/native/mock/Arduino.cpp',
+                args.mbedcrypto_link, '-o', exe)
+            run(exe)
         for name, cdc, board_flags in variants:
             with socket.socket() as probe:
                 probe.bind(('127.0.0.1', 0))
                 port = probe.getsockname()[1]
-            nvs_wrap = ('-Wl,--wrap=nvs_flash_init',) if cdc else ()
+            nvs_wrap = ('-DFANARGB_LIGHT_C6_PRESERVE_NVS=1', '-Wl,--wrap=nvs_flash_init')
             run(*cxx, f'-DARDUINO_USB_CDC_ON_BOOT={cdc}', *board_flags,
                 '-Itest/native/c6_ota_mock', '-Itest/native/pc_power_mock', '-pthread', '-DARDUINO_ARCH_ESP32=1', '-DCONFIG_IDF_TARGET_ESP32C6=1',
                 f'-DFANARGB_LIGHT_OTA_PORT={port}',

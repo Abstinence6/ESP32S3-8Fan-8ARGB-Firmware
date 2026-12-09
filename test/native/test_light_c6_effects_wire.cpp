@@ -14,6 +14,7 @@
 // Replace only the station integration; use real direct RGB sockets and leases.
 namespace lightnet {
 void begin() {}
+bool storageReady() { return true; }
 bool console(const char*, char*&, Stream&, bool) { return false; }
 void setMetadata(PortableMetadata*) {}
 bool takeRebootRequest(uint32_t) { return false; }

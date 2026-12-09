@@ -203,6 +203,11 @@ void handleLine(char* line) {
     auto unavailable = []() { serial_.println(F("ERR ARGB unavailable channel or NVS")); };
 
 #ifdef FANARGB_LIGHT_C6
+    if (!strcmp(command,"BOOTHEALTH?")) {
+        if (!noMore()) return error();
+        lightota::bootStatus(serial_, millis());
+        return;
+    }
     if(!strcmp(command,"PCHEARTBEAT")) {
         if(!noMore()) return error();
         leds_.pcHeartbeat(millis());
@@ -239,7 +244,11 @@ void handleLine(char* line) {
     if (lightnet::console(command, save, serial_)) return;
     if (!strcmp(command,"PCPOLICY") || !strcmp(command,"PCPOLICY?") || !strcmp(command,"PCHOST") ||
         !strcmp(command,"PCHOST?") || !strcmp(command,"SPATIAL3D") || !strcmp(command,"SPATIAL3D?")) {
-        const bool query = command[strlen(command)-1] == '?';
+        const char* operation = save;
+        while (operation && (*operation == ' ' || *operation == '\t')) ++operation;
+        const bool snapshot = !strcmp(command,"SPATIAL3D") && operation &&
+            !strncmp(operation,"SNAPSHOT",8) && (!operation[8] || operation[8] == ' ' || operation[8] == '\t');
+        const bool query = command[strlen(command)-1] == '?' || snapshot;
         if (!query && (lightota::busy() || pinRebootPending || lightpins::restartPending())) {
             serial_.println(F("ERR controller busy")); return;
         }
@@ -295,7 +304,7 @@ void handleLine(char* line) {
         serial_.print(F(" SENSORS=")); serial_.print(probes.count());
 #else
         serial_.print(F(" DS18B20=0 SENSORS=0 USB_RGB=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 PC_FORCE_MS=5000 PC_STATE=1 FXSAVE=1 RGBBUDGET=1 RFX=1 AUDIO=1 CONSOLE_SYNC=1 AUTO_FX=1 FAN_GEOMETRY=1 PC_HEARTBEAT=1 PC_TIMEOUT_MS=30000"));
-        serial_.print(F(" PC_POLICY=1 HOST_STATE=1 STREAM_RESTORE=1 SPATIAL3D=1 LAN_AUTH=1 LAN_MGMT=1 LAN_MAX=2048"));
+        serial_.print(F(" PC_POLICY=1 HOST_STATE=1 STREAM_RESTORE=1 SPATIAL3D=1 SPATIAL3D_TX=1 LAN_AUTH=1 LAN_MGMT=1 LAN_MAX=2048"));
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
         serial_.print(F(" STATUS_LED=1 STATUS_GPIO=1"));
 #endif
@@ -305,7 +314,7 @@ void handleLine(char* line) {
         serial_.print(F(" USB=UART NETCFG=1 OTA=1"));
 #endif
 #ifdef ARDUINO_ARCH_ESP32
-        serial_.print(F(" NET_RX=1 NET_RX_PERSIST=1"));
+        serial_.print(F(" NET_RX=1 NET_RX_PERSIST=1 BOOT_HEALTH=1"));
         printUsbUpdateIdentity();
 #endif
 #endif
@@ -556,7 +565,11 @@ void handleLine(char* line) {
 }
 
 void pollConsole() {
-    static char line[240]; // 96-byte hex metadata chunks plus framing
+#ifdef FANARGB_LIGHT_C6
+    static char line[768]; // One complete atomic eight-channel XYZ command.
+#else
+    static char line[240]; // 96-byte hex metadata chunks plus framing.
+#endif
     static size_t size = 0;
     static bool discard = false;
 #ifdef FANARGB_LIGHT_C6
@@ -629,6 +642,7 @@ void pollConsole() {
 
 void setup() {
 #ifdef FANARGB_LIGHT_C6
+    lightota::bootBegin(millis());
     Serial.setRxBufferSize(kUsbRxSize);
 #if ARDUINO_USB_CDC_ON_BOOT
     // HWCDC's default 256-byte TX queue is smaller than one ARGBSTATE frame.
@@ -644,7 +658,8 @@ void setup() {
 #ifdef FANARGB_LIGHT_C6
     pinRebootPending = false;
     lightpins::begin();
-    if (!leds_.begin()) lightpins::disableOutputs();
+    const bool lightingReady = leds_.begin();
+    if (!lightingReady) lightpins::disableOutputs();
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
     statusLed.begin(millis(), lightpins::statusLedPin());
 #endif
@@ -657,6 +672,7 @@ void setup() {
 #else
     lightnet::begin();
     lightnet::setMetadata(&metadata_);
+    lightota::bootReady(lightingReady && metadata_.ready() && lightpins::storageReady() && lightnet::storageReady());
 #endif
 }
 
@@ -683,6 +699,9 @@ void loop() {
     leds_.update(millis()); // must not predate an external frame applied by network polling
 #if defined(FANARGB_LIGHT_C6) && FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
     if (!pinRebootPending) statusLed.update(millis(), lightnet::indicatorState());
+#endif
+#ifdef FANARGB_LIGHT_C6
+    if (!pinRebootPending) lightota::bootPoll(millis());
 #endif
     delay(1);
 }

@@ -149,7 +149,10 @@ size_t managedVersion(char* out, size_t cap, unsigned mask) {
 #else
                  "UART"
 #endif
-                 " USB_MAC=%s USB_ELF=%s DEVICE_ID=%s LAN_API=2 LAN_AUTH=1 LAN_PAIRED=1 LAN_MAX=2048 LAN_MGMT=1 ARGB_STATE=1 ARGB_RGB=1 FANMASK=0 ARGBMASK=%u PC_POWER=1 OTA_LAN=1 LIGHT_CTL=1 FX=1 FXSAVE=1 FXGROUP=1 FXLAYOUT=%u FXMAX=%u IDENTIFY=1 LEDCAL=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 PC_FORCE_MS=5000 PC_STATE=1 META_NVS=1 RGBBUDGET=1 RFX=1 AUDIO=1 NETCFG=1 NET_RX=1 NET_RX_PERSIST=1 OTA=1 AUTO_FX=1 FAN_GEOMETRY=1 PC_HEARTBEAT=1 PC_TIMEOUT_MS=30000 PC_POLICY=1 HOST_STATE=1 STREAM_RESTORE=1 SPATIAL3D=1"
+                 " USB_MAC=%s USB_ELF=%s DEVICE_ID=%s LAN_API=2 LAN_AUTH=1 LAN_PAIRED=1 LAN_MAX=2048 LAN_MGMT=1 ARGB_STATE=1 ARGB_RGB=1 FANMASK=0 ARGBMASK=%u PC_POWER=1 OTA_LAN=1 LIGHT_CTL=1 FX=1 FXSAVE=1 FXGROUP=1 FXLAYOUT=%u FXMAX=%u IDENTIFY=1 LEDCAL=1 PINCFG=1 PC_GPIO=1 PC_PULSE=1 PC_FORCE_MS=5000 PC_STATE=1 META_NVS=1 RGBBUDGET=1 RFX=1 AUDIO=1 NETCFG=1 NET_RX=1 NET_RX_PERSIST=1 OTA=1 AUTO_FX=1 FAN_GEOMETRY=1 PC_HEARTBEAT=1 PC_TIMEOUT_MS=30000 PC_POLICY=1 HOST_STATE=1 STREAM_RESTORE=1 SPATIAL3D=1 SPATIAL3D_TX=1"
+#ifdef ARDUINO_ARCH_ESP32
+                 " BOOT_HEALTH=1"
+#endif
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
                  " STATUS_LED=1 STATUS_GPIO=1"
 #endif
@@ -173,7 +176,11 @@ size_t handle(Request request, char* out, size_t cap) {
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
                      " STATUS_GPIO=1"
 #endif
-                     " LAN_AUTH=1 LAN_PAIRED=%u LAN_MAX=2048 LAN_MGMT=1 PC_POLICY=1 HOST_STATE=1 STREAM_RESTORE=1 SPATIAL3D=1 RELEASE=%lu\r\n",
+                     " LAN_AUTH=1 LAN_PAIRED=%u LAN_MAX=2048 LAN_MGMT=1 PC_POLICY=1 HOST_STATE=1 STREAM_RESTORE=1 SPATIAL3D=1 SPATIAL3D_TX=1"
+#ifdef ARDUINO_ARCH_ESP32
+                     " BOOT_HEALTH=1"
+#endif
+                     " RELEASE=%lu\r\n",
                      lightota::kIdentity.target, link.id, mask, unsigned(argbeffects::kMaxLayout),
                      unsigned(argbeffects::kPatternCount), unsigned(authPaired()), static_cast<unsigned long>(lightota::kIdentity.version));
     case Verb::Wifi:
@@ -292,8 +299,9 @@ size_t handle(Request request, char* out, size_t cap) {
     return changed ? print(out, cap, "%s\r\n", ack) : print(out, cap, "ERR LAN operation refused\r\n");
 }
 
-enum class Managed { None, Metadata, Lighting, Scene, Pins, Network, Power, Stream };
+enum class Managed { None, Metadata, Lighting, Scene, Pins, Network, Power, Stream, BootHealth };
 Managed managed(const char* command) {
+    if (!strcmp(command,"BOOTHEALTH?")) return Managed::BootHealth;
     if (!strcmp(command,"META") || !strcmp(command,"META?")) return Managed::Metadata;
     if (!strcmp(command,"RVAL") || !strcmp(command,"RFX") || !strcmp(command,"RFX?") ||
         !strcmp(command,"AUDIO") || !strcmp(command,"AUDIOCFG") || !strcmp(command,"AUDIOCFG?") ||
@@ -333,7 +341,8 @@ size_t handleManaged(char* line, char* out, size_t cap) {
     const char* operation = strtok_r(peek, " ", &peekRest);
     const bool query = command[strlen(command)-1] == '?' || (operation &&
         (!strcmp(operation,"CONFIG?") || !strcmp(operation,"STATUS") || !strcmp(operation,"FULL?") ||
-         !strcmp(operation,"ALL?") || (route == Managed::Metadata && !strcmp(operation,"READ"))));
+         !strcmp(operation,"ALL?") || (route == Managed::Metadata && !strcmp(operation,"READ")) ||
+         (!strcmp(command,"SPATIAL3D") && !strcmp(operation,"SNAPSHOT"))));
     const bool disarm = route == Managed::Network && !strcmp(command,"OTA") && operation && !strcmp(operation,"DISARM");
     if (!query && !disarm && (lightota::busy() || rebootRequested)) return print(out, cap, "ERR LAN OTA busy\r\n");
     if (!query && !disarm && route != Managed::Pins && lightpins::restartPending()) return print(out, cap, "ERR LAN GPIO pending\r\n");
@@ -342,6 +351,10 @@ size_t handleManaged(char* line, char* out, size_t cap) {
     auto end = [&] { return next() == nullptr; };
     auto& lights = *link.leds;
     switch (route) {
+    case Managed::BootHealth:
+        if (!end()) reply.println("ERR arguments");
+        else lightota::bootStatus(reply, millis());
+        break;
     case Managed::Metadata: {
         if (!metadata) return print(out, cap, "ERR META unavailable\r\n");
         char response[metadatawire::ResponseCapacity];

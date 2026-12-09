@@ -107,6 +107,11 @@ public:
     const argbeffects::SpatialGeometry& spatialGeometry(uint8_t channel) const;
     bool configureSpatialBox(uint16_t x,uint16_t y,uint16_t z);
     bool configureSpatialGeometry(uint8_t channel,const argbeffects::SpatialGeometry& geometry);
+    // Content revision, not a monotonic counter. Kept outside the stable NVS ABI.
+    uint32_t spatialRevision() const {return spatialChecksum(spatial_);}
+    enum class SpatialApplyResult : uint8_t {Saved,Conflict,Invalid,StorageError};
+    SpatialApplyResult configureSpatialLayout(uint32_t revision,const uint16_t* dimensions,
+                                              const argbeffects::SpatialGeometry* channels);
     lightpresence::State pcPresenceState(uint32_t nowMs) const {return pcPresence_.state(nowMs);}
     uint32_t pcPresenceRemainingMs(uint32_t nowMs) const {return pcPresence_.remainingMs(nowMs);}
 #endif

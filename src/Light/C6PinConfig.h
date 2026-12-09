@@ -5,6 +5,7 @@
 class Stream;
 namespace lightpins {
 void begin();
+bool storageReady();
 void disableOutputs();
 void pollPowerSense(uint32_t now);
 const char* powerLedLevel();

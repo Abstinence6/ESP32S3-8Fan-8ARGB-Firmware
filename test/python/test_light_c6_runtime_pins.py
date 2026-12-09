@@ -1,4 +1,5 @@
 """Run the production C6 serial entry point with fake GPIO/NVS on both transports."""
+import configparser
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,34 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class LightC6RuntimePinsTest(unittest.TestCase):
+    def test_nvs_initialization_preserves_existing_settings_on_all_c6_builds(self):
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(ROOT / 'platformio.ini')
+        for name in ('esp32c6_light_uart', 'esp32c6_light_native_usb'):
+            flags = config['env:' + name]['build_flags']
+            self.assertIn('FANARGB_LIGHT_C6_PRESERVE_NVS=1', flags)
+            self.assertEqual(flags.count('--wrap=nvs_flash_init'), 1)
+        for name, base in (('esp32c6_light_waveshare_zero_uart', 'esp32c6_light_uart'),
+                           ('esp32c6_light_waveshare_zero_native_usb', 'esp32c6_light_native_usb')):
+            flags = config['env:' + name]['build_flags']
+            self.assertIn('${env:' + base + '.build_flags}', flags)
+            self.assertNotIn('--wrap=nvs_flash_init', flags)
+        with tempfile.TemporaryDirectory(prefix='light-c6-nvs-') as folder:
+            for cdc, default_map in ((0, False), (1, False), (1, True)):
+                with self.subTest(cdc=cdc, default_map=default_map):
+                    out = Path(folder) / f'preserve-{cdc}-{int(default_map)}'
+                    subprocess.run([
+                        os.environ.get('CXX', 'g++'), '-std=c++17', '-pthread', '-Wall', '-Wextra', '-Werror',
+                        '-DARDUINO_ARCH_ESP32=1', '-DCONFIG_IDF_TARGET_ESP32C6=1', '-DFANARGB_LIGHT_C6=1',
+                        '-DFANARGB_LIGHT_C6_PRESERVE_NVS=1', '-Wl,--wrap=nvs_flash_init',
+                        f'-DARDUINO_USB_CDC_ON_BOOT={cdc}',
+                        *(['-DFANARGB_LIGHT_C6_DEFAULT_MAP=1'] if default_map else []),
+                        '-Iinclude', '-Isrc/Light', '-Itest/native/mock', '-Itest/native/pc_power_mock',
+                        'src/Light/C6PinConfig.cpp', 'test/native/mock/Arduino.cpp',
+                        'test/native/test_light_c6_nvs_preservation.cpp', '-o', out,
+                    ], cwd=ROOT, check=True, timeout=45)
+                    subprocess.run([out], cwd=folder, check=True, timeout=5)
+
     def test_pc_power_gpio_and_one_shot_timer(self):
         with tempfile.TemporaryDirectory(prefix='light-c6-power-') as folder:
             out = Path(folder) / 'power-wire'

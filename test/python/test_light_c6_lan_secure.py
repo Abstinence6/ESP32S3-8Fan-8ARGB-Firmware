@@ -215,13 +215,73 @@ class SecureLanTest(unittest.TestCase):
         self.peer.start(confirm=False)
         with self.assertRaises((EOFError, ConnectionResetError, BrokenPipeError)):
             self.peer.command('LED 1 99 88 77')
-        for command in (b'PING\0', b'PING\n', b'x' * 513):
+        for command in (b'PING\0', b'PING\n', b'x' * 769):
             with self.subTest(command=command[:8]):
                 self.reconnect(); self.peer.start()
                 with self.assertRaises((EOFError, ConnectionResetError, BrokenPipeError)):
                     self.peer.command(command)
         self.reconnect(); self.peer.start()
-        self.assertEqual(self.peer.command('x' * 512), 'ERR LAN route\r\n')
+        self.assertEqual(self.peer.command('x' * 768), 'ERR LAN route\r\n')
+
+    def spatial_apply(self, revision, *, box=(600, 500, 400), padded=False):
+        number = (lambda value: f'{value:05d}') if padded else str
+        rows = [
+            ('FAN', (200, 300, 400, 1000, 0, 0, 0, 1000, 0, 120)),
+            ('STRIP', (1000, 1000, 1000, -1000, 0, 0, 0, -1000, 0, 1000)),
+            *[('NONE', (0,) * 10)] * 6,
+        ]
+        return ' '.join(['SPATIAL3D', 'APPLY', str(revision), *map(str, box),
+                         *[value for kind, values in rows for value in (kind, *map(number, values))]])
+
+    def test_atomic_spatial_long_frame_full_readback_and_stale_revision(self):
+        self.peer.start()
+        self.assertIn('SPATIAL3D_TX=1', self.peer.command('VERSION?'))
+        original = self.peer.command('SPATIAL3D SNAPSHOT')
+        header = dict(field.split('=', 1) for field in original.splitlines()[0].split()[1:])
+        self.assertEqual(header['VERSION'], '2')
+        revision = int(header['REV'])
+        request = self.spatial_apply(revision, padded=True)
+        self.assertGreater(len(request), 512)
+        self.assertLessEqual(len(request), 768)
+        # Rejection late in the complete encrypted payload cannot save the box
+        # or the first channels. The reply is authenticated and keeps the session.
+        for invalid in (request.rsplit(' ', 1)[0], request + ' extra', request[:-1] + '1'):
+            with self.subTest(invalid=invalid[-20:]):
+                self.assertEqual(self.peer.command(invalid), 'ERR arguments\r\n')
+                self.assertEqual(self.peer.command('SPATIAL3D SNAPSHOT'), original)
+        ack = self.peer.command(request)
+        snapshot = self.peer.command('SPATIAL3D SNAPSHOT')
+        new_header = dict(field.split('=', 1) for field in snapshot.splitlines()[0].split()[1:])
+        self.assertEqual(ack, f"OK SPATIAL3D_SAVED REV={new_header['REV']}\r\n")
+        self.assertNotEqual(header['REV'], new_header['REV'])
+        self.assertEqual([new_header[key] for key in ('X', 'Y', 'Z', 'MASK')], ['600', '500', '400', '3'])
+        self.assertEqual(len(snapshot.splitlines()), 10)
+        self.assertIn('CH=1 KIND=FAN CENTER=200,300,400 U=1000,0,0 V=0,1000,0 SIZE=120', snapshot)
+        self.assertIn('CH=2 KIND=STRIP CENTER=1000,1000,1000 U=-1000,0,0 V=0,-1000,0 SIZE=1000', snapshot)
+        self.assertEqual(self.peer.command(request), 'ERR SPATIAL3D conflict\r\n')
+        self.assertEqual(self.peer.command('SPATIAL3D SNAPSHOT'), snapshot)
+        # Read queries at the exact secure inner bound must remain intact.
+        self.assertEqual(self.peer.command('SPATIAL3D SNAPSHOT'.ljust(768)), snapshot)
+        self.reconnect(); self.peer.start()
+        self.assertEqual(self.peer.command('SPATIAL3D SNAPSHOT'), snapshot)
+
+    def test_atomic_spatial_incomplete_transport_frame_never_commits(self):
+        self.peer.start()
+        original = self.peer.command('SPATIAL3D SNAPSHOT')
+        header = dict(field.split('=', 1) for field in original.splitlines()[0].split()[1:])
+        payload = self.peer.encode(self.spatial_apply(int(header['REV']), padded=True))
+        frame = struct.pack('>HI', len(payload), self.peer.tx + 1) + payload
+        self.peer.socket.sendall(frame[:-8])  # valid frame length, truncated ciphertext
+        self.reconnect(); self.peer.start()
+        self.assertEqual(self.peer.command('SPATIAL3D SNAPSHOT'), original)
+
+    def test_spatial_snapshot_is_readable_while_gpio_restart_is_pending(self):
+        self.peer.start()
+        original = self.peer.command('SPATIAL3D SNAPSHOT')
+        header = dict(field.split('=', 1) for field in original.splitlines()[0].split()[1:])
+        self.assertEqual(self.peer.command('PINCFG SET 18 -1 -1 -1 -1 -1 -1 -1'), 'OK PINCFG_SAVED\r\n')
+        self.assertEqual(self.peer.command('SPATIAL3D SNAPSHOT'), original)
+        self.assertEqual(self.peer.command(self.spatial_apply(int(header['REV']))), 'ERR LAN GPIO pending\r\n')
 
     def test_metadata_transaction_disconnect_and_input_owner(self):
         self.peer.start()
@@ -341,7 +401,7 @@ class SecureLanTest(unittest.TestCase):
         self.assertEqual(len(spatial['channels']), 8)
         geometry = dict(channel=1, kind='FAN', center=[200, 300, 400],
                         u=[1000, 0, 0], v=[0, 1000, 0], size=120)
-        spatial = device.lighting('spatial_set', dict(box=[400, 500, 600], channels=[geometry]),
+        spatial = device.lighting('spatial_set', dict(box=[400, 500, 600], channels=[geometry], revision=spatial['revision']),
                                   session=owner._session)
         self.assertEqual(spatial['box'], [400, 500, 600])
         self.assertEqual(spatial['channels'][0], geometry)

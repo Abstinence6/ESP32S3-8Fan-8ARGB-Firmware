@@ -48,12 +48,61 @@ Writes are strictly parsed before mutation and acknowledged only after a
 successful save. The independent `spatial3d` record is versioned/checksummed.
 Old strip, group and automatic-scene storage layouts are unchanged.
 
+### Atomic whole-layout save
+
+Firmware advertising `SPATIAL3D_TX=1` supports a full snapshot and a single
+compare-and-swap apply over USB or authenticated paired LAN. The legacy query
+and `BOX`/`SET` commands above remain compatible with existing clients.
+
+```text
+SPATIAL3D SNAPSHOT
+SPATIAL3D VERSION=2 REV=123456789 X=555 Y=250 Z=493 MASK=1
+SPATIAL3D_CH CH=1 KIND=FAN CENTER=200,100,200 U=1000,0,0 V=0,0,1000 SIZE=120
+... eight ordered channel rows, as in VERSION=1 ...
+SPATIAL3D_END
+
+SPATIAL3D APPLY <REV> <X> <Y> <Z> <shape1> <shape2> <shape3> <shape4> <shape5> <shape6> <shape7> <shape8>
+OK SPATIAL3D_SAVED REV=<new-content-token>
+```
+
+Each shape is eleven whitespace-separated fields, in fixed channel order:
+`KIND cx cy cz ux uy uz vx vy vz size`. KIND is `FAN`, `STRIP`, or `NONE`.
+`NONE` requires all ten numbers to be zero. There are exactly eight shapes,
+including unchanged and unconfigured channels; no channel IDs or partial
+updates are accepted. Using ordinary decimal numbers without leading zeros,
+the complete scalar-width bound is 537 ASCII bytes before the line terminator.
+The console and secure command limits accommodate
+the full command. Missing/extra fields, invalid late rows, invalid axes and
+out-of-range dimensions are rejected before any write.
+
+`REV` is an unsigned 32-bit **content token**, computed from the existing
+checked spatial record; it is not a monotonic counter or a history number.
+It is stable across reboot, changes with legacy `BOX`/`SET` edits, and can repeat
+when exactly the same configuration is restored. The NVS format remains the
+original 192-byte version-1 blob, so an older firmware can still read it.
+An APPLY with a stale token returns `ERR SPATIAL3D conflict`; read a new snapshot
+and let the user review the change instead of retrying automatically. A changed
+snapshot that collides with its current token is rejected. An unchanged
+snapshot succeeds without another NVS write.
+
+The controller validates all shapes, GPIO availability and the complete box,
+then performs **one blob write** before replacing runtime geometry. Unavailable
+channels can be carried through unchanged but cannot be edited. An active 3D
+group's geometry cannot be cleared to NONE; stop that group first. Rejection or
+an NVS failure leaves the previous runtime snapshot intact. NVS uses its normal
+single-record commit behavior; there is no intermediate per-channel save.
+The desktop checks the acknowledged token and reads back the complete snapshot
+before reporting success. A lost acknowledgement is an unconfirmed result;
+read back before any further write.
+
 A group with layout 25..32 requires valid physical geometry for every selected
 member. The existing FXGROUP wire fields remain compatible; its historical XY
-coordinates are ignored by 3D layouts. Desktop uploads and reads back BOX and
-each selected shape before applying the group. These are individual confirmed
-writes, not an atomic whole-layout transaction. A failed later write leaves
-earlier confirmed geometry intact and blocks the group update.
+coordinates are ignored by 3D layouts. The desktop merges selected shapes into
+the full confirmed snapshot, applies geometry atomically and reads it back
+before applying the group. Group effect parameters remain a separate operation;
+a group-write failure does not undo a confirmed geometry save. On firmware
+without `SPATIAL3D_TX=1`, geometry remains readable but the new desktop refuses
+to fall back to a sequence of partial geometry writes.
 
 ## Rendering and validation
 
@@ -65,6 +114,10 @@ partition to avoid trigonometry for every LED.
 
 The public coordinate/index helpers are compared with actual rendering and
 JavaScript preview across fan/strip shapes, orientations, ring/hub splits,
-rotation and reversal. Firmware tests also cover strict parsing, NVS failures,
-reboot and refusing a group with missing geometry. Hardware acceptance is
-separate from these native and browser tests.
+rotation and reversal. Firmware tests also cover full eight-channel saves,
+strict parsing, late-row rejection, stale tokens, legacy-writer conflicts,
+NVS failures, no-op writes, reboot, unchanged storage ABI and refusing a group
+with missing geometry. Secure-LAN integration also covers full encrypted
+snapshots above the old 512-byte command limit, a truncated encrypted frame,
+stale revisions and snapshot reads during a pending GPIO restart. Hardware
+acceptance is separate from these native and browser tests.

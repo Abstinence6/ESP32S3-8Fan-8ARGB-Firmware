@@ -4,7 +4,9 @@
 #ifdef ARDUINO_ARCH_ESP32
 #include <WiFi.h>
 #include <esp_ota_ops.h>
+#include <esp_app_desc.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <lwip/sockets.h>
 #include <fcntl.h>
 #include <atomic>
@@ -12,10 +14,27 @@
 #include <mbedtls/sha256.h>
 #endif
 
+// Arduino 3.3.6 otherwise confirms PENDING_VERIFY before setup() runs.
+// Its supported weak hook preserves the bootloader's pending state until our
+// local startup and completed-loop checks have passed. Other targets retain
+// their existing Arduino startup behavior.
+#if defined(ARDUINO_ARCH_ESP32) && defined(FANARGB_LIGHT_C6) && defined(CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE)
+extern "C" bool verifyRollbackLater() { return true; }
+#endif
+
 namespace lightota {
 namespace {
 bool trusted;
+enum class BootState : uint8_t { Checking, Healthy, Failed };
+BootState bootState = BootState::Checking;
+const char* bootReason = "STARTUP";
+bool bootStarted, bootInitialized, bootPending, bootFallback;
+uint32_t bootStartedAt, bootActive;
+uint8_t bootLoops;
+constexpr uint32_t kBootSettleMs = 2000, kBootDeadlineMs = 15000;
 #ifdef ARDUINO_ARCH_ESP32
+esp_timer_handle_t bootTimer;
+std::atomic<bool> bootWatchdogActive{false};
 // The linker puts this directly after the standard ESP app descriptor.
 #ifdef FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
 __attribute__((used, retain, section(".rodata_custom_desc"))) const BoardIdentity binaryIdentity = kBoardIdentity;
@@ -56,6 +75,42 @@ const esp_partition_t* inactiveSlot() {
         a->address != 0x10000 || b->address != 0x150000 || a->size != 0x140000 || b->size != a->size) return nullptr;
     return current->address == a->address ? b : current->address == b->address ? a : nullptr;
 }
+
+void stopBootTimer() {
+    bootWatchdogActive.store(false);
+    if (!bootTimer) return;
+    esp_timer_stop(bootTimer);
+    esp_timer_delete(bootTimer);
+    bootTimer = nullptr;
+}
+
+void failBoot(const char* reason) {
+    bootState = BootState::Failed;
+    bootReason = reason;
+    stopBootTimer();
+#ifdef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+    // Re-read immediately before rejecting: a confirmation may have succeeded
+    // even when its subsequent readback failed. Never invalidate a valid app.
+    esp_ota_img_states_t state;
+    bootPending = esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+                  state == ESP_OTA_IMG_PENDING_VERIFY;
+    if (bootPending) bootFallback = esp_ota_check_rollback_is_possible();
+    if (bootPending && bootFallback) {
+        // This API refuses to reboot if there is no valid previous image.
+        // On a returned error stay failed and available for USB recovery.
+        esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+#endif
+}
+
+#ifdef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+void bootExpired(void*) {
+    // Runs independently of setup()/loop(). The timer exists only for a
+    // pending application with a verified fallback; the bootloader will mark
+    // this unconfirmed image aborted on the next boot.
+    if (bootWatchdogActive.exchange(false)) esp_restart();
+}
+#endif
 
 void closeClient() {
     if (writing) {
@@ -120,6 +175,8 @@ bool processPrefix(uint32_t now) {
         respond("409 Conflict", "TARGET_OR_VERSION"); return false;
     }
     if (millis() - armedAt >= windowMs() || !sameLink()) { disarm(); return false; }
+    // Starting another update may erase the previously verified fallback.
+    bootFallback = false;
     if (esp_ota_begin(destination, OTA_WITH_SEQUENTIAL_WRITES, &handle) != ESP_OK) {
         respond("500 Internal Server Error", "OTA_BEGIN"); return false;
     }
@@ -134,6 +191,113 @@ bool processPrefix(uint32_t now) {
 #else
 bool checkKey(const uint8_t*) { return false; } // host USB harness never enables a listener
 #endif
+}
+
+void bootBegin(uint32_t now) {
+    bootStarted = true;
+    bootInitialized = bootPending = bootFallback = false;
+    bootStartedAt = now;
+    bootActive = bootLoops = 0;
+    bootState = BootState::Checking;
+    bootReason = "STARTUP";
+#ifdef ARDUINO_ARCH_ESP32
+    stopBootTimer();
+    const auto* current = esp_ota_get_running_partition();
+    if (current) bootActive = current->address;
+    if (!inactiveSlot()) { failBoot("PARTITIONS"); return; }
+    esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+    const auto result = esp_ota_get_state_partition(current, &state);
+    // A first serial installation can have no application state in otadata.
+    if (result != ESP_OK && result != ESP_ERR_NOT_FOUND) { failBoot("OTA_STATE"); return; }
+    if (result == ESP_OK && state != ESP_OTA_IMG_VALID && state != ESP_OTA_IMG_UNDEFINED &&
+        state != ESP_OTA_IMG_PENDING_VERIFY) { failBoot("OTA_STATE"); return; }
+    bootPending = result == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
+    const auto* app = esp_app_get_description();
+    uint8_t any = 0;
+    if (app) for (uint8_t byte : app->app_elf_sha256) any |= byte;
+    if (!any) { failBoot("IDENTITY"); return; }
+#ifdef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+    bootFallback = esp_ota_check_rollback_is_possible();
+    if (bootPending && bootFallback) {
+        esp_timer_create_args_t args{};
+        args.callback = bootExpired;
+        args.name = "ota-check";
+        bootWatchdogActive.store(true);
+        if (esp_timer_create(&args, &bootTimer) != ESP_OK ||
+            esp_timer_start_once(bootTimer, uint64_t(kBootDeadlineMs) * 1000U) != ESP_OK) {
+            failBoot("WATCHDOG");
+        }
+    }
+#endif
+#endif
+}
+
+void bootReady(bool initialized) {
+    if (!bootStarted || bootState != BootState::Checking) return;
+    if (!initialized) {
+#ifdef ARDUINO_ARCH_ESP32
+        failBoot("LOCAL_INIT");
+#else
+        bootState = BootState::Failed; bootReason = "LOCAL_INIT";
+#endif
+        return;
+    }
+    bootInitialized = true;
+    bootReason = "SETTLING";
+}
+
+void bootPoll(uint32_t now) {
+    if (!bootStarted || bootState != BootState::Checking) return;
+    if (now - bootStartedAt >= kBootDeadlineMs) {
+#ifdef ARDUINO_ARCH_ESP32
+        failBoot("TIMEOUT");
+#else
+        bootState = BootState::Failed; bootReason = "TIMEOUT";
+#endif
+        return;
+    }
+    if (!bootInitialized) return;
+    if (bootLoops < 4) ++bootLoops;
+    if (bootLoops < 4 || now - bootStartedAt < kBootSettleMs) return;
+#ifdef ARDUINO_ARCH_ESP32
+    if (bootPending) {
+#ifdef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+        esp_ota_img_states_t state;
+        if (esp_ota_mark_app_valid_cancel_rollback() != ESP_OK ||
+            esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) != ESP_OK ||
+            state != ESP_OTA_IMG_VALID) { failBoot("CONFIRM"); return; }
+        bootPending = false;
+#else
+        failBoot("ROLLBACK_DISABLED"); return;
+#endif
+    }
+    stopBootTimer();
+#endif
+    bootState = BootState::Healthy;
+    bootReason = "NONE";
+}
+
+void bootStatus(Stream& out, uint32_t now) {
+    out.print(F("BOOTHEALTH VERSION=1 STATE="));
+    out.print(bootState == BootState::Healthy ? "HEALTHY" : bootState == BootState::Failed ? "FAILED" : "CHECKING");
+    out.print(F(" REASON=")); out.print(bootReason);
+    out.print(F(" RELEASE=")); out.print(kIdentity.version);
+    out.print(F(" ELF="));
+#ifdef ARDUINO_ARCH_ESP32
+    const auto* app = esp_app_get_description();
+    if (app) {
+        constexpr char hex[] = "0123456789abcdef";
+        for (uint8_t byte : app->app_elf_sha256) {
+            const char digit[] = {hex[byte >> 4], hex[byte & 15], 0}; out.print(digit);
+        }
+    } else out.print('-');
+#else
+    out.print('-');
+#endif
+    out.print(F(" ACTIVE=")); out.print(bootActive);
+    out.print(F(" ROLLBACK=")); out.print(bootFallback ? 1 : 0);
+    out.print(F(" PENDING=")); out.print(bootPending ? 1 : 0);
+    out.print(F(" UPTIME_MS=")); out.println(now);
 }
 
 bool parseTrust(const char* value, uint8_t (&out)[65]) {
@@ -151,7 +315,8 @@ void setTrust(const uint8_t (&key)[65]) {
 #ifdef ARDUINO_ARCH_ESP32
 static bool openWindow(uint32_t now, bool connected, const LocalApproval& selected) {
     const auto* slot = inactiveSlot();
-    if (!connected || armed || rebooting || !slot || (!selected.peer && !trusted)) return false;
+    if (!connected || armed || rebooting || !slot || (!selected.peer && !trusted) ||
+        (bootStarted && bootState != BootState::Healthy)) return false;
     armedLinkEpoch = linkEpoch.load();
     local = WiFi.localIP(); subnet = WiFi.subnetMask();
     if (uint32_t(local) == 0 || uint32_t(subnet) == 0) return false;

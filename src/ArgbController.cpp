@@ -523,6 +523,32 @@ bool ArgbController::configureSpatialGeometry(uint8_t ch,const argbeffects::Spat
     if(storage_.putBytes("spatial3d",&next,sizeof(next))!=sizeof(next))return false;
     spatial_=next;markDirty(ch);return true;
 }
+ArgbController::SpatialApplyResult ArgbController::configureSpatialLayout(
+        uint32_t revision,const uint16_t* dimensions,const argbeffects::SpatialGeometry* channels) {
+    if(revision!=spatialRevision())return SpatialApplyResult::Conflict;
+    if(!argbeffects::validSpatialDimensions(dimensions)||!channels)return SpatialApplyResult::Invalid;
+    const argbeffects::SpatialGeometry empty{};
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch) {
+        const auto& g=channels[ch];
+        if(g.kind?!argbeffects::validSpatialGeometry(g):memcmp(&g,&empty,sizeof(g)))return SpatialApplyResult::Invalid;
+        if(!pinmap::argbEnabled(ch)&&memcmp(&g,&spatial_.channels[ch],sizeof(g)))return SpatialApplyResult::Invalid;
+        // Removing an active group's coordinate system would invalidate its scene.
+        const auto owner=groupOwner_[ch];
+        if(!g.kind&&owner&&argbeffects::spatial3D(groups_[owner-1].layout))return SpatialApplyResult::Invalid;
+    }
+    auto next=spatial_;
+    memcpy(next.dimensions,dimensions,sizeof(next.dimensions));
+    memcpy(next.channels,channels,sizeof(next.channels));
+    next.crc=spatialChecksum(next);
+    if(!memcmp(next.dimensions,spatial_.dimensions,sizeof(next.dimensions))&&
+       !memcmp(next.channels,spatial_.channels,sizeof(next.channels)))return SpatialApplyResult::Saved;
+    if(next.crc==revision)return SpatialApplyResult::Invalid; // changed content must have a different CAS token
+    // One NVS blob commit precedes every runtime change. No partial layout is exposed.
+    if(storage_.putBytes("spatial3d",&next,sizeof(next))!=sizeof(next))return SpatialApplyResult::StorageError;
+    spatial_=next;
+    for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
+    return SpatialApplyResult::Saved;
+}
 bool ArgbController::restoreExternal(uint8_t ch) {
     if(ch>=board::kChannelCount||!pinmap::argbEnabled(ch)||modes_[ch]!=Mode::External)return false;
     if(!pcPolicy().restoreStream)return setOff(ch,false);

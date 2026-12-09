@@ -12,10 +12,11 @@
 #include "C6PowerPulse.h"
 #endif
 
-#if defined(FANARGB_LIGHT_C6_DEFAULT_MAP) && defined(ARDUINO_ARCH_ESP32)
+#if defined(FANARGB_LIGHT_C6) && defined(ARDUINO_ARCH_ESP32) && defined(FANARGB_LIGHT_C6_PRESERVE_NVS)
 extern "C" esp_err_t __real_nvs_flash_init();
 extern "C" esp_err_t __wrap_nvs_flash_init() {
-    // Prevent Arduino from erasing broken/incompatible NVS and then using the default map.
+    // Preserve every namespace if a new image cannot open existing NVS. Arduino
+    // otherwise erases this partition before setup() and OTA health/rollback.
     const esp_err_t result = __real_nvs_flash_init();
     return result == ESP_ERR_NVS_NO_FREE_PAGES || result == ESP_ERR_NVS_NEW_VERSION_FOUND
         ? ESP_FAIL : result;
@@ -350,6 +351,8 @@ void begin() {
     senseValid = readSense(sense);
     resetPowerSense();
 }
+
+bool storageReady() { return state == State::Empty || state == State::Valid; }
 
 void pollPowerSense(uint32_t now) {
     powerLed.poll(now);

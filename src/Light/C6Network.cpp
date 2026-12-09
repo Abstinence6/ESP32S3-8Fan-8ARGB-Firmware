@@ -137,6 +137,8 @@ void begin() {
 #endif
 }
 
+bool storageReady() { return ready; }
+
 #if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
 IndicatorState indicatorState() {
 #ifdef ARDUINO_ARCH_ESP32

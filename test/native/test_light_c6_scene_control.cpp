@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 #include "Arduino.h"
@@ -122,4 +123,95 @@ static void geometry() {
         }
     }
 }
-int main(){restoration();policy();geometry();std::cout<<"PASS: native restoration, policy/host/NVS and XYZ\n";}
+static std::string apply(uint32_t revision,const uint16_t* dimensions,const argbeffects::SpatialGeometry* rows) {
+    std::ostringstream text;text<<"SPATIAL3D APPLY "<<revision;
+    for(uint8_t i=0;i<3;++i)text<<' '<<dimensions[i];
+    for(uint8_t ch=0;ch<8;++ch) {
+        const auto& g=rows[ch];text<<' '<<(g.kind==1?"FAN":g.kind==2?"STRIP":"NONE");
+        for(auto value:g.center)text<<' '<<value;
+        for(auto value:g.u)text<<' '<<value;
+        for(auto value:g.v)text<<' '<<value;
+        text<<' '<<g.size;
+    }
+    return text.str();
+}
+static void atomicGeometry() {
+    Preferences::reset();mock::currentMs=0;Serial.out.clear();seedLightC6Pins("0 1 2 3 19 20 21 22");
+    ArgbController leds;assert(leds.begin());
+    const auto original=command(leds,"SPATIAL3D SNAPSHOT");
+    const auto initialRevision=leds.spatialRevision();
+    assert(original.rfind("SPATIAL3D VERSION=2 REV="+std::to_string(initialRevision),0)==0);
+    assert(command(leds,"SPATIAL3D?").rfind("SPATIAL3D VERSION=1 X=",0)==0);
+    uint16_t box[3]={1000,1000,1000};argbeffects::SpatialGeometry rows[8]={};
+    for(auto& row:rows) {
+        row=fan();row.kind=2;row.size=1000;
+        for(auto& value:row.center)value=1000;
+        row.u[0]=-1000;row.v[1]=-1000;
+    }
+    auto request=apply(initialRevision,box,rows);
+    assert(request.size()<768); // full-width legal fields fit the console's bounded line
+    const auto writes=Preferences::writeCount();
+    const auto unchanged=[&]() {
+        assert(Preferences::writeCount()==writes);
+        assert(command(leds,"SPATIAL3D SNAPSHOT")==original);
+    };
+    assert(command(leds,"SPATIAL3D SNAPSHOT extra")=="ERR arguments\n");unchanged();
+    assert(command(leds,request+" 0")=="ERR arguments\n");unchanged();
+    assert(command(leds,request.substr(0,request.rfind(' ')))=="ERR arguments\n");unchanged();
+    assert(command(leds,"SPATIAL3D APPLY 4294967296 1000 1000 1000")=="ERR arguments\n");unchanged();
+    // A bad final shape must not persist valid earlier channels or the new box.
+    rows[7].u[0]=-999;
+    rows[7].v[0]=1000;
+    assert(command(leds,apply(initialRevision,box,rows))=="ERR arguments\n");unchanged();
+    rows[7]=rows[6];rows[7].kind=0; // NONE must be the canonical all-zero row.
+    assert(command(leds,apply(initialRevision,box,rows))=="ERR arguments\n");unchanged();
+    rows[7]=rows[6];
+    Preferences::failNextWrite();
+    assert(command(leds,request)=="ERR SPATIAL3D NVS\n");unchanged();
+    ArgbController before;assert(before.begin());assert(command(before,"SPATIAL3D SNAPSHOT")==original);
+    auto reply=command(leds,request);
+    assert(reply=="OK SPATIAL3D_SAVED REV="+std::to_string(leds.spatialRevision())+"\n");
+    assert(leds.spatialRevision()!=initialRevision&&Preferences::writeCount()==writes+1);
+    for(uint8_t ch=0;ch<8;++ch)assert(!memcmp(&leds.spatialGeometry(ch),&rows[ch],sizeof(rows[ch])));
+    assert(!memcmp(leds.spatialDimensions(),box,sizeof(box)));
+    Preferences prefs;assert(prefs.begin("argb-c6-light",false));
+    assert(prefs.getBytesLength("spatial3d")==192); // old firmware's NVS format is preserved
+    std::vector<uint8_t> saved(192);assert(prefs.getBytes("spatial3d",saved.data(),saved.size())==192);
+    assert(saved[4]==1&&saved[5]==0);
+    const auto committed=command(leds,"SPATIAL3D SNAPSHOT");
+    ArgbController boot;assert(boot.begin());assert(command(boot,"SPATIAL3D SNAPSHOT")==committed);
+    assert(command(boot,request)=="ERR SPATIAL3D conflict\n");
+    assert(Preferences::writeCount()==writes+1&&command(boot,"SPATIAL3D SNAPSHOT")==committed);
+    request=apply(boot.spatialRevision(),box,rows);
+    assert(command(boot,request)==reply&&Preferences::writeCount()==writes+1); // idempotent/no wear
+    assert(command(boot,"SPATIAL3D BOX 900 1000 1000")=="OK SPATIAL3D_SAVED\n");
+    assert(command(boot,request)=="ERR SPATIAL3D conflict\n"); // legacy writer also changes the token
+    box[0]=900;
+    auto changed=rows[0];changed.size=999;
+    const auto oldRevision=boot.spatialRevision();
+    assert(boot.configureSpatialGeometry(0,changed)&&boot.spatialRevision()!=oldRevision);
+    rows[0]=changed;
+    // Disabling a GPIO permits a full snapshot to preserve, but never edit, its record.
+    Serial.out.clear();seedLightC6Pins("0 1 2 3 19 20 21 -1");
+    box[1]=800;
+    const auto beforeDisabled=Preferences::writeCount();
+    assert(command(boot,apply(boot.spatialRevision(),box,rows)).rfind("OK SPATIAL3D_SAVED REV=",0)==0);
+    assert(Preferences::writeCount()==beforeDisabled+1);
+    rows[7].size=999;
+    assert(command(boot,apply(boot.spatialRevision(),box,rows))=="ERR SPATIAL3D invalid\n");
+    assert(Preferences::writeCount()==beforeDisabled+1);
+    rows[7].size=1000;
+    argbeffects::Group group;group.count=1;group.channels[0]=1;group.layout=25;
+    assert(boot.setGroup(1,group));
+    rows[0]={};
+    assert(command(boot,apply(boot.spatialRevision(),box,rows))=="ERR SPATIAL3D invalid\n");
+    assert(boot.spatialGeometry(0).kind==2);
+    assert(boot.stopGroup(1));
+    assert(command(boot,apply(boot.spatialRevision(),box,rows)).rfind("OK SPATIAL3D_SAVED REV=",0)==0);
+    assert(boot.spatialGeometry(0).kind==0); // explicit clearing is valid once the group is stopped
+    // Corrupt persistence restores one complete default snapshot, never a partial table.
+    assert(prefs.getBytes("spatial3d",saved.data(),saved.size())==192);saved[40]^=1;
+    assert(prefs.putBytes("spatial3d",saved.data(),saved.size())==192);
+    ArgbController corrupt;assert(corrupt.begin());assert(command(corrupt,"SPATIAL3D SNAPSHOT")==original);
+}
+int main(){restoration();policy();geometry();atomicGeometry();std::cout<<"PASS: native restoration, policy/host/NVS and atomic XYZ\n";}
