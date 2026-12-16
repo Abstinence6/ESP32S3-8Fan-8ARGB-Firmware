@@ -14,10 +14,10 @@ through the existing [GPIO map](ESP32C6_LIGHT_PINCFG.md), then select the input
 level which means that the motherboard's indicator is ON:
 
 ```text
-PCSTATE POLARITY high
+PCSTATE POLARITY low
 OK PCSTATE_SAVED
 PCSTATE?
-PCSTATE POLARITY=high STATE=unknown PWR_LED_LEVEL=NA
+PCSTATE POLARITY=low STATE=unknown PWR_LED_LEVEL=NA
 ```
 
 The setter accepts exactly `none`, `high` or `low`; query values are
@@ -95,10 +95,15 @@ reading does not clear either latch. There are no automatic retries.
 
 ## Pulse duration and feedback
 
-The existing active-HIGH isolated-driver interface is retained: inactive LOW,
-500 ms normal press, and 5000 ms force hold. The independent release timer must
-arm successfully before the pin is driven HIGH. Failure leaves the output LOW;
-overlapping requests are rejected. Pending GPIO changes and OTA block pulses.
+The C6 Light direct interface uses a high-impedance unbiased input when idle
+and an active-LOW open-drain sink during a 500 ms normal press or 5000 ms force
+hold. The release timer must arm successfully before enabling the output;
+failure leaves the pin high impedance. The timer does not guarantee release
+during an MCU hang. PWR_LED uses a weak internal pull-up and a configured
+polarity; a compatible low-side indicator normally uses `low`. Read the
+[electrical requirements and wiring](ESP32C6_LIGHT_PINCFG.md#direct-connection-example-waveshare-esp32-c6-zero)
+before connecting to the header. Pending GPIO changes, OTA and overlapping
+requests still block pulses.
 Updated USB `PC FORCE` uses the same confirmed-ON guard and force latch as MQTT;
 explicit USB `PC PRESS` remains the existing short manual pulse.
 

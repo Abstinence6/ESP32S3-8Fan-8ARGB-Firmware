@@ -72,8 +72,17 @@ int powerPin = -1;
 bool armPowerTimer(uint32_t ms, void*) {
     return powerTimer && esp_timer_start_once(powerTimer, uint64_t(ms) * 1000U) == ESP_OK;
 }
-void drivePower(bool high, void*) {
-    if (powerPin >= 0) digitalWrite(powerPin, high ? HIGH : LOW);
+void drivePower(bool pressed, void*) {
+    if (powerPin < 0) return;
+    if (pressed) {
+        // The pad is already registered as a GPIO input. Preload LOW before
+        // enabling the open-drain output; never source current into PWR_SW.
+        digitalWrite(powerPin, LOW);
+        pinMode(powerPin, OUTPUT_OPEN_DRAIN);
+    } else {
+        // Disconnect the sink completely: no output or internal pull-up.
+        pinMode(powerPin, INPUT);
+    }
 }
 lightpower::Pulse powerPulse(armPowerTimer, drivePower, nullptr);
 void releasePower(void*) {
@@ -336,14 +345,12 @@ void begin() {
     if (effective[kPowerSwitch] >= 0) {
 #if defined(ARDUINO_ARCH_ESP32)
         powerPin = effective[kPowerSwitch];
+        // Remain high-impedance from setup through timer creation or failure.
+        pinMode(powerPin, INPUT);
         esp_timer_create_args_t args{};
         args.callback = releasePower;
         args.name = "pc-pulse";
         if (!powerTimer && esp_timer_create(&args, &powerTimer) != ESP_OK) powerTimer = nullptr;
-        // Load the inactive latch before enabling the output driver.
-        digitalWrite(powerPin, LOW);
-        if (powerTimer) pinMode(powerPin, OUTPUT);
-        else pinMode(powerPin, INPUT);
 #else
         pinMode(effective[kPowerSwitch], INPUT);
 #endif

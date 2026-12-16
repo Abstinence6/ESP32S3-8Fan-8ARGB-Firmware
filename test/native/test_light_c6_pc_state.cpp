@@ -26,7 +26,7 @@ static void level(int value, uint32_t now, int pin = 23) {
 static void released() {
     assert(testTimer.callback);
     testTimer.callback(testTimer.arg);
-    assert(mock::digitalLevels[18] == LOW && !lightpins::pcPowerStatus().busy);
+    assert(mock::pinModes[18] == INPUT && !lightpins::pcPowerStatus().busy);
 }
 
 int main() {
@@ -46,7 +46,7 @@ int main() {
     assert(request("PCSTATE?") == "PCSTATE POLARITY=high STATE=off PWR_LED_LEVEL=0\n");
     assert(lightpins::requestPcPower(Command::Off) == Result::NoChange);
     assert(lightpins::requestPcPower(Command::ForceOff) == Result::Unavailable);
-    assert(mock::digitalLevels[18] == LOW);
+    assert(mock::pinModes[18] == INPUT);
 
     const auto writes = Preferences::writeCount();
     assert(request("PCSTATE POLARITY high") == "OK PCSTATE_SAVED\n");
@@ -58,10 +58,10 @@ int main() {
 
     testTimer.fail = true;
     assert(lightpins::requestPcPower(Command::On) == Result::TimerFailed);
-    assert(mock::digitalLevels[18] == LOW);
+    assert(mock::pinModes[18] == INPUT);
     testTimer.fail = false;
     assert(lightpins::requestPcPower(Command::On) == Result::Started);
-    assert(testTimer.micros == 500000 && mock::digitalLevels[18] == HIGH);
+    assert(testTimer.micros == 500000 && mock::pinModes[18] == OUTPUT_OPEN_DRAIN && mock::digitalLevels[18] == LOW);
     assert(request("PCSTATE POLARITY low") == "ERR PCSTATE busy\n");
     released();
     assert(lightpins::requestPcPower(Command::On) == Result::Repeated);
@@ -135,7 +135,7 @@ int main() {
     nvs_mock::readError = ESP_OK;
     assert(lightpins::pcPowerStatus().state == State::Unknown);
     assert(lightpins::requestPcPower(Command::ForceOff) == Result::Unavailable);
-    assert(mock::digitalLevels[18] == LOW);
+    assert(mock::pinModes[18] == INPUT);
     uint8_t record[12]{};
     assert(nvs_mock::store.getBytes("pc-sense", record, sizeof(record)) == sizeof(record));
     record[11] ^= 1;

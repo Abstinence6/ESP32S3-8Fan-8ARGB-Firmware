@@ -19,19 +19,51 @@ int main() {
     lightpins::begin();
     assert(pc("PRESS")=="ERR PC unavailable\n");
     assert(pins("PINCFG SETROLES -1 -1 -1 -1 -1 -1 -1 -1 18 23")=="OK PINCFG_SAVED\n");
+    testTimer.failCreate = true;
+    mock::gpioEvents.clear();
     lightpins::begin();
-    assert(mock::pinModes[18] == OUTPUT && mock::digitalLevels[18] == LOW);
+    assert(mock::pinModes[18] == INPUT && mock::pinModes[23] == INPUT_PULLUP);
+    assert(pc("PRESS") == "ERR PC unavailable\n");
+    for (const auto& e : mock::gpioEvents)
+        if (e.pin == 18) assert(e.kind == mock::GpioEvent::Mode && e.value == INPUT);
+    testTimer.failCreate = false;
+    mock::gpioEvents.clear();
+    lightpins::begin();
+    assert(mock::pinModes[18] == INPUT); // Idle is high-Z, not push-pull HIGH/LOW.
+    assert(mock::pinModes[23] == INPUT_PULLUP);
+    for (const auto& e : mock::gpioEvents)
+        if (e.pin == 18) assert(e.kind == mock::GpioEvent::Mode && e.value == INPUT);
+    mock::gpioEvents.clear();
     assert(pc("FORCE")=="ERR PC unavailable\n");
     assert(pins("PCSTATE POLARITY high")=="OK PCSTATE_SAVED\n");
     mock::digitalLevels[23] = HIGH;
     lightpins::pollPowerSense(0);
     lightpins::pollPowerSense(100);
     assert(pc("PRESS")=="OK PC_PULSE\n");
-    assert(mock::digitalLevels[18] == HIGH && testTimer.micros==500000);
+    assert(mock::pinModes[18] == OUTPUT_OPEN_DRAIN && mock::digitalLevels[18] == LOW && testTimer.micros==500000);
     assert(pc("FORCE")=="ERR PC busy\n");
-    testTimer.callback(testTimer.arg); assert(mock::digitalLevels[18]==LOW);
+    testTimer.callback(testTimer.arg); assert(mock::pinModes[18]==INPUT);
     assert(pc("FORCE")=="OK PC_PULSE\n");
-    assert(mock::digitalLevels[18] == HIGH && testTimer.micros==5000000);
-    testTimer.callback(testTimer.arg); assert(mock::digitalLevels[18]==LOW);
-    testTimer.fail=true; assert(pc("PRESS")=="ERR PC unavailable\n"); assert(mock::digitalLevels[18]==LOW);
+    assert(mock::pinModes[18] == OUTPUT_OPEN_DRAIN && mock::digitalLevels[18] == LOW && testTimer.micros==5000000);
+    testTimer.callback(testTimer.arg); assert(mock::pinModes[18]==INPUT);
+    testTimer.fail=true; assert(pc("PRESS")=="ERR PC unavailable\n"); assert(mock::pinModes[18]==INPUT);
+    // No sourcing or push-pull output during either pulse or failed timer arm.
+    // Every sink enable must be preceded by an explicit LOW latch write.
+    unsigned pulses = 0;
+    bool wasLow = false;
+    for (const auto& e : mock::gpioEvents) {
+        if (e.pin != 18) continue;
+        if (e.kind == mock::GpioEvent::Write) {
+            assert(e.value == LOW);
+            wasLow = true;
+        } else if (e.value == OUTPUT_OPEN_DRAIN) {
+            assert(wasLow);
+            ++pulses;
+            wasLow = false;
+        } else {
+            assert(e.value == INPUT);
+            wasLow = false;
+        }
+    }
+    assert(pulses == 2);
 }

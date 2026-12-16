@@ -11,7 +11,7 @@ public:
         pin_ = pin;
         polarity_ = polarity;
         observed_ = level_ = -1;
-        if (pin_ >= 0) pinMode(pin_, INPUT);
+        if (pin_ >= 0) pinMode(pin_, INPUT_PULLUP);
     }
     void poll(uint32_t now) {
         if (pin_ < 0) return;

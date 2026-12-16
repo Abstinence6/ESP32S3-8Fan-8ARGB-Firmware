@@ -86,8 +86,9 @@ int main(int argc, char** argv) {
         assert(request("PINCFG FULL?") == full(false, legacy, "18,23", "18,23", "1"));
         assert(mock::gpioEvents.size() == 2);
         for (const auto& event : mock::gpioEvents) {
-            assert(event.kind == mock::GpioEvent::Mode && event.value == INPUT);
-            assert(event.pin == 18 || event.pin == 23);
+            assert(event.kind == mock::GpioEvent::Mode);
+            assert((event.pin == 18 && event.value == INPUT) ||
+                   (event.pin == 23 && event.value == INPUT_PULLUP));
         }
         assert(request("PINCFG SET 18 1 2 3 19 20 21 22") == "ERR PINCFG reserved or duplicate GPIO\n");
         assert(request("PINCFG SETROLES 18 1 2 3 19 20 21 22 -1 23") == "ERR PINCFG live GPIO conflict\n");

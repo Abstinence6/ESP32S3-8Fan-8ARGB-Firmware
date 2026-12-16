@@ -17,12 +17,12 @@ static std::string request(const char* cmd) {
 }
 static unsigned presses() {
     return std::count_if(mock::gpioEvents.begin(), mock::gpioEvents.end(), [](const mock::GpioEvent& event) {
-        return event.kind == mock::GpioEvent::Write && event.pin == 18 && event.value == HIGH;
+        return event.kind == mock::GpioEvent::Mode && event.pin == 18 && event.value == OUTPUT_OPEN_DRAIN;
     });
 }
 static void release() {
     testTimer.callback(testTimer.arg);
-    assert(mock::digitalLevels[18] == LOW);
+    assert(mock::pinModes[18] == INPUT);
 }
 
 int main() {

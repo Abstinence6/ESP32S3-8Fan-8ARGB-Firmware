@@ -2,8 +2,9 @@
 #include <cstdint>
 
 // Logic for a fixed-duration PC power pulse. The caller must schedule a
-// hardware-backed release before driving HIGH; failure must leave the pin LOW.
-// The independently confirmed external hardware limiter remains required.
+// one-shot release before asserting the active-low sink; failure must release it.
+// The drive callback takes logical pressed/released, not an electrical level.
+// A software timer is not protection against every MCU/firmware fault.
 namespace lightpower {
 constexpr uint32_t kPressMilliseconds = 500U;
 // ACPI power-button override requires more than four seconds. Release remains
@@ -13,7 +14,7 @@ enum class PulseResult { Started, Busy, Unavailable, TimerFailed };
 class Pulse {
 public:
     using Arm = bool (*)(uint32_t milliseconds, void* context);
-    using Drive = void (*)(bool high, void* context);
+    using Drive = void (*)(bool pressed, void* context);
     Pulse(Arm arm, Drive drive, void* context) : arm_(arm), drive_(drive), context_(context) {}
     PulseResult start(bool available, bool force) {
         if (!available) return PulseResult::Unavailable;
