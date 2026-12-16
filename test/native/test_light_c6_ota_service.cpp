@@ -73,12 +73,14 @@ int main(int argc, char** argv) {
         mock::currentMs += 100;
         lightpins::pollPowerSense(millis());
         assert(pinCommand("PINCFG FULL?") == pins);
-        assert(mock::gpioEvents.size() == 6);
-        for (const auto& event : mock::gpioEvents) {
-            assert(event.pin == 0 || event.pin == 23);
-            if (event.pin == 0) assert((event.kind == mock::GpioEvent::Write && event.value == LOW) ||
-                                       (event.kind == mock::GpioEvent::Mode && event.value == OUTPUT));
-            else assert(event.kind == mock::GpioEvent::Mode && event.value == INPUT);
+        // Both initializations must leave the direct switch released (no
+        // writes and no output mode) and the sense pin weakly pulled up.
+        assert(mock::gpioEvents.size() == 4);
+        for (size_t i = 0; i < mock::gpioEvents.size(); i += 2) {
+            const auto& sw = mock::gpioEvents[i];
+            const auto& led = mock::gpioEvents[i + 1];
+            assert(sw.kind == mock::GpioEvent::Mode && sw.pin == 0 && sw.value == INPUT);
+            assert(led.kind == mock::GpioEvent::Mode && led.pin == 23 && led.value == INPUT_PULLUP);
         }
     };
     uint8_t key[65];
