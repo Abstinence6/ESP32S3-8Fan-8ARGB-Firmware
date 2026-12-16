@@ -34,8 +34,13 @@ static_assert(kArgbPinCount == board::kChannelCount,
 
 constexpr bool allowed(int pin) {
 #ifdef FANARGB_LIGHT_C6
-    // Both C6 DevKit header layouts: reserve USB 12/13, UART0 16/17, straps
-    // 4/5/8/9/15, pad JTAG 4-7, SPI0/1 24-30 and package-specific 10/11/14.
+    // Generic C6 DevKit header layouts: reserve USB 12/13, UART0 16/17,
+    // straps 4/5/8/9/15, pad JTAG 4-7, flash 24-30 and package-specific 10/11/14.
+    // Waveshare C6 Zero (both transports) exposes GPIO14 on its top-side
+    // header; the board-specific status-LED build flag identifies this board.
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+    if (pin == 14) return true;
+#endif
     return pin == -1 || (pin >= 0 && pin <= 3) || (pin >= 18 && pin <= 23);
 #else
     // Legacy C3 DevKitM-1 allowlist, not a board assignment.

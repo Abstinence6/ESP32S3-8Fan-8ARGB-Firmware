@@ -65,7 +65,7 @@ class LightC6RuntimePinsTest(unittest.TestCase):
                     'src/ArgbController.cpp', 'src/Light/C6Network.cpp', 'src/Light/C6LanAuth.cpp', 'src/Light/C6Ota.cpp',
                     'src/Light/C6PinConfig.cpp', '-o', out,
                 ], cwd=ROOT, check=True, timeout=45)
-                scenarios = ('status-gpio', 'status-led', 'status-patterns', 'status-failures', 'status-argb-readback', 'strip-rmt')
+                scenarios = ('gpio14', 'status-gpio', 'status-led', 'status-patterns', 'status-failures', 'status-argb-readback', 'strip-rmt')
                 if cdc:
                     scenarios += ('default-map', 'persisted-override', 'disabled', 'version', 'duplicate', 'reserved',
                                   'crc', 'truncated', 'type', 'unavailable', 'lookup-error', 'read-error',
@@ -95,6 +95,6 @@ class LightC6RuntimePinsTest(unittest.TestCase):
                     '-o', out,
                 ], cwd=ROOT, check=True, timeout=45)
                 for args in ([], ['console-sync'], ['unavailable'], ['lighting-unavailable'], ['version'],
-                             ['duplicate'], ['reserved'], ['crc'], ['truncated'], ['disabled'], ['pc-roles']):
+                             ['duplicate'], ['reserved'], ['crc'], ['truncated'], ['disabled'], ['gpio14'], ['pc-roles']):
                     with self.subTest(cdc=cdc, scenario=args or 'save and reboot'):
                         subprocess.run([out, *args], cwd=folder, check=True, timeout=5)

@@ -11,7 +11,7 @@ Fields are space-separated; lists are comma-separated, in logical zone order 1�
 
 On Waveshare ESP32-C6-Zero native USB release 7, when the `map` record is absent, the firmware uses `0,1,2,3,19,20,21,22` without saving a record. To keep existing PC configuration compatible, the console reports the usable default as `STATE=VALID PENDING=0` with matching `CONFIGURED` and `EFFECTIVE` lists. An actual saved map always overrides the default, including eight `-1` values. Generic C6 and Waveshare UART builds still start with no ARGB outputs when the record is absent.
 
-- `PINCFG SET <p1> ... <p8>` requires exactly eight decimal tokens separated by spaces, each `-1` or an allowed GPIO. A GPIO cannot appear more than once. Eight `-1` values explicitly disable all outputs. `OK PINCFG_SAVED` means the entire validated record was committed; verify via a fresh `PINCFG?`. No GPIO is switched on save. Saving is blocked while OTA is armed or in progress.
+- `PINCFG SET <p1> ... <p8>` requires exactly eight decimal tokens separated by spaces, each `-1` or an allowed GPIO. A GPIO cannot appear more than once. Eight `-1` values explicitly disable all outputs. `OK PINCFG_SAVED` means the entire validated record was committed; verify via a fresh `PINCFG?`. No GPIO is switched on save. Saving is blocked while OTA is armed or in progress. The Waveshare Zero build additionally advertises GPIO14; other boards retain the generic list above.
 - `PINCFG REBOOT` requires a valid pending change and no armed or active OTA operation. `OK PINCFG_REBOOT` precedes the restart; reconnect to the same device and verify `PENDING=0` and `EFFECTIVE` independently. Any ordinary reboot or power cycle also loads the saved map.
 - Errors begin with `ERR PINCFG`; never take an acknowledgment, lost connection or timeout as proof of application. `STRIP`, `LEDS`, `ARGBSTATE?`, USB RGB and MQTT continue to use only effective channels.
 
@@ -28,20 +28,20 @@ Firmware advertising `PC_GPIO=1` supports `PINCFG FULL?`, which appends `PC_CONF
 
 ### Direct connection example: Waveshare ESP32-C6-Zero
 
-Only after electrical verification, with the MCU continuously powered whenever the motherboard interface is energized and the grounds common, connect GPIO18 to PWR_SW+ (the externally pulled-up switch signal), and GPIO23 to the compatible active-low PWR_LED sense signal. Keep the mechanical power switch in parallel. Before connecting, verify the header pin functions, 0–3.3 V signal levels (including off, standby, sleep, startup and shutdown), sink current, and absence of unintended supply injection/back-powering. Do not connect 5 V, a floating/differential LED output, or a header not proven compatible directly; use level translation/isolation instead. A hardware interface is also required where a guaranteed release independent of the MCU is necessary. Recheck all wiring with power off.
+Only after electrical verification, with the MCU continuously powered whenever the motherboard interface is energized and the grounds common, connect GPIO18 to PWR_SW+ (the externally pulled-up switch signal), and GPIO14 (top-side header, Waveshare-only) to the compatible active-low PWR_LED sense signal. Keep the mechanical power switch in parallel. Before connecting, verify the header pin functions, 0–3.3 V signal levels (including off, standby, sleep, startup and shutdown), sink current, and absence of unintended supply injection/back-powering. Do not connect 5 V, a floating/differential LED output, or a header not proven compatible directly; use level translation/isolation instead. A hardware interface is also required where a guaranteed release independent of the MCU is necessary. Recheck all wiring with power off.
 
 With the factory eight-strip map and both PC roles unassigned:
 
 ```text
 PINCFG FULL?
-PINCFG SETROLES 0 1 2 3 19 20 21 22 18 23
+PINCFG SETROLES 0 1 2 3 19 20 21 22 18 14
 PCSTATE POLARITY low
 PINCFG REBOOT
 PINCFG FULL?
 PCSTATE?
 ```
 
-Use the actual saved eight ARGB assignments if different; do not overwrite an unrelated user's map. GPIO23 is a rear pad on Waveshare Zero. PC roles remain opt-in and no saved pin map is overwritten by an application update. Earlier active-HIGH driver firmware is electrically incompatible with the direct connection: disconnect the motherboard wiring before installing or booting older firmware. A prior saved polarity may need changing before enabling MQTT PC control.
+Use the actual saved eight ARGB assignments if different; do not overwrite an unrelated user's map. GPIO14 is included in ALLOWED and STATUS_ALLOWED on Waveshare Zero builds; the generic C6 builds still exclude it. GPIO23 remains usable but is a rear pad. Update Windows Light to v1.0.15 or later before installing firmware with this expanded allowlist. PC roles remain opt-in and no saved pin map is overwritten by an application update. Earlier active-HIGH driver firmware is electrically incompatible with the direct connection: disconnect the motherboard wiring before installing or booting older firmware. A prior saved polarity may need changing before enabling MQTT PC control.
 
 ## Configurable controller status LED
 

@@ -26,7 +26,11 @@ static std::string request(const std::string& command) {
 static std::string status(const std::string& state, bool pending, const std::string& configured,
                           const std::string& effective) {
     return "PINCFG STATE=" + state + " PENDING=" + (pending ? '1' : '0') +
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+           " ALLOWED=0,1,2,3,14,18,19,20,21,22,23 CONFIGURED=" + configured +
+#else
            " ALLOWED=0,1,2,3,18,19,20,21,22,23 CONFIGURED=" + configured +
+#endif
            " EFFECTIVE=" + effective + '\n';
 }
 
@@ -38,6 +42,32 @@ int main(int argc, char** argv) {
         assert(request("CONSOLE_SYNC 0123456789abcdef") == "CONSOLE_SYNC 0123456789abcdef\n");
         assert(request("CONSOLE_SYNC 0123456789abcdeg") == "ERR arguments\n");
         assert(request("CONSOLE_SYNC 0123456789abcdef extra") == "ERR arguments\n");
+        return 0;
+    }
+    if (argc == 2 && std::string(argv[1]) == "gpio14") {
+        setup();
+        constexpr const char* roles = "PINCFG SETROLES 0 1 2 3 19 20 21 22 18 14";
+#if FANARGB_LIGHT_C6_WAVESHARE_ZERO_STATUS_LED
+        assert(request("PINCFG ALL?").find(" ALLOWED=0,1,2,3,14,18,19,20,21,22,23 ") != std::string::npos);
+        assert(request("PINCFG ALL?").find(" STATUS_ALLOWED=0,1,2,3,8,14,18,19,20,21,22,23") != std::string::npos);
+        assert(request("PINCFG SETROLES 0 1 2 3 19 20 21 14 18 14") == "ERR PINCFG reserved or duplicate GPIO\n");
+        assert(request(roles) == "OK PINCFG_SAVED\n");
+        assert(request("PCSTATE POLARITY low") == "OK PCSTATE_SAVED\n");
+        assert(request("PINCFG REBOOT") == "OK PINCFG_REBOOT\n");
+        mock::currentMs += 350;
+        loop();
+        setup();
+        assert(request("PINCFG FULL?").find("PC_CONFIGURED=18,14 PC_EFFECTIVE=18,14") != std::string::npos);
+        assert(mock::pinModes[18] == INPUT && mock::pinModes[14] == INPUT_PULLUP);
+        mock::digitalLevels[14] = LOW;
+        request("PCSTATE?");
+        mock::currentMs += 100;
+        assert(request("PCSTATE?").find("POLARITY=low STATE=on") != std::string::npos);
+        assert(request("PINCFG SETALL 0 1 2 3 19 20 21 22 18 14 14") == "ERR PINCFG reserved or duplicate GPIO\n");
+#else
+        assert(request("PINCFG?").find(" ALLOWED=0,1,2,3,18,19,20,21,22,23 ") != std::string::npos);
+        assert(request(roles) == "ERR PINCFG reserved or duplicate GPIO\n");
+#endif
         return 0;
     }
     if (argc == 2 && std::string(argv[1]) == "pc-roles") {
