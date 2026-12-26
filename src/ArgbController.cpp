@@ -465,10 +465,12 @@ void ArgbController::loadSceneSettings() {
     PolicyStore record{};lightpresence::Policy policy{};
     if(storage_.getBytesLength("pc-policy")==sizeof(record)&&
        storage_.getBytes("pc-policy",&record,sizeof(record))==sizeof(record)&&
-       record.magic==0x50435031&&record.version==1&&record.enabled<=1&&record.waitAtBoot<=1&&
-       record.hostEvents<=1&&record.restoreStream<=1&&!record.reserved[0]&&!record.reserved[1]&&!record.reserved[2]&&
+       record.magic==0x50435031&&(record.version==1||record.version==2)&&record.enabled<=1&&record.waitAtBoot<=1&&
+       record.hostEvents<=1&&record.restoreStream<=1&&(record.version==2||(!record.source&&!record.seconds))&&
        record.crc==policyChecksum(record)) {
-        lightpresence::Policy loaded{bool(record.enabled),record.timeoutMs,bool(record.waitAtBoot),bool(record.hostEvents),bool(record.restoreStream)};
+        lightpresence::Policy loaded{bool(record.enabled),record.version==1?record.timeoutOrAddress:record.seconds*1000U,
+            bool(record.waitAtBoot),bool(record.hostEvents),bool(record.restoreStream),
+            lightpresence::Source(record.source),record.version==1?0U:record.timeoutOrAddress};
         if(lightpresence::valid(loaded))policy=loaded;
     }
     pcPresence_.configure(policy,millis());pcPresence_.begin(millis());
@@ -487,9 +489,13 @@ bool ArgbController::setPcPolicy(const lightpresence::Policy& p) {
     if(!lightpresence::valid(p))return false;
     const auto& old=pcPolicy();
     if(p.enabled==old.enabled&&p.timeoutMs==old.timeoutMs&&p.waitAtBoot==old.waitAtBoot&&
-       p.hostEvents==old.hostEvents&&p.restoreStream==old.restoreStream)return true;
-    PolicyStore value{};value.enabled=p.enabled;value.timeoutMs=p.timeoutMs;value.waitAtBoot=p.waitAtBoot;
-    value.hostEvents=p.hostEvents;value.restoreStream=p.restoreStream;value.crc=policyChecksum(value);
+       p.hostEvents==old.hostEvents&&p.restoreStream==old.restoreStream&&p.source==old.source&&p.address==old.address)return true;
+    PolicyStore value{};value.enabled=p.enabled;value.timeoutOrAddress=p.timeoutMs;value.waitAtBoot=p.waitAtBoot;
+    value.hostEvents=p.hostEvents;value.restoreStream=p.restoreStream;
+    if(p.source!=lightpresence::Source::Light) {
+        value.version=2;value.source=uint8_t(p.source);value.seconds=p.timeoutMs/1000U;value.timeoutOrAddress=p.address;
+    }
+    value.crc=policyChecksum(value);
     if(storage_.putBytes("pc-policy",&value,sizeof(value))!=sizeof(value))return false;
     pcPresence_.configure(p,millis());
     if(pcPresence_.paused()&&identifyChannel_<board::kChannelCount)cancelIdentification(identifyChannel_);
@@ -746,11 +752,12 @@ void ArgbController::setPcStandby(bool paused) {
     for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
 }
 #ifdef FANARGB_LIGHT_C6
-void ArgbController::pcHeartbeat(uint32_t nowMs) {
+void ArgbController::pcHeartbeat(uint32_t nowMs,lightpresence::Signal signal) {
+    if(!pcPresence_.accepts(signal))return;
     // A packet can arrive before update() observes an elapsed timeout.
     const bool wasAbsent=pcPresence_.state(nowMs)==lightpresence::State::Absent;
     if(wasAbsent && identifyChannel_<board::kChannelCount) cancelIdentification(identifyChannel_);
-    pcPresence_.heartbeat(nowMs);
+    pcPresence_.heartbeat(nowMs,signal);
     if(wasAbsent)
         for(uint8_t ch=0;ch<board::kChannelCount;++ch)markDirty(ch);
 }
@@ -1292,7 +1299,8 @@ bool ArgbController::setPixels(uint8_t ch, const uint8_t* rgb, uint16_t count) {
 #ifdef FANARGB_LIGHT_C6
     // USB and direct LAN receivers call only after frame/session/lease checks.
     // Rejected or disabled traffic, queries and MQTT cannot renew this lease.
-    pcHeartbeat(lastExternalFrameMs_[ch]);
+    // USB-specific modes are renewed by the validated USB receiver below its parser.
+    if(pcPolicy().source==lightpresence::Source::Light)pcHeartbeat(lastExternalFrameMs_[ch]);
 #endif
     // LED output deferred to update() so fan control/serial input get priority.
     return true;

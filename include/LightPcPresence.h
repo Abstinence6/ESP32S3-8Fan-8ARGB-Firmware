@@ -5,12 +5,22 @@ namespace lightpresence {
 constexpr uint32_t kTimeoutMs=30000;
 enum class State : uint8_t { Unarmed, Alive, Absent };
 enum class HostState : uint8_t { Unknown, Awake, Suspend, SessionEnd };
+enum class Source : uint8_t { Light, Usb, Ping, UsbOrPing };
+enum class Signal : uint8_t { Usb, Lan, Ping };
+inline bool usesPing(Source source) {return source==Source::Ping||source==Source::UsbOrPing;}
 struct Policy {
     bool enabled=true;
     uint32_t timeoutMs=kTimeoutMs;
     bool waitAtBoot=false,hostEvents=true,restoreStream=true;
+    Source source=Source::Light;
+    uint32_t address=0; // IPv4, most significant octet first
 };
 inline bool valid(const Policy& p) {
+    if(p.source>Source::UsbOrPing)return false;
+    if(usesPing(p.source)) {
+        const auto ip=p.address;
+        if((ip>>24)!=10&&(ip>>20)!=0xac1&&(ip>>16)!=0xc0a8)return false;
+    } else if(p.address)return false;
     return p.timeoutMs>=5000U && p.timeoutMs<=600000U && p.timeoutMs%1000U==0;
 }
 inline const char* hostName(HostState s) {
@@ -27,20 +37,26 @@ public:
     }
     const Policy& policy() const { return policy_; }
     void configure(const Policy& p,uint32_t now) {
-        const bool previousEnabled=policy_.enabled;
+        const bool previousEnabled=policy_.enabled&&policy_.source==p.source&&policy_.address==p.address;
         poll(now);policy_=p;
         if(!p.enabled)state_=State::Unarmed;
         else if(!previousEnabled) {stamp_=now;state_=p.waitAtBoot?State::Absent:State::Unarmed;}
         else if(state_==State::Unarmed&&p.waitAtBoot)state_=State::Absent;
         poll(now);
     }
-    void heartbeat(uint32_t now) {
+    bool accepts(Signal signal) const {
+        if(signal==Signal::Ping)return usesPing(policy_.source);
+        if(policy_.source==Source::Light)return true;
+        return signal==Signal::Usb && policy_.source!=Source::Ping;
+    }
+    void heartbeat(uint32_t now,Signal signal=Signal::Usb) {
+        if(!accepts(signal))return;
         stamp_=now;
         state_=policy_.enabled?State::Alive:State::Unarmed;
     }
     void host(HostState s,uint32_t now) {
         host_=s;hostAt_=now;hostSeen_=true;
-        if(s==HostState::Awake)heartbeat(now);
+        if(s==HostState::Awake&&policy_.source==Source::Light)heartbeat(now);
         else if(blocked())state_=State::Absent;
     }
     HostState host() const {return host_;}

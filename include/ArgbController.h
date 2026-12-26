@@ -96,7 +96,7 @@ public:
     bool flushLastLighting(); // also called before an intentional controller restart
     argbeffects::FanGeometry fanGeometry(uint8_t channel) const;
     bool configureFanLeds(uint8_t channel,uint16_t ring,uint16_t hub);
-    void pcHeartbeat(uint32_t nowMs);
+    void pcHeartbeat(uint32_t nowMs,lightpresence::Signal signal=lightpresence::Signal::Usb);
     const lightpresence::Policy& pcPolicy() const {return pcPresence_.policy();}
     bool setPcPolicy(const lightpresence::Policy& policy);
     void pcHostState(lightpresence::HostState state,uint32_t nowMs);
@@ -187,8 +187,10 @@ private:
     lightpresence::Watchdog pcPresence_;
     struct PolicyStore {
         uint32_t magic=0x50435031;
-        uint8_t version=1,enabled=1,waitAtBoot=0,hostEvents=1,restoreStream=1,reserved[3]={};
-        uint32_t timeoutMs=30000,crc=0;
+        uint8_t version=1,enabled=1,waitAtBoot=0,hostEvents=1,restoreStream=1,source=0;
+        // v1: two zero bytes followed by timeout in ms. v2: seconds + IPv4.
+        uint16_t seconds=0;
+        uint32_t timeoutOrAddress=30000,crc=0;
     };
     struct SpatialStore {
         uint32_t magic=0x53503331;

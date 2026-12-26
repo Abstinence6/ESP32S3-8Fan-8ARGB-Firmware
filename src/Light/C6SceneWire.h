@@ -13,12 +13,16 @@ inline bool signedBasis(const char* text,int16_t& out) {
     uint32_t value=0;if(!number(text,1000,value))return false;
     out=negative?-int16_t(value):int16_t(value);return true;
 }
-inline void policy(Stream& out,const ArgbController& leds) {
+inline void policy(Stream& out,const ArgbController& leds,bool extended=false) {
     const auto& p=leds.pcPolicy();
     out.print(F("PCPOLICY ENABLED="));out.print(p.enabled?1:0);
     out.print(F(" TIMEOUT_MS="));out.print(p.timeoutMs);
     out.print(F(" STARTUP="));out.print(p.waitAtBoot?"WAIT":"STANDALONE");
     out.print(F(" HOST_EVENTS="));out.print(p.hostEvents?1:0);
+    if(extended) {
+        out.print(F(" SOURCE="));out.print(unsigned(p.source));
+        out.print(F(" IPV4="));out.print(static_cast<unsigned long>(p.address));
+    }
     out.print(F(" RESTORE_STREAM="));out.println(p.restoreStream?1:0);
 }
 inline void spatial(Stream& out,const ArgbController& leds,bool snapshot=false) {
@@ -61,10 +65,19 @@ bool run(const char* command,Stream& out,ArgbController& leds,Next next,End end)
     if(!strcmp(command,"PCPOLICY?")){if(!end())return error();policy(out,leds);return true;}
     if(!strcmp(command,"PCPOLICY")) {
         const char* op=next();uint32_t enabled=0,timeout=0,wait=0,events=0,restore=0;
-        if(!op||strcmp(op,"SET")||!number(next(),1,enabled)||!number(next(),600000,timeout)||
-           !number(next(),1,wait)||!number(next(),1,events)||!number(next(),1,restore)||!end())return error();
+        if(op&&!strcmp(op,"GET2")){if(!end())return error();policy(out,leds,true);return true;}
+        const bool extended=op&&!strcmp(op,"SET2");
+        if(!op||(!extended&&strcmp(op,"SET"))||!number(next(),1,enabled)||!number(next(),600000,timeout)||
+           !number(next(),1,wait)||!number(next(),1,events)||!number(next(),1,restore))return error();
         lightpresence::Policy p{bool(enabled),timeout,bool(wait),bool(events),bool(restore)};
-        if(!lightpresence::valid(p))return error();
+        // Legacy clients may change the timer without resetting a newer source.
+        p.source=leds.pcPolicy().source;p.address=leds.pcPolicy().address;
+        if(extended) {
+            uint32_t source;
+            if(!number(next(),3,source)||!number(next(),UINT32_MAX,p.address))return error();
+            p.source=lightpresence::Source(source);
+        }
+        if(!end()||!lightpresence::valid(p))return error();
         out.println(leds.setPcPolicy(p)?"OK PCPOLICY_SAVED":"ERR PCPOLICY NVS");return true;
     }
     if(!strcmp(command,"PCHOST?")) {

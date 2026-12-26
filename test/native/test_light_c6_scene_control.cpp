@@ -8,6 +8,9 @@
 #include "Arduino.h"
 #include "ArgbController.h"
 #include "C6SceneWire.h"
+#ifdef LIGHT_TEST_PING
+#include "C6PcPing.h"
+#endif
 #include "Preferences.h"
 #include "seed_light_c6_pins.h"
 
@@ -214,4 +217,59 @@ static void atomicGeometry() {
     assert(prefs.putBytes("spatial3d",saved.data(),saved.size())==192);
     ArgbController corrupt;assert(corrupt.begin());assert(command(corrupt,"SPATIAL3D SNAPSHOT")==original);
 }
-int main(){restoration();policy();geometry();atomicGeometry();std::cout<<"PASS: native restoration, policy/host/NVS and atomic XYZ\n";}
+static void sources() {
+    using namespace lightpresence;
+    reset();ArgbController leds;assert(leds.begin());
+    assert(command(leds,"PCPOLICY SET 1 7000 1 1 1").find("OK PCPOLICY_SAVED")==0);
+    ArgbController v1;assert(v1.begin()&&v1.pcPolicy().timeoutMs==7000&&v1.pcPolicy().source==Source::Light);
+    assert(command(v1,"PCPOLICY SET2 1 5000 1 1 1 2 3232235818").find("OK PCPOLICY_SAVED")==0);
+    ArgbController v2;assert(v2.begin()&&v2.pcPolicy().address==0xc0a8012a&&v2.pcPolicy().source==Source::Ping);
+    assert(command(v2,"PCPOLICY GET2").find("SOURCE=2 IPV4=3232235818")!=std::string::npos);
+    assert(command(v2,"PCPOLICY?").find("SOURCE=")==std::string::npos);
+    v2.pcHeartbeat(100);v2.pcHeartbeat(120,Signal::Lan);v2.pcHostState(HostState::Awake,130);
+    assert(v2.pcPresenceState(140)==State::Absent);
+    v2.pcHeartbeat(150,Signal::Ping);assert(v2.pcPresenceState(151)==State::Alive);
+    v2.pcHeartbeat(5000);assert(v2.pcPresenceState(5150)==State::Absent);
+    assert(command(v2,"PCPOLICY SET 1 6000 1 1 1").find("OK")==0&&v2.pcPolicy().source==Source::Ping);
+    const auto writes=Preferences::writeCount();
+    for(const char* args:{"2 0","2 134744072","3 4294967296","1 123","4 0","3","1 0 extra"})
+        assert(command(v2,std::string("PCPOLICY SET2 1 5000 1 1 1 ")+args).find("ERR")==0);
+    assert(Preferences::writeCount()==writes);
+    assert(command(v2,"PCPOLICY SET2 1 5000 1 1 1 1 0").find("OK")==0);
+    v2.pcHeartbeat(6000,Signal::Lan);v2.pcHeartbeat(6001,Signal::Ping);
+    assert(v2.pcPresenceState(6002)==State::Absent);
+    v2.pcHeartbeat(6003);assert(v2.pcPresenceState(6004)==State::Alive);
+    assert(command(v2,"PCPOLICY SET2 1 5000 1 1 1 3 3232235818").find("OK")==0);
+    v2.pcHeartbeat(7000);v2.pcHeartbeat(11999,Signal::Ping);
+    assert(v2.pcPresenceState(12000)==State::Alive);
+    v2.pcHeartbeat(15000,Signal::Lan);assert(v2.pcPresenceState(16999)==State::Absent);
+}
+#ifdef LIGHT_TEST_PING
+static void stationPing() {
+    reset();ArgbController leds;assert(leds.begin());
+    lightnet::PcPing probe;
+    const auto local=inet_addr("192.168.1.10"), mask=inet_addr("255.255.255.0");
+    auto policy=leds.pcPolicy();policy.waitAtBoot=true;policy.source=lightpresence::Source::Ping;
+    for(auto address:{0xc0a80100U,0xc0a801ffU,0xc0a8010aU,0xc0a8022aU}){
+        policy.address=address;assert(leds.setPcPolicy(policy));probe.poll(leds,0,local,mask);
+    }
+    assert(!fakeping::starts);
+    policy.address=0xc0a8012a;assert(leds.setPcPolicy(policy));probe.poll(leds,1,local,mask);
+    assert(fakeping::starts==1&&fakeping::peer==inet_addr("192.168.1.42"));
+    fakeping::reply(local);probe.poll(leds,2,local,mask);assert(!leds.lightingOutputEnabled());
+    fakeping::reply(fakeping::peer);probe.poll(leds,3,local,mask);assert(leds.lightingOutputEnabled());
+    policy.address++;assert(leds.setPcPolicy(policy));probe.poll(leds,4,local,mask);
+    assert(fakeping::stops==1&&fakeping::starts==1);
+    fakeping::reply(fakeping::peer);fakeping::end();probe.poll(leds,5,local,mask);
+    assert(!leds.lightingOutputEnabled()&&fakeping::deleted==1&&fakeping::starts==2);
+    fakeping::reply(fakeping::peer);probe.poll(leds,6,local,mask);assert(leds.lightingOutputEnabled());
+    probe.poll(leds,7,0,0);assert(fakeping::stops==2);
+    fakeping::end();probe.poll(leds,8,0,0);assert(fakeping::deleted==2);
+    assert(leds.pcPresenceState(30006)==lightpresence::State::Absent);
+}
+#endif
+int main(){
+#ifdef LIGHT_TEST_PING
+    stationPing();
+#endif
+    sources();restoration();policy();geometry();atomicGeometry();std::cout<<"PASS: native restoration, policy/host/NVS and atomic XYZ\n";}

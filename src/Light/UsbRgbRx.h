@@ -63,7 +63,10 @@ public:
             break;
         case State::CrcHi:
             if (enabled && (crcLo_ | (static_cast<uint16_t>(byte) << 8U)) == crc_ &&
-                leds.setPixels(channel_, pixels_, count_)) accepted(channel_);
+                leds.setPixels(channel_, pixels_, count_)) {
+                if(leds.pcPolicy().source!=lightpresence::Source::Light)leds.pcHeartbeat(now);
+                accepted(channel_);
+            }
             reset();
             break;
         case State::Discard: // Never pass rejected binary payload to the ASCII console.

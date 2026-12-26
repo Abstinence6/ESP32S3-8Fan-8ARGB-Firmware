@@ -118,6 +118,7 @@ class LightC6EffectsTest(unittest.TestCase):
                 os.environ.get('CXX', 'g++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
                 '-DFANARGB_LIGHT_C6=1', '-DARDUINO_USB_CDC_ON_BOOT=1',
                 '-Iinclude', '-Isrc/Light', '-Itest/native/mock',
+                '-DLIGHT_TEST_PING=1', '-Itest/native/c6_ping_mock', 'src/Light/C6Lan.cpp',
                 'test/native/test_light_c6_scene_control.cpp', 'test/native/mock/Arduino.cpp',
                 'src/Light/C6PinConfig.cpp', 'src/Light/C6Ota.cpp', 'src/ArgbController.cpp',
                 '-o', out,

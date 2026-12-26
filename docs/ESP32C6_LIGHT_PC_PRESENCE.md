@@ -70,3 +70,26 @@ Native tests exercise per-member restoration, explicit OFF and replacement,
 all native modes, policy persistence/failure/corruption, host gates and wrap.
 Desktop/native tests exercise both USB and authenticated LAN. These do not
 replace physical LED, PC power or Windows sleep/resume acceptance tests.
+
+## Selectable presence source (PC_PROBE=1)
+
+The app reads `PCPOLICY GET2` on USB or paired LAN. This adds `SOURCE` and
+`IPV4` (unsigned decimal, high octet first) to the original policy response.
+`PCPOLICY SET2 1 30000 1 1 1 3 3232235818` selects USB or 192.168.1.42.
+The five original fields retain their order. Legacy queries keep their format,
+and a legacy SET preserves the current source. The original NVS record remains
+readable. Explicitly select Light before downgrading to a v1-only firmware.
+
+| Source | Accepted renewal | IPv4 |
+| --- | --- | --- |
+| 0 | Existing Light heartbeat, accepted RGB traffic or AWAKE | 0 |
+| 1 | USB PCHEARTBEAT or a valid USB RGB frame | 0 |
+| 2 | Successful ICMP Echo reply from the configured PC | PC address |
+| 3 | Either source 1 or source 2 | PC address |
+
+The C6 probes only one private IPv4 host on its Wi-Fi subnet at 1 s intervals
+with a 750 ms reply timeout. Self, network and broadcast addresses are excluded.
+Wi-Fi loss and OTA pause probes. Allow ICMP Echo on the PC and reserve its IP.
+No LAN remote control or running Light process is required for ping alone.
+Windows host events, if enabled, still gate output independently until AWAKE.
+Use WAIT for darkness before first contact. Ordinary queries never extend the timer.

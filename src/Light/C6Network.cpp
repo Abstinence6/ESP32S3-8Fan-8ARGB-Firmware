@@ -16,6 +16,7 @@
 #include "C6LanService.h"
 #include "C6DirectRgb.h"
 #include "LightMqtt.h"
+#include "C6PcPing.h"
 #endif
 
 namespace lightnet {
@@ -39,6 +40,7 @@ bool saveReceiver(const char* key, bool enabled) {
 char base[40] = "fanargb-c6-000000000000";
 #ifdef ARDUINO_ARCH_ESP32
 LightMqtt mqtt;
+PcPing pcPing;
 bool wifiStarted;
 bool wifiEventsRegistered;
 uint32_t wifiAttempt;
@@ -184,6 +186,8 @@ void poll(ArgbController& leds) {
         suspend(leds);
     }
     const bool available = stationReady() && lightlan::trustedAddress(WiFi.localIP());
+    const bool probe=available&&!lightota::busy()&&lightpresence::usesPing(leds.pcPolicy().source);
+    pcPing.poll(leds,now,probe?uint32_t(WiFi.localIP()):0,probe?uint32_t(WiFi.subnetMask()):0);
     lightrgb::requireLease(leds, lightlan::authPaired());
     if (rgbEnabled && available && !lightota::busy()) lightrgb::poll(leds, now, WiFi.localIP(), WiFi.subnetMask());
     else lightrgb::stop(leds);
@@ -196,6 +200,7 @@ void poll(ArgbController& leds) {
 
 void suspend(ArgbController& leds) {
 #ifdef ARDUINO_ARCH_ESP32
+    pcPing.stop();
     lightlan::suspend();
     lightrgb::stop(leds);
 #else
