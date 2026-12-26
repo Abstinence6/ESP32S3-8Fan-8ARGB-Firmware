@@ -10,6 +10,10 @@
 #include "C6SceneWire.h"
 #ifdef LIGHT_TEST_PING
 #include "C6PcPing.h"
+#undef socket
+#undef close
+#undef sendto
+#undef recvfrom
 #endif
 #include "Preferences.h"
 #include "seed_light_c6_pins.h"
@@ -256,16 +260,19 @@ static void stationPing() {
     assert(!fakeping::starts);
     policy.address=0xc0a8012a;assert(leds.setPcPolicy(policy));probe.poll(leds,1,local,mask);
     assert(fakeping::starts==1&&fakeping::peer==inet_addr("192.168.1.42"));
-    fakeping::reply(local);probe.poll(leds,2,local,mask);assert(!leds.lightingOutputEnabled());
-    fakeping::reply(fakeping::peer);probe.poll(leds,3,local,mask);assert(leds.lightingOutputEnabled());
-    policy.address++;assert(leds.setPcPolicy(policy));probe.poll(leds,4,local,mask);
-    assert(fakeping::stops==1&&fakeping::starts==1);
-    fakeping::reply(fakeping::peer);fakeping::end();probe.poll(leds,5,local,mask);
-    assert(!leds.lightingOutputEnabled()&&fakeping::deleted==1&&fakeping::starts==2);
-    fakeping::reply(fakeping::peer);probe.poll(leds,6,local,mask);assert(leds.lightingOutputEnabled());
-    probe.poll(leds,7,0,0);assert(fakeping::stops==2);
-    fakeping::end();probe.poll(leds,8,0,0);assert(fakeping::deleted==2);
-    assert(leds.pcPresenceState(30006)==lightpresence::State::Absent);
+    fakeping::reply(local);probe.poll(leds,21,local,mask);assert(!leds.lightingOutputEnabled());
+    fakeping::reply(fakeping::peer);fakeping::response[22]^=1;
+    probe.poll(leds,41,local,mask);assert(!leds.lightingOutputEnabled());
+    fakeping::reply(fakeping::peer);probe.poll(leds,61,local,mask);assert(leds.lightingOutputEnabled());
+    fakeping::reply(fakeping::peer);
+    policy.address++;assert(leds.setPcPolicy(policy));probe.poll(leds,70,local,mask);
+    assert(fakeping::stops==1&&fakeping::starts==2);
+    probe.poll(leds,90,local,mask);assert(!leds.lightingOutputEnabled());
+    fakeping::reply(fakeping::peer);probe.poll(leds,1070,local,mask);
+    probe.poll(leds,1090,local,mask);assert(!leds.lightingOutputEnabled());
+    fakeping::reply(fakeping::peer);probe.poll(leds,1110,local,mask);assert(leds.lightingOutputEnabled());
+    probe.poll(leds,1120,0,0);assert(fakeping::stops==2);
+    assert(leds.pcPresenceState(31110)==lightpresence::State::Absent);
 }
 #endif
 int main(){
