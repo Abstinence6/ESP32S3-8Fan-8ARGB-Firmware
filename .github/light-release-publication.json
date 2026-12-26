@@ -1,68 +1,68 @@
 [
   {
     "repository": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
-    "source_commit": "1285cc7fe97f7c055c533cac4b55fec321647948",
-    "build_run": 49872484245,
+    "source_commit": "755bea80ddf39d917d2578388b342f0d17d17199",
+    "build_run": 51987621780,
     "workflow_path": ".github/workflows/light-keyless-build.yml",
     "metadata": {
       "board": "WAVESHARE_ESP32_C6_ZERO",
-      "commit": "1285cc7fe97f7c055c533cac4b55fec321647948",
+      "commit": "755bea80ddf39d917d2578388b342f0d17d17199",
       "component": "native_usb",
-      "elf": "0000b8f61c66274fe23affef0bcf3db8a5965ecd5151e635be92e10cbf03772b",
+      "elf": "9a8c136a8a51db62e0e56a9266d082bc1ac39bc6ddcfd429c2cfe10aca57c402",
       "file": "FanARGBLight-Waveshare-C6-Zero-CDC-app.bin",
       "image": "app-only",
       "pin_map": "ffffffffffffffff",
       "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
       "schema": 1,
-      "sha256": "1e4146c2094042744c4dcae68319e51e3bb8fe13cb7e1a99eb7285747406b003",
+      "sha256": "48cc1405c78dd8d218decd1f64d29fd272522d68485d7fbb73bb6f3bedc3b398",
       "signature": "",
-      "size": 1266816,
-      "tag": "light-waveshare-c6-zero-r29",
+      "size": 1267920,
+      "tag": "light-waveshare-c6-zero-r31",
       "transport": "native_usb",
-      "version": "29"
+      "version": "31"
     },
-    "metadata_sha256": "a37b6b33772c7da96a15c7ed84962c8ed763cbcc3466f6de716eb5d21f6ecee5",
+    "metadata_sha256": "2ce58e14f1ce39e4649fd472b9645ace37863c420af5d63060dbd2dc37d7bc81",
     "artifact": {
-      "id": 17035521510,
+      "id": 17926934577,
       "name": "FanARGBLight-C6-CDC-keyless",
-      "archive_sha256": "2b599451fb958b6f29c92c48e862dfcb94523c14f46adab9050c4c6529d1130e"
+      "archive_sha256": "4cf2b29915cd44bda57e3b07e83106bec0dcfe05ece751fb7d1579e3e4ac029a"
     },
-    "tag": "light-waveshare-c6-zero-r29",
-    "title": "FanARGB Light C6 Zero Native USB r29",
+    "tag": "light-waveshare-c6-zero-r31",
+    "title": "FanARGB Light C6 Zero Native USB r31",
     "make_latest": "true",
-    "notes": "## GPIO14 для LED індикації живлення ПК\n\n- PWR_SW тепер активний LOW: у спокої GPIO високоімпедансний; під час натискання — відкритий стік, який тільки замикає сигнал на землю.\n- PWR_LED використовує внутрішнє підтягування. Для перевіреного активного LOW сигналу виберіть полярність low.\n- 500 мс звичайного натискання, 5 с примусового вимкнення, перевірка стану ПК, MQTT/Home Assistant і захист від повторів залишаються. Відмова таймера залишає вихід відпущеним.\n\nДля стандартної карти ARGB Waveshare C6 Zero призначте GPIO18 = PWR_SW, GPIO14 = PWR_LED у налаштуваннях. Призначення не змінюються автоматично після OTA. GPIO14 дозволено для цілей Waveshare C6 Zero CDC/UART; загальна C6-ціль незмінна. **Спочатку оновіть Windows Light до v1.0.15**, бо попередня програма відхиляє новий список GPIO.\n\n**Електричне застереження:** це зміна електричного інтерфейсу. Старий активний HIGH драйвер несумісний. Перед прямим підключенням перевірте спільний GND, допустимі рівні 0–3,3 В і струм, поведінку в черговому режимі та відсутність зворотного живлення. Від'єднуйте сигнальні лінії перед поверненням на стару прошивку. Якщо потрібна гарантована незалежна від MCU відмова, використовуйте відповідний апаратний інтерфейс. [Інструкція підключення](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/1285cc7fe97f7c055c533cac4b55fec321647948/docs/ESP32C6_LIGHT_PINCFG.md).\n\n## Оновлення та перевірки\n\nWaveshare ESP32-C6-Zero, CDC, r29. Встановлюйте тільки правильний транспорт через наявний механізм app-only оновлення; NVS не перезаписується. BIN не має підпису видавця; локальне встановлення потребує наявного підтвердження USB або автентифікованого LAN-сполучення.\n\nЗбірка C6 CDC/UART, нативні тести GPIO, MQTT, LAN/OTA та бюджет flash пройшли у [GitHub Actions](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/49872484245). Фізична плата не перевірялась.\n\n- App BIN: 1,266,816 байтів.\n- Запас в обох OTA-слотах: 43,904 байтів (мінімум 32 768).\n- SHA-256: `1e4146c2094042744c4dcae68319e51e3bb8fe13cb7e1a99eb7285747406b003`.\n- [Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/1285cc7fe97f7c055c533cac4b55fec321647948).\n\nДо випуску додаються перевірені BIN та JSON-метадані.\n"
+    "notes": "## Вимкнення підсвітки за присутністю ПК\n\n- Додано джерела Light, USB, ICMP Ping та USB або Ping. Новий режим потребує Windows Light v1.0.19; налаштування доступні в меню Lighting.\n- Для Ping оберіть приватну IPv4-адресу ПК в тій самій Wi-Fi підмережі та дозвольте ICMP Echo на ПК. Ping показує доступність вузла, а не фізичний стан живлення. USB-режим потребує дійсного heartbeat або RGB-кадру; сам кабель недостатній.\n- Налаштування зберігаються, а повернення на стару прошивку потребує попереднього вибору джерела Light. [Документація](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/755bea80ddf39d917d2578388b342f0d17d17199/docs/ESP32C6_LIGHT_PC_PRESENCE.md).\n- Збережено попередню політику активного LOW PWR_SW. Не змінюйте проводку чи GPIO без перевірки електричної сумісності.\n\n## Оновлення та перевірки\n\nWaveshare ESP32-C6-Zero, CDC, r31. Лише app-only оновлення для правильного транспорту; BIN без підпису видавця, локальне встановлення потребує підтвердженого USB або автентифікованого LAN. Нативні тести та перевірки збірки й OTA пройшли; фізична плата та сон/пробудження ПК не перевірялися.\n\n- App BIN: 1267920 байтів, запас OTA 42800 байтів (мінімум 32768).\n- SHA-256: `48cc1405c78dd8d218decd1f64d29fd272522d68485d7fbb73bb6f3bedc3b398`.\n- [CI збірка](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/51987621780).\n- [Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/755bea80ddf39d917d2578388b342f0d17d17199).\n"
   },
   {
     "repository": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
-    "source_commit": "1285cc7fe97f7c055c533cac4b55fec321647948",
-    "build_run": 49872484245,
+    "source_commit": "755bea80ddf39d917d2578388b342f0d17d17199",
+    "build_run": 51987621780,
     "workflow_path": ".github/workflows/light-keyless-build.yml",
     "metadata": {
       "board": "WAVESHARE_ESP32_C6_ZERO",
-      "commit": "1285cc7fe97f7c055c533cac4b55fec321647948",
+      "commit": "755bea80ddf39d917d2578388b342f0d17d17199",
       "component": "uart",
-      "elf": "571ee80ccb825ce753fb69c72578e679900a99eb373721c267d31079f953e8d9",
+      "elf": "cbbf36e18963fb7a88a19f6200c812fc26b84a297b936e5dc7f2445a9ce971a0",
       "file": "FanARGBLight-Waveshare-C6-Zero-UART-app.bin",
       "image": "app-only",
       "pin_map": "ffffffffffffffff",
       "repo": "Abstinence6/ESP32S3-8Fan-8ARGB-Firmware",
       "schema": 1,
-      "sha256": "49a57d9b57bdca60ce3494c1e033dcade307ba9af264121b1c5cded7c85d8167",
+      "sha256": "2f4d1454ceb26368b03a00de0ec30ffb51f71bd1c79a0d30f5f13a24c22fffd6",
       "signature": "",
-      "size": 1275072,
-      "tag": "light-waveshare-c6-zero-r30",
+      "size": 1276192,
+      "tag": "light-waveshare-c6-zero-r32",
       "transport": "uart",
-      "version": "30"
+      "version": "32"
     },
-    "metadata_sha256": "0b4867f8f2423cb0e717174ef741e297ec2aa8a29b09bb3dda181b7f1636e82e",
+    "metadata_sha256": "3137253944a37e9f5e1eef9a32c3a153de60e2935cc3edde0d1aec94e27b0849",
     "artifact": {
-      "id": 17033839275,
+      "id": 17927895578,
       "name": "FanARGBLight-C6-UART-keyless",
-      "archive_sha256": "860ee2e72f89b550a9307f56f78abef3f948cdf4c4df5d59ac7d10915064c643"
+      "archive_sha256": "eafca3407d04c4bdf4f5b759ab82d0a212f10211df5d2bc6b755d713c83eff7a"
     },
-    "tag": "light-waveshare-c6-zero-r30",
-    "title": "FanARGB Light C6 Zero UART r30",
+    "tag": "light-waveshare-c6-zero-r32",
+    "title": "FanARGB Light C6 Zero UART r32",
     "make_latest": "false",
-    "notes": "## GPIO14 для LED індикації живлення ПК\n\n- PWR_SW тепер активний LOW: у спокої GPIO високоімпедансний; під час натискання — відкритий стік, який тільки замикає сигнал на землю.\n- PWR_LED використовує внутрішнє підтягування. Для перевіреного активного LOW сигналу виберіть полярність low.\n- 500 мс звичайного натискання, 5 с примусового вимкнення, перевірка стану ПК, MQTT/Home Assistant і захист від повторів залишаються. Відмова таймера залишає вихід відпущеним.\n\nДля стандартної карти ARGB Waveshare C6 Zero призначте GPIO18 = PWR_SW, GPIO14 = PWR_LED у налаштуваннях. Призначення не змінюються автоматично після OTA. GPIO14 дозволено для цілей Waveshare C6 Zero CDC/UART; загальна C6-ціль незмінна. **Спочатку оновіть Windows Light до v1.0.15**, бо попередня програма відхиляє новий список GPIO.\n\n**Електричне застереження:** це зміна електричного інтерфейсу. Старий активний HIGH драйвер несумісний. Перед прямим підключенням перевірте спільний GND, допустимі рівні 0–3,3 В і струм, поведінку в черговому режимі та відсутність зворотного живлення. Від'єднуйте сигнальні лінії перед поверненням на стару прошивку. Якщо потрібна гарантована незалежна від MCU відмова, використовуйте відповідний апаратний інтерфейс. [Інструкція підключення](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/1285cc7fe97f7c055c533cac4b55fec321647948/docs/ESP32C6_LIGHT_PINCFG.md).\n\n## Оновлення та перевірки\n\nWaveshare ESP32-C6-Zero, UART, r30. Встановлюйте тільки правильний транспорт через наявний механізм app-only оновлення; NVS не перезаписується. BIN не має підпису видавця; локальне встановлення потребує наявного підтвердження USB або автентифікованого LAN-сполучення.\n\nЗбірка C6 CDC/UART, нативні тести GPIO, MQTT, LAN/OTA та бюджет flash пройшли у [GitHub Actions](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/49872484245). Фізична плата не перевірялась.\n\n- App BIN: 1,275,072 байтів.\n- Запас в обох OTA-слотах: 35,648 байтів (мінімум 32 768).\n- SHA-256: `49a57d9b57bdca60ce3494c1e033dcade307ba9af264121b1c5cded7c85d8167`.\n- [Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/1285cc7fe97f7c055c533cac4b55fec321647948).\n\nДо випуску додаються перевірені BIN та JSON-метадані.\n"
+    "notes": "## Вимкнення підсвітки за присутністю ПК\n\n- Додано джерела Light, USB, ICMP Ping та USB або Ping. Новий режим потребує Windows Light v1.0.19; налаштування доступні в меню Lighting.\n- Для Ping оберіть приватну IPv4-адресу ПК в тій самій Wi-Fi підмережі та дозвольте ICMP Echo на ПК. Ping показує доступність вузла, а не фізичний стан живлення. USB-режим потребує дійсного heartbeat або RGB-кадру; сам кабель недостатній.\n- Налаштування зберігаються, а повернення на стару прошивку потребує попереднього вибору джерела Light. [Документація](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/blob/755bea80ddf39d917d2578388b342f0d17d17199/docs/ESP32C6_LIGHT_PC_PRESENCE.md).\n- Збережено попередню політику активного LOW PWR_SW. Не змінюйте проводку чи GPIO без перевірки електричної сумісності.\n\n## Оновлення та перевірки\n\nWaveshare ESP32-C6-Zero, UART, r32. Лише app-only оновлення для правильного транспорту; BIN без підпису видавця, локальне встановлення потребує підтвердженого USB або автентифікованого LAN. Нативні тести та перевірки збірки й OTA пройшли; фізична плата та сон/пробудження ПК не перевірялися.\n\n- App BIN: 1276192 байтів, запас OTA 34528 байтів (мінімум 32768).\n- SHA-256: `2f4d1454ceb26368b03a00de0ec30ffb51f71bd1c79a0d30f5f13a24c22fffd6`.\n- [CI збірка](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/actions/runs/51987621780).\n- [Вихідний коміт](https://github.com/Abstinence6/ESP32S3-8Fan-8ARGB-Firmware/commit/755bea80ddf39d917d2578388b342f0d17d17199).\n"
   }
 ]
