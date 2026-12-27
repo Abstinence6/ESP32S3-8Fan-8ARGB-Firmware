@@ -275,7 +275,33 @@ static void stationPing() {
     assert(leds.pcPresenceState(31110)==lightpresence::State::Absent);
 }
 #endif
+static void frameReadback() {
+    reset();ArgbController leds;assert(leds.begin());
+    assert(leds.configureStrip(0,170,true));
+    assert(leds.configureFanLeds(0,160,10));
+    assert(leds.setFirstPixelCalibration(0,true,0));
+    for(unsigned i=1;i<=10;++i)leds.update(i);
+    const auto writes=Preferences::writeCount();
+    const auto line=command(leds,"LEDFRAME? 0 0");
+    std::istringstream stream(line);
+    std::string prefix,data;unsigned id,offset,size;
+    assert(stream>>prefix>>id>>offset>>size>>data);
+    assert(prefix=="LEDFRAME"&&id&&offset==0&&size>480&&data.size()==960&&line.size()<1024);
+    const auto& shown=Adafruit_NeoPixel::shown(18);
+    assert(shown[0]&&shown[1]==0&&shown[169]==0);
+    assert(data.substr(0,6)=="01aaa0"&&std::stoul(data.substr(6,6),nullptr,16)==shown[0]);
+    assert(data.substr(12)==std::string(948,'0'));
+    const auto page="LEDFRAME? "+std::to_string(id)+" 480";
+    assert(leds.setFirstPixelCalibration(0,false,11));
+    assert(command(leds,page).find("LEDFRAME ")==0);
+    assert(command(leds,"LEDFRAME? 0 0").find("LEDFRAME ")==0);
+    assert(command(leds,page).find("ERR ")==0);
+    for(const auto* bad:{"LEDFRAME?","LEDFRAME? 0 1","LEDFRAME? 1 0","LEDFRAME? 0 0 extra"})
+        assert(command(leds,bad).find("ERR ")==0);
+    assert(Preferences::writeCount()==writes);
+}
 int main(){
+    frameReadback();
 #ifdef LIGHT_TEST_PING
     stationPing();
 #endif

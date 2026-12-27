@@ -46,6 +46,29 @@ inline void spatial(Stream& out,const ArgbController& leds,bool snapshot=false) 
     }
     out.println(F("SPATIAL3D_END"));
 }
+// USB and authenticated LAN share the main loop. Freeze all channels once.
+// A newer snapshot invalidates outstanding pages, even across transports.
+inline void outputPage(Stream& out, const ArgbController& leds, uint32_t token, uint32_t offset) {
+    static uint8_t frame[1 + board::kChannelCount * (2 + 3 * board::kMaxArgbPixelsPerFrame)];
+    static uint16_t id = 0, size = 0;
+    constexpr uint16_t page = 480; // hex + header fits the 1024-byte CDC queue
+    if (!offset && !token) {
+        if (!++id) ++id;
+        size = leds.copyOutput(frame);
+    } else if (!offset || token != id || offset % page) {
+        out.println(F("ERR frame")); return;
+    }
+    if (offset >= size) { out.println(F("ERR frame")); return; }
+    static char line[1000];
+    unsigned n = snprintf(line, sizeof(line), "LEDFRAME %u %u %u ", unsigned(id), unsigned(offset), unsigned(size));
+    constexpr char hex[] = "0123456789abcdef";
+    for (uint32_t i = offset; i < size && i < offset + page; ++i) {
+        line[n++] = hex[frame[i] >> 4];
+        line[n++] = hex[frame[i] & 15];
+    }
+    line[n++] = '\r'; line[n++] = '\n';
+    out.write(reinterpret_cast<const uint8_t*>(line), n);
+}
 template<typename Next>
 bool spatialShape(Next next,argbeffects::SpatialGeometry& g,bool allowNone) {
     const char* kind=next();if(!kind)return false;
@@ -62,6 +85,12 @@ bool spatialShape(Next next,argbeffects::SpatialGeometry& g,bool allowNone) {
 template<typename Next,typename End>
 bool run(const char* command,Stream& out,ArgbController& leds,Next next,End end) {
     const auto error=[&](){out.println(F("ERR arguments"));return true;};
+    if(!strcmp(command,"LEDFRAME?")) {
+        uint32_t token,offset;
+        if(!number(next(),65535,token)||!number(next(),65535,offset)||!end())return error();
+        outputPage(out,leds,token,offset);
+        return true;
+    }
     if(!strcmp(command,"PCPOLICY?")){if(!end())return error();policy(out,leds);return true;}
     if(!strcmp(command,"PCPOLICY")) {
         const char* op=next();uint32_t enabled=0,timeout=0,wait=0,events=0,restore=0;

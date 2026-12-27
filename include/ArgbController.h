@@ -93,6 +93,8 @@ public:
     uint8_t getStoredBrightness(uint8_t channel) const;
     void update(uint32_t nowMs);
 #ifdef FANARGB_LIGHT_C6
+    // Called between render passes, after reversal, overlays and power limiting.
+    uint16_t copyOutput(uint8_t* dst) const;
     bool flushLastLighting(); // also called before an intentional controller restart
     argbeffects::FanGeometry fanGeometry(uint8_t channel) const;
     bool configureFanLeds(uint8_t channel,uint16_t ring,uint16_t hub);

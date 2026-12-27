@@ -121,6 +121,23 @@ void ArgbController::loadFanLeds() {
         }
     }
 }
+uint16_t ArgbController::copyOutput(uint8_t* dst) const {
+    uint16_t used = 0;
+    dst[used++] = identifyFirstPixel_ ? identifyChannel_ + 1 : 0;
+    for (uint8_t ch = 0; ch < board::kChannelCount; ++ch) {
+        const uint16_t count = pixelCount(ch);
+#ifdef FANARGB_LIGHT_C6_STRIP_RMT
+        if (stripTxFailed_[ch] || c6pixel::halted) return 0;
+#endif
+        dst[used++] = count;
+        dst[used++] = fanGeometry(ch).ring;
+        if (count) {
+            memcpy(dst + used, strips_[ch].getPixels(), 3U * count);
+            used += 3U * count;
+        }
+    }
+    return used;
+}
 argbeffects::FanGeometry ArgbController::fanGeometry(uint8_t ch) const {
     if(ch>=board::kChannelCount) return {};
     const uint16_t count=pixelCount(ch);
